@@ -1,0 +1,11 @@
+RL-EDA QUBO instances by Olivier Goudet and upstream contributors.
+Repository: https://github.com/GoudetOlivier/RL-EDA
+Commit: eabe59991cc974290e03cbdbcb69e6f4a17ba2f0
+Directory: source_code/instances/QUBO
+Converted losslessly from upstream JSON: metadata and every ordered term retained.
+catalog.csv records original SHA-256, Git blob SHA-1, and converted TXT SHA-256.
+PUBOI_TERMS_V1: n N; terms M; then M rows: weight degree zero_based_indices...
+Rows retain upstream coefficients, not matrix entries: pair weight w gives Qij=Qji=w/2.
+Evaluation matches RL-EDA: maximize -(2x-1)^T Q (2x-1), no normalization.
+Upstream bound/objective metadata are retained verbatim and are not used to transform rewards.
+Instance IDs are 1..10; t=0..5 is selected using --epistasis.

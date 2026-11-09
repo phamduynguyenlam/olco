@@ -1,0 +1,3 @@
+# Keep imported instance checksums stable across Windows and Linux checkouts.
+instances/QUBO/*.txt text eol=lf
+instances/QUBO/catalog.csv text eol=lf

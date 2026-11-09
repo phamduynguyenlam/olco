@@ -1,0 +1,5 @@
+RL-EDA reference instance fixtures
+Commit: eabe59991cc974290e03cbdbcb69e6f4a17ba2f0
+https://github.com/GoudetOlivier/RL-EDA/blob/eabe59991cc974290e03cbdbcb69e6f4a17ba2f0/source_code/instances/QUBO/puboi_evo_n_64_t_0_i_1.json
+https://github.com/GoudetOlivier/RL-EDA/blob/eabe59991cc974290e03cbdbcb69e6f4a17ba2f0/source_code/instances/nk/64/1/nk_64_1_0.txt
+https://github.com/GoudetOlivier/RL-EDA/blob/eabe59991cc974290e03cbdbcb69e6f4a17ba2f0/source_code/instances/nk3/64/1/nk_64_1_3_0.txt
