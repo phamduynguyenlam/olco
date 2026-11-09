@@ -1,7 +1,5 @@
 """Logging, reproducibility, timing, checkpoints, and query-budget accounting."""
 import random
-import pickle
-import types
 from time import perf_counter
 import numpy as np
 import csv
@@ -13,7 +11,8 @@ import torch
 
 
 def output_directory(config):
-    name = f"{config.problem}-n{config.n}-{config.latent}-{config.estimator}-i{config.instance}-s{config.seed}"
+    name = (f"{config.problem}-n{config.n}-{config.optimizer}-{config.policy_mode}"
+            f"-g{config.graph_mode}-b{config.beta_mode}-i{config.instance}-s{config.seed}")
     if getattr(config, "mode", "train") != "train":
         name = f"{config.mode}-{name}"
     path = Path(config.out) if config.out else Path("runs") / f"{name}-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}"
@@ -49,25 +48,9 @@ def save_checkpoint(path, payload):
     temporary.replace(path)
 
 
-class _CheckpointUnpickler(pickle.Unpickler):
-    """Resolve trusted checkpoints saved before the modules moved to the root."""
-
-    def find_class(self, module, name):
-        relocated = {
-            "latent_eda.latents": "latents",
-            "latent_eda.metrics": "utils",
-            "latent_eda.benchmarks.qubo": "benchmarks.qubo",
-            "latent_eda.benchmarks.nk": "benchmarks.nk",
-        }
-        return super().find_class(relocated.get(module, module), name)
-
-
 def load_checkpoint_data(path, device="cpu"):
-    """Read trusted local checkpoints, including those predating the layout change."""
-    checkpoint_pickle = types.ModuleType("checkpoint_pickle")
-    checkpoint_pickle.__dict__.update(vars(pickle))
-    checkpoint_pickle.Unpickler = _CheckpointUnpickler
-    return torch.load(path, map_location=device, weights_only=False, pickle_module=checkpoint_pickle)
+    """Read a trusted local checkpoint; trainer validates architecture explicitly."""
+    return torch.load(path, map_location=device, weights_only=False)
 
 
 def seed_all(seed):

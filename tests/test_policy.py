@@ -1,67 +1,86 @@
-import itertools
-import torch
 import pytest
-from latents import NoLatent
-from policy import ConditionalAutoregressivePolicy
-from latents import CategoricalLatent, FixedPermutationLatent
-from latents import ContinuousLatent, RandomPermutationLatent
+import torch
+from diagnostics import search_space
+from latents import StructuralLatentDistribution, Structures
+from policy import DAGResidualPolicy
 
 
-def test_no_latent_normalization_and_sampling():
-    latent = NoLatent()
-    policy = ConditionalAutoregressivePolicy(4, 2, latent, hidden=8, layers=1)
-    X = torch.tensor(list(itertools.product(range(2), repeat=4)))
-    probs = policy.log_prob(X, latent.sample(len(X), 'cpu')).exp()
-    torch.testing.assert_close(probs.sum(), torch.tensor(1.0))
-    samples = policy.sample(latent.sample(12000, 'cpu'))
-    ids = (samples * torch.tensor([8, 4, 2, 1])).sum(1)
-    observed = torch.bincount(ids, minlength=16) / len(ids)
-    assert (observed - probs).abs().max() < .018
-
-
-@pytest.mark.parametrize('d,n', [(2,4), (2,6), (2,8), (3,4)])
-@pytest.mark.parametrize('kind', ['categorical', 'permutation'])
-def test_conditional_normalization_and_mixture(d, n, kind):
-    latent = CategoricalLatent(3) if kind == 'categorical' else FixedPermutationLatent(n, 3)
-    policy = ConditionalAutoregressivePolicy(n, d, latent, hidden=8, layers=1).double()
-    X = torch.tensor(list(itertools.product(range(d), repeat=n)))
-    candidates = latent.enumerate()
-    matrix = policy.log_prob_matrix(X, candidates)
+@pytest.mark.parametrize('mode', ['hybrid', 'sparse-only', 'dense-only'])
+@pytest.mark.parametrize('n,d', [(4,2), (6,2), (8,2), (4,3)])
+def test_normalized_conditional_policy(mode, n, d):
+    prior = StructuralLatentDistribution(n, edge_prob=.4)
+    policy = DAGResidualPolicy(n, d, hidden=5, layers=1, embedding_dim=3, policy_mode=mode).double()
+    X, bank = search_space(n, d), prior.sample(3)
+    matrix = policy.log_prob_matrix(X, bank, chunk_size=37)
     torch.testing.assert_close(matrix.exp().sum(0), torch.ones(3, dtype=torch.float64))
-    mixture = (matrix + latent.log_prob(candidates).double()).logsumexp(1).exp()
-    torch.testing.assert_close(mixture, matrix.exp().mean(1))
-    for j,u in enumerate(candidates):
-        torch.testing.assert_close(matrix[:,j], policy.log_prob(X, u.expand(len(X), *u.shape)))
+    for k in range(3):
+        indices = torch.full((len(X),), k)
+        torch.testing.assert_close(matrix[:, k], policy.log_prob(X, bank[indices]))
 
 
-def test_permutation_teacher_forcing_and_visibility():
-    latent = FixedPermutationLatent(4, 3)
-    policy = ConditionalAutoregressivePolicy(4, 3, latent, hidden=8, layers=1)
-    U = latent.sample(20, 'cpu')
-    X = policy.sample(U)
-    manual = torch.zeros(len(X))
-    visible = torch.zeros_like(X, dtype=torch.float32)
-    rows = torch.arange(len(X))
-    for step in range(4):
-        variable = U[:,step]
-        logits = policy.next_logits(X, visible, variable, U)
-        altered = torch.where(visible.bool(), X, (X+1)%3)
-        torch.testing.assert_close(logits, policy.next_logits(altered, visible, variable, U))
-        manual = manual + logits.log_softmax(-1)[rows, X[rows,variable]]
-        visible = visible.scatter(1, variable[:,None], 1)
-    torch.testing.assert_close(policy.log_prob(X,U), manual)
+@pytest.mark.parametrize('d', [2,3])
+def test_rollout_teacher_forcing_and_sampling_frequencies(d):
+    prior = StructuralLatentDistribution(4, edge_prob=.5)
+    policy = DAGResidualPolicy(4, d, hidden=5, layers=1, embedding_dim=3)
+    u = prior.sample(24)
+    X, old_actions = policy.sample(u, return_action_log_probs=True)
+    assert X.shape == (24,4) and X.min() >= 0 and X.max() < d
+    torch.testing.assert_close(old_actions, policy.action_log_probs(X, u), atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(old_actions.sum(1), policy.log_prob(X, u))
+    bank = prior.sample(1)
+    samples = policy.sample(bank[torch.zeros(10000, dtype=torch.long)])
+    all_X = search_space(4, d)
+    probabilities = policy.log_prob(all_X, bank[torch.zeros(len(all_X), dtype=torch.long)]).exp().detach()
+    identifiers = (samples * d**torch.arange(3,-1,-1)).sum(1)
+    observed = torch.bincount(identifiers, minlength=d**4) / len(samples)
+    assert (observed-probabilities).abs().max() < .02
 
 
-@pytest.mark.parametrize('latent',[CategoricalLatent(3),FixedPermutationLatent(4,3),ContinuousLatent(2),RandomPermutationLatent(4)])
-@pytest.mark.parametrize('d',[2,3])
-def test_conditional_sampling_frequency(latent,d):
-    policy = ConditionalAutoregressivePolicy(4,d,latent,hidden=8,layers=1)
-    u = latent.sample(1,'cpu')
-    X = torch.tensor(list(itertools.product(range(d),repeat=4)))
-    prob = policy.log_prob(X,u.expand(len(X),*u.shape[1:])).exp().detach()
-    torch.testing.assert_close(prob.sum(),torch.tensor(1.))
-    samples = policy.sample(u.expand(10000,*u.shape[1:]))
-    powers = d**torch.arange(3,-1,-1)
-    ids = (samples*powers).sum(1)
-    frequencies = torch.bincount(ids,minlength=d**4)/len(ids)
-    assert (frequencies-prob).abs().max() < .02
+def test_sparse_nonparent_and_dense_future_visibility():
+    policy = DAGResidualPolicy(4, 3, hidden=7, layers=1, embedding_dim=3)
+    X = torch.tensor([[0,1,2,0], [2,0,1,2]])
+    parents = torch.tensor([[True,False,False,False]]).expand(2,-1)
+    prefix = torch.tensor([[True,True,False,False]]).expand(2,-1)
+    variable = torch.tensor([2,2])
+    altered_nonparents = torch.where(parents, X, (X+1)%3)
+    torch.testing.assert_close(policy.sparse(X, parents, variable), policy.sparse(altered_nonparents, parents, variable))
+    altered_future = torch.where(prefix, X, (X+1)%3)
+    torch.testing.assert_close(policy.dense(X, prefix, variable), policy.dense(altered_future, prefix, variable))
+    # Zero is an observed category, not an absent feature.
+    assert not torch.equal(policy.sparse(X, parents, variable), policy.sparse(X, torch.zeros_like(parents), variable))
+    # Bound every dense logit independently.
+    assert policy.dense(X, prefix, variable).abs().max() <= 2
+
+
+@pytest.mark.parametrize('beta_mode', ['zero', 'fixed', 'learned'])
+def test_beta_ablation_and_disjoint_parameter_groups(beta_mode):
+    policy = DAGResidualPolicy(4, hidden=5, layers=1, embedding_dim=3, beta_mode=beta_mode)
+    u = StructuralLatentDistribution(4).sample(8)
+    X = policy.sample(u)
+    logits = policy.action_logits(X,u)
+    if beta_mode == 'zero':
+        ranks = u.permutation.argsort(1)
+        prefix = ranks[:,None,:] < torch.arange(4)[None,:,None]
+        parents = u.adjacency.transpose(1,2).gather(1,u.permutation[:,:,None].expand(-1,4,4))
+        torch.testing.assert_close(logits, policy.sparse(X,parents,u.permutation))
+    assert (policy.beta_logits is not None) == (beta_mode == 'learned')
+    groups = policy.parameter_groups()
+    ids = [id(p) for group in groups.values() for p in group]
+    assert len(ids) == len(set(ids))
+    assert policy.parameter_count() == sum(p.numel() for p in policy.parameters())
+    if beta_mode == 'learned':
+        torch.testing.assert_close(policy.beta, torch.full((4,),.1))
+
+
+def test_branch_ablation_removes_unused_parameters():
+    dense = DAGResidualPolicy(4, policy_mode='dense-only')
+    sparse = DAGResidualPolicy(4, policy_mode='sparse-only')
+    assert dense.sparse is None and not dense.parameter_groups()['beta']
+    assert sparse.dense is None and not sparse.parameter_groups()['beta']
+
+
+def test_teacher_forcing_rejects_invalid_structures_before_gather():
+    policy = DAGResidualPolicy(4)
+    invalid = Structures(torch.full((2,4),4,dtype=torch.long),torch.zeros(2,4,4,dtype=torch.bool))
+    with pytest.raises(ValueError,match='permutation'):
+        policy.action_log_probs(torch.zeros(2,4,dtype=torch.long),invalid)

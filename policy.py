@@ -1,85 +1,146 @@
-"""Shared autoregressive MLP using explicit visible partial assignments."""
+"""Sparse parent-only logits plus a bounded, per-variable gated dense residual."""
+import math
 import torch
 from torch import nn
 from torch.nn import functional as F
 
 
-class ConditionalAutoregressivePolicy(nn.Module):
-    def __init__(self, dimension, alphabet_size, latent_distribution, hidden=64, layers=2,
-                 embedding_dim=16, dropout=0.0):
+class SparseConditionalNetwork(nn.Module):
+    def __init__(self, dimension, alphabet_size, hidden, layers, embedding_dim):
         super().__init__()
-        if dropout != 0:
-            raise ValueError("dropout must be zero for sample/log_prob consistency")
         self.dimension, self.alphabet_size = dimension, alphabet_size
-        self.latent_distribution = latent_distribution
-        kind = latent_distribution.kind
-        self.conditioner = None
-        if kind == "categorical":
-            self.conditioner = nn.Embedding(latent_distribution.num_latents, embedding_dim)
-        elif kind == "continuous":
-            self.conditioner = nn.Linear(latent_distribution.latent_dim, embedding_dim)
-        elif latent_distribution.is_permutation:
-            self.conditioner = nn.Linear(dimension, embedding_dim)
-        inputs = dimension * (alphabet_size + 2) + embedding_dim
+        self.variable_embedding = nn.Embedding(dimension, embedding_dim)
+        width = dimension * (alphabet_size + 1) + embedding_dim
         blocks = []
         for _ in range(layers):
-            blocks.extend([nn.Linear(inputs, hidden), nn.Tanh()])
-            inputs = hidden
-        self.net = nn.Sequential(*blocks, nn.Linear(hidden, alphabet_size))
-        self.embedding_dim = embedding_dim
+            blocks += [nn.Linear(width, hidden), nn.Tanh()]
+            width = hidden
+        self.net = nn.Sequential(*blocks, nn.Linear(width, alphabet_size))
 
-    def _condition(self, U):
-        if self.conditioner is None:
-            return torch.zeros(len(U), self.embedding_dim, device=U.device, dtype=next(self.parameters()).dtype)
-        if self.latent_distribution.is_permutation:
-            return self.conditioner(U.to(next(self.parameters()).dtype) / max(1, self.dimension - 1))
-        if self.latent_distribution.kind == "continuous":
-            U = U.to(next(self.parameters()).dtype)
-        return self.conditioner(U)
-
-    def _order(self, U):
-        if self.latent_distribution.is_permutation:
-            return U.long()
-        return torch.arange(self.dimension, device=U.device).expand(len(U), -1)
-
-    def next_logits(self, X, visible, variable, U):
-        dtype = next(self.parameters()).dtype
-        values = F.one_hot(X.long(), self.alphabet_size).to(dtype) * visible.unsqueeze(-1)
-        features = torch.cat([values.flatten(1), visible.to(dtype),
-                              F.one_hot(variable, self.dimension).to(dtype), self._condition(U)], dim=1)
+    def forward(self, X, visibility, variable):
+        values = F.one_hot(X.long(), self.alphabet_size).to(self.variable_embedding.weight.dtype)
+        if visibility.ndim == 3:
+            values = values[:, None]
+        masked_values = values * visibility.unsqueeze(-1)
+        features = torch.cat([masked_values.flatten(-2), visibility.to(values.dtype), self.variable_embedding(variable)], -1)
         return self.net(features)
 
+
+class DenseResidualNetwork(SparseConditionalNetwork):
+    def __init__(self, *args, residual_bound=2.0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.residual_bound = residual_bound
+
+    def forward(self, X, visibility, variable):
+        return self.residual_bound * torch.tanh(super().forward(X, visibility, variable))
+
+
+class DAGResidualPolicy(nn.Module):
+    def __init__(self, dimension, alphabet_size=2, hidden=64, layers=2, embedding_dim=16,
+                 policy_mode="hybrid", beta_mode="learned", beta_init=.1, beta_fixed=.1,
+                 residual_bound=2.0, likelihood_chunk_size=128):
+        super().__init__()
+        if dimension < 1 or alphabet_size not in (2, 3) or policy_mode not in ("hybrid", "sparse-only", "dense-only"):
+            raise ValueError("Invalid policy dimension, alphabet, or mode")
+        if beta_mode not in ("learned", "fixed", "zero") or not 0 < beta_init < 1 or not 0 <= beta_fixed <= 1:
+            raise ValueError("Invalid beta configuration")
+        if min(hidden, layers, embedding_dim, likelihood_chunk_size) < 1 or residual_bound <= 0:
+            raise ValueError("Policy sizes and residual bound must be positive")
+        self.dimension, self.alphabet_size, self.policy_mode = dimension, alphabet_size, policy_mode
+        self.beta_mode, self.likelihood_chunk_size = beta_mode, likelihood_chunk_size
+        args = (dimension, alphabet_size, hidden, layers, embedding_dim)
+        self.sparse = SparseConditionalNetwork(*args) if policy_mode != "dense-only" else None
+        self.dense = DenseResidualNetwork(*args, residual_bound=residual_bound) if policy_mode != "sparse-only" else None
+        if policy_mode == "hybrid" and beta_mode == "learned":
+            self.beta_logits = nn.Parameter(torch.full((dimension,), math.log(beta_init/(1-beta_init))))
+            self.register_buffer("fixed_beta", None)
+        else:
+            self.register_parameter("beta_logits", None)
+            value = beta_fixed if policy_mode == "hybrid" and beta_mode == "fixed" else 0.0
+            self.register_buffer("fixed_beta", torch.full((dimension,), value))
+
+    @property
+    def beta(self):
+        return self.beta_logits.sigmoid() if self.beta_logits is not None else self.fixed_beta
+
+    def conditional_logits(self, X, parent_mask, prefix_mask, variable):
+        if self.policy_mode == "dense-only":
+            return self.dense(X, prefix_mask, variable)
+        sparse_logits = self.sparse(X, parent_mask, variable)
+        if self.policy_mode == "sparse-only":
+            return sparse_logits
+        return sparse_logits + self.beta[variable].unsqueeze(-1) * self.dense(X, prefix_mask, variable)
+
     @torch.no_grad()
-    def sample(self, U):
-        X = torch.zeros(len(U), self.dimension, dtype=torch.long, device=U.device)
-        visible = torch.zeros_like(X, dtype=next(self.parameters()).dtype)
-        order, rows = self._order(U), torch.arange(len(U), device=U.device)
-        for step in range(self.dimension):
+    def sample(self, structures, return_action_log_probs=False):
+        structures.validate()
+        order, adjacency = structures.permutation, structures.adjacency
+        B, n = order.shape
+        if n != self.dimension:
+            raise ValueError("Structure dimension differs from policy")
+        X = torch.zeros(B, n, dtype=torch.long, device=order.device)
+        prefix = torch.zeros_like(X, dtype=torch.bool)
+        rows, log_probs = torch.arange(B, device=X.device), []
+        for step in range(n):
             variable = order[:, step]
-            logits = self.next_logits(X, visible, variable, U)
-            X[rows, variable] = torch.distributions.Categorical(logits=logits).sample()
-            visible[rows, variable] = 1
-        return X
+            parents = adjacency[rows, :, variable] & prefix
+            logits = self.conditional_logits(X, parents, prefix, variable)
+            values = torch.distributions.Categorical(logits=logits).sample()
+            X[rows, variable] = values
+            log_probs.append(logits.log_softmax(-1).gather(1, values[:, None]).squeeze(1))
+            prefix[rows, variable] = True
+        return (X, torch.stack(log_probs, 1)) if return_action_log_probs else X
 
-    def log_prob(self, X, U):
-        if X.shape != (len(U), self.dimension):
-            raise ValueError("X must have shape [len(U), dimension]")
-        order, rows = self._order(U), torch.arange(len(U), device=U.device)
-        visible = torch.zeros_like(X, dtype=next(self.parameters()).dtype)
-        terms = []
-        for step in range(self.dimension):
-            variable = order[:, step]
-            logits = self.next_logits(X, visible, variable, U)
-            terms.append(F.log_softmax(logits, -1).gather(1, X[rows, variable, None].long()).squeeze(1))
-            # New mask tensor: autograd needs earlier masks unmodified.
-            visible = visible.scatter(1, variable[:, None], 1)
-        return torch.stack(terms, 1).sum(1)
+    def action_logits(self, X, structures):
+        structures.validate()
+        B, n = structures.permutation.shape
+        if X.shape != (B, self.dimension) or n != self.dimension:
+            raise ValueError("Solutions/structures have incompatible shapes")
+        if not ((X >= 0) & (X < self.alphabet_size) & (X == X.long())).all():
+            raise ValueError("Invalid solution alphabet")
+        order = structures.permutation
+        ranks = order.argsort(1)
+        prefix = ranks[:, None, :] < torch.arange(n, device=X.device)[None, :, None]
+        parents = structures.adjacency.transpose(1, 2).gather(1, order[:, :, None].expand(B, n, n))
+        return self.conditional_logits(X, parents, prefix, order)
 
-    def log_prob_matrix(self, X, U_candidates):
-        B, L = len(X), len(U_candidates)
-        expanded_X = X[:, None].expand(B, L, self.dimension).reshape(B * L, self.dimension)
-        expanded_U = U_candidates[None].expand(B, *U_candidates.shape).reshape(B * L, *U_candidates.shape[1:])
-        return self.log_prob(expanded_X, expanded_U).reshape(B, L)
+    def action_log_probs(self, X, structures):
+        """Selected-action log probabilities [B,n], in GENERATION order."""
+        logits = self.action_logits(X, structures)
+        targets = X.gather(1, structures.permutation).long()
+        return logits.log_softmax(-1).gather(2, targets[:, :, None]).squeeze(2)
+
+    def log_prob(self, X, structures):
+        return self.action_log_probs(X, structures).sum(1)
+
+    def log_prob_matrix(self, X, structures, chunk_size=None):
+        """Evaluate [B,L] alternative-structure likelihoods with bounded pair chunks."""
+        B, L = len(X), len(structures)
+        if B == 0 or L == 0:
+            raise ValueError("Likelihood matrix requires nonempty solutions and structures")
+        chunk_size = self.likelihood_chunk_size if chunk_size is None else chunk_size
+        if chunk_size < 1:
+            raise ValueError("chunk_size must be positive")
+        result = []
+        for start in range(0, B*L, chunk_size):
+            pairs = torch.arange(start, min(start+chunk_size, B*L), device=X.device)
+            result.append(self.log_prob(X[pairs//L], structures[pairs%L]))
+        return torch.cat(result).reshape(B, L)
+
+    def parameter_groups(self):
+        return {"sparse": list(self.sparse.parameters()) if self.sparse is not None else [],
+                "dense": list(self.dense.parameters()) if self.dense is not None else [],
+                "beta": [self.beta_logits] if self.beta_logits is not None else []}
+
+    def parameter_counts(self):
+        counts = {name: sum(p.numel() for p in parameters) for name, parameters in self.parameter_groups().items()}
+        return {**counts, "total": sum(counts.values())}
 
     def parameter_count(self):
-        return sum(p.numel() for p in self.parameters())
+        return self.parameter_counts()["total"]
+
+
+def make_policy(config, alphabet_size, device="cpu"):
+    return DAGResidualPolicy(config.n, alphabet_size, config.hidden, config.layers, config.embedding_dim,
+        config.policy_mode, config.beta_mode, config.beta_init, config.beta_fixed,
+        config.residual_bound, config.likelihood_chunk_size).to(device)

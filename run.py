@@ -1,6 +1,6 @@
-"""CLI configuration and validation, performed before model allocation."""
+"""Online random-permutation sparse-DAG policy with a bounded dense residual."""
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 import math
 
 
@@ -8,12 +8,6 @@ import math
 class Config:
     mode: str = "train"
     checkpoint: str | None = None
-    diag_batch_size: int = 32
-    diag_batches: int = 200
-    reference_batches: int = 2000
-    diag_seed: int = 0
-    diag_baseline: float | None = None
-    save_gradients: bool = False
     problem: str = "qubo"
     n: int = 16
     epistasis: int = 2
@@ -21,20 +15,30 @@ class Config:
     instance_source: str = "generated"
     instance_path: str | None = None
     instance_seed: int = 123
-    latent: str = "none"
-    num_latents: int = 4
-    latent_dim: int = 8
-    estimator: str = "joint"
-    mc_latents: int = 8
-    importance_clip: float | None = None
-    updates_per_batch: int = 1
+    optimizer: str = "ppo"
+    policy_mode: str = "hybrid"
+    graph_mode: str = "fixed"
+    graph_edge_prob: float = .05
+    graph_lr: float = .001
+    graph_sparsity_coef: float = 0.0
+    graph_entropy_coef: float = 0.0
+    order_mode: str = "random"
+    beta_mode: str = "learned"
+    beta_init: float = .1
+    beta_fixed: float = .1
+    beta_penalty: float = 0.0
+    residual_bound: float = 2.0
+    ppo_clip: float = .2
+    ppo_epochs: int = 4
+    ppo_minibatch_size: int = 32
+    ppo_reduction: str = "mean"
     hidden: int = 64
     layers: int = 2
     embedding_dim: int = 16
-    dropout: float = 0.0
+    likelihood_chunk_size: int = 128
     budget: int = 1024
-    batch_size: int = 64
-    lr: float = 0.001
+    batch_size: int = 32
+    lr: float = .001
     baseline: str = "ema"
     utility: str = "raw"
     grad_clip: float = 10.0
@@ -42,6 +46,7 @@ class Config:
     device: str = "auto"
     diag_every: int = 0
     diag_samples: int = 16
+    diag_structures: int = 8
     log_every: int = 1
     save_every: int = 10
     out: str | None = None
@@ -49,123 +54,88 @@ class Config:
     threads: int = 1
 
     def validate(self):
-        if self.mode not in ("train", "diagnose-gradient"):
-            raise ValueError("mode must be train or diagnose-gradient")
-        if self.mode == "train" and self.checkpoint:
-            raise ValueError("--checkpoint is supported only in --mode diagnose-gradient; training starts fresh")
-        if self.mode == "diagnose-gradient":
-            for name in ("diag_batch_size", "threads", "log_every"):
-                if getattr(self, name) < 1:
-                    raise ValueError(f"{name} must be positive")
-            if self.diag_batches < 2 or self.reference_batches < 2:
-                raise ValueError("diag-batches and reference-batches must each be at least 2")
-            if not 0 <= self.diag_seed < 2**32:
-                raise ValueError("diag-seed must lie in [0, 2**32)")
-            if self.diag_baseline is not None and not math.isfinite(self.diag_baseline):
-                raise ValueError("diag-baseline must be finite")
-            if self.utility != "raw":
-                raise ValueError("diagnose-gradient requires --utility raw; batch utilities change the fixed objective")
-            if self.baseline not in ("ema", "none"):
-                raise ValueError("baseline must be ema or none")
-            if self.checkpoint:
-                # The saved architecture, problem and prior override fresh-policy options.
-                return self
-            if self.latent in ("continuous", "random-permutation"):
-                raise ValueError("diagnose-gradient requires enumerable finite latents for Exact Marginal PG")
-        choices = {"problem": ("qubo", "nk", "nk3"),
-                   "latent": ("none", "categorical", "fixed-permutation", "random-permutation", "continuous"),
-                   "estimator": ("joint", "exact", "mc", "cross-is"),
-                   "baseline": ("ema", "none"), "utility": ("raw", "normalized", "rank"),
-                   "instance_source": ("generated", "file", "rl-eda")}
-        for key, values in choices.items():
-            if getattr(self, key) not in values:
-                raise ValueError(f"{key} must be one of {values}")
-        for key in ("n", "num_latents", "latent_dim", "mc_latents", "hidden", "layers", "embedding_dim",
-                    "budget", "batch_size", "updates_per_batch", "diag_samples", "log_every", "save_every", "threads"):
-            if getattr(self, key) < 1:
-                raise ValueError(f"{key} must be positive")
-        if self.diag_every < 0 or not 0 <= self.dropout < 1:
-            raise ValueError("diag_every must be nonnegative; dropout must lie in [0,1)")
-        if self.dropout != 0:
-            raise ValueError("dropout must be 0: stochastic dropout breaks sample/likelihood consistency")
-        if self.lr <= 0 or not math.isfinite(self.lr) or self.grad_clip < 0 or not math.isfinite(self.grad_clip):
-            raise ValueError("lr must be positive and grad_clip nonnegative (both finite)")
+        choices = {"mode": ("train", "diagnose-structure"), "problem": ("qubo", "nk", "nk3"),
+            "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce"),
+            "policy_mode": ("hybrid", "sparse-only", "dense-only"), "graph_mode": ("fixed", "learned"),
+            "order_mode": ("random", "fixed"), "beta_mode": ("learned", "fixed", "zero"),
+            "ppo_reduction": ("mean", "sum"), "baseline": ("ema", "none"), "utility": ("raw", "normalized", "rank")}
+        for key, options in choices.items():
+            if getattr(self, key) not in options:
+                raise ValueError(f"{key} must be one of {options}")
+        for name in ("n", "hidden", "layers", "embedding_dim", "likelihood_chunk_size", "budget", "batch_size",
+                     "ppo_epochs", "ppo_minibatch_size", "diag_samples", "diag_structures", "log_every", "save_every", "threads"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be positive")
+        for name in ("lr", "graph_lr", "residual_bound"):
+            if not math.isfinite(getattr(self, name)) or getattr(self, name) <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+        for name in ("grad_clip", "beta_penalty", "graph_sparsity_coef", "graph_entropy_coef"):
+            if not math.isfinite(getattr(self, name)) or getattr(self, name) < 0:
+                raise ValueError(f"{name} must be finite and nonnegative")
+        if not 0 <= self.graph_edge_prob <= 1 or (self.graph_mode == "learned" and not 0 < self.graph_edge_prob < 1):
+            raise ValueError("graph-edge-prob must lie in [0,1], strictly inside for learned graphs")
+        if not 0 < self.beta_init < 1 or not 0 <= self.beta_fixed <= 1 or not 0 < self.ppo_clip < 1:
+            raise ValueError("beta-init and ppo-clip must lie in (0,1); beta-fixed in [0,1]")
+        if self.diag_every < 0 or not 0 <= self.seed < 2**32:
+            raise ValueError("diag-every must be nonnegative and seed must lie in [0,2**32)")
+        if self.mode == "diagnose-structure":
+            if not self.checkpoint:
+                raise ValueError("diagnose-structure requires --checkpoint")
+            return self
+        if self.checkpoint:
+            raise ValueError("Training always starts fresh; --checkpoint is for diagnose-structure")
         if self.problem != "qubo" and not 0 <= self.epistasis < self.n:
             raise ValueError("NK epistasis must satisfy 0 <= K < n")
-        if self.estimator == "exact" and self.latent in ("continuous", "random-permutation"):
-            raise ValueError("exact requires an enumerable latent distribution")
-        if self.updates_per_batch > 1 and self.estimator != "cross-is":
-            raise ValueError("updates_per_batch > 1 requires cross-is with frozen marginal behavior correction")
-        if self.importance_clip is not None and (self.estimator != "cross-is" or self.importance_clip <= 0 or not math.isfinite(self.importance_clip)):
-            raise ValueError("importance_clip must be positive and is only valid for cross-is")
-        if self.latent == "fixed-permutation" and self.num_latents > math.factorial(self.n):
-            raise ValueError("num_latents exceeds n! distinct permutations")
         if not self.instance_path and (self.instance_source == "file" or (self.instance_source == "rl-eda" and self.problem != "qubo")):
             raise ValueError("instance-path is required for file sources and RL-EDA NK/NK3; QUBO defaults to instances/QUBO")
         if self.instance_source == "generated" and self.instance_path:
             raise ValueError("instance-path requires --instance-source file or rl-eda")
+        if self.policy_mode == "dense-only" and self.graph_mode == "learned":
+            raise ValueError("dense-only ignores graphs; use graph-mode fixed for this ablation")
         return self
 
     def to_dict(self):
         return asdict(self)
 
 
+HELP = {
+    "mode": "train or frozen checkpoint diagnose-structure", "checkpoint": "Trusted DAG-residual checkpoint; training never resumes/pretrains",
+    "problem": "qubo, nk, or nk3", "n": "Number of variables", "epistasis": "NK epistasis K; RL-EDA QUBO type t",
+    "instance": "Generated instance label; RL-EDA QUBO IDs 1..10", "instance_source": "generated, file, or rl-eda",
+    "instance_path": "Local instance file/directory; rl-eda QUBO defaults to instances/QUBO",
+    "instance_seed": "Benchmark seed independent of training seed", "optimizer": "ppo (per-variable surrogate) or reinforce (joint PG)",
+    "policy_mode": "hybrid, sparse-only, or dense-only", "graph_mode": "fixed or learned Bernoulli DAG prior",
+    "graph_edge_prob": "Initial/fixed probability for each eligible directed edge", "graph_lr": "Separate graph Adam learning rate",
+    "graph_sparsity_coef": "Penalty on exact expected graph edge count", "graph_entropy_coef": "Bonus on expected conditional graph entropy",
+    "order_mode": "random per-candidate permutation, or fixed natural-order ablation", "beta_mode": "learned, fixed, or zero (hybrid only)",
+    "beta_init": "Initial per-variable sigmoid gate in learned mode", "beta_fixed": "Per-variable constant gate for fixed-beta ablation",
+    "beta_penalty": "Penalty coefficient on sum of effective beta gates", "residual_bound": "Dense logits bounded by c*tanh(.)",
+    "ppo_clip": "Per-decision ratio clipping epsilon", "ppo_epochs": "Generator epochs per fresh population (PPO only)",
+    "ppo_minibatch_size": "Generator minibatch size; keeps old rollout structures/contexts", "ppo_reduction": "mean over decisions or sum then population mean",
+    "hidden": "Branch MLP hidden width", "layers": "Branch MLP hidden layer count", "embedding_dim": "Variable embedding width in each branch",
+    "likelihood_chunk_size": "Maximum solution/structure pairs per likelihood evaluation chunk",
+    "budget": "Attempted queries including duplicate samples and cache hits", "batch_size": "Fresh solutions per population",
+    "lr": "Generator Adam learning rate", "baseline": "ema of PREVIOUS populations, or none", "utility": "raw, normalized, or rank (last two are alternative surrogates)",
+    "grad_clip": "Gradient norm cap for each optimizer; 0 disables", "seed": "Initialization and sampling seed",
+    "device": "auto, cpu, cuda, or cuda:index", "diag_every": "Extra structural diagnostics every N populations; 0 disables",
+    "diag_samples": "Samples per fixed structure in standalone diagnostics", "diag_structures": "Number of alternative structures in diagnostics",
+    "log_every": "Terminal interval in populations; CSV always logs every population", "save_every": "Checkpoint interval in populations",
+    "out": "New output directory; existing directories are rejected", "cache": "Cache objectives but retain attempted-query stopping budget",
+    "threads": "PyTorch CPU thread count",
+}
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    defaults = Config()
-    groups = {
-        "Mode": "mode checkpoint",
-        "Problem": "problem n epistasis instance instance_source instance_path instance_seed",
-        "Latent": "latent num_latents latent_dim",
-        "Estimator": "estimator mc_latents importance_clip updates_per_batch",
-        "Policy": "hidden layers embedding_dim dropout",
-        "Training": "budget batch_size lr baseline utility grad_clip seed device cache threads",
-        "Diagnostics": "diag_every diag_samples log_every save_every out",
-        "Frozen gradient comparison": "diag_batch_size diag_batches reference_batches diag_seed diag_baseline save_gradients",
-    }
-    help_text = {
-        "mode": "train or diagnose-gradient (paired gradients at one frozen policy)",
-        "checkpoint": "Trusted local checkpoint for diagnose-gradient; saved policy/prior/problem take precedence",
-        "diag_batch_size": "Population size B for each paired diagnostic and MC reference batch",
-        "diag_batches": "Independent paired Joint/Exact gradient batches (at least 2)",
-        "reference_batches": "Additional independent exact-marginal MC reference batches on large spaces (at least 2)",
-        "diag_seed": "Seed for diagnostic sampling, independent of policy initialization/training seed",
-        "diag_baseline": "Fixed scalar baseline; default is checkpoint baseline or zero for a fresh policy",
-        "save_gradients": "Also save paired raw gradient matrices and reference vector to gradient_vectors.npz",
-        "problem": "qubo, nk, or nk3", "n": "Number of decision variables",
-        "latent": "none, categorical, fixed-permutation, random-permutation, continuous",
-        "num_latents": "Fixed support size K for categorical/fixed-permutation latents",
-        "latent_dim": "Gaussian latent dimension d",
-        "hidden": "Width of each shared autoregressive MLP hidden layer",
-        "layers": "Number of MLP hidden layers", "embedding_dim": "Learned conditioning feature width",
-        "batch_size": "Solutions queried in each fresh population",
-        "lr": "Adam learning rate", "seed": "Network initialization and training sampling seed",
-        "instance_seed": "Benchmark generation base seed, independent of training seed",
-        "estimator": "joint, exact, mc (finite-L biased), cross-is (exact finite proposal marginal)",
-        "baseline": "ema (previous batches only) or none", "utility": "raw, normalized, or rank (latter two change objective)",
-        "instance_source": "generated, file, or rl-eda", "instance_path": "Instance file/directory; rl-eda QUBO defaults to bundled instances/QUBO",
-        "instance": "Instance identifier; RL-EDA QUBO uses 1..10; generated accepts any label",
-        "epistasis": "NK interactions K; RL-EDA QUBO instance type t",
-        "mc_latents": "Independent proposal latent count L", "importance_clip": "Upper full-solution weight cap (biased)",
-        "updates_per_batch": "Optimizer steps; >1 requires cross-is",
-        "dropout": "Must be zero for consistent conditional likelihoods",
-        "cache": "Cache rewards; budget still counts attempted queries",
-        "diag_every": "Diagnostic interval in batches, 0 disables", "diag_samples": "Independent gradient replicates; exact oracle only if D^n <= 4096",
-        "log_every": "Terminal interval in batches (CSV always records every batch)",
-        "save_every": "Checkpoint interval in batches", "out": "New output directory; existing paths are rejected",
-        "device": "auto, cpu, cuda, or cuda:index", "grad_clip": "Gradient norm cap, 0 disables",
-        "threads": "PyTorch CPU thread count", "budget": "Attempted query budget (including cache hits)",
-    }
-    for title, fields in groups.items():
-        group = p.add_argument_group(title)
-        for name in fields.split():
-            value = getattr(defaults, name)
-            kw = {"default": value, "help": help_text.get(name, name.replace("_", " "))}
-            if isinstance(value, bool):
-                kw["action"] = "store_true"
-            else:
-                kw["type"] = float if name in ("importance_clip", "diag_baseline") else (type(value) if value is not None else str)
-            group.add_argument("--" + name.replace("_", "-"), **kw)
+    config = Config()
+    for field in fields(config):
+        value = getattr(config, field.name)
+        kwargs = {"default": value, "help": HELP[field.name]}
+        if isinstance(value, bool):
+            kwargs["action"] = "store_true"
+        else:
+            kwargs["type"] = type(value) if value is not None else str
+        p.add_argument("--" + field.name.replace("_", "-"), **kwargs)
     return p
 
 
@@ -174,12 +144,12 @@ def main():
     config = Config(**vars(cli.parse_args()))
     try:
         config.validate()
-        if config.mode == "diagnose-gradient":
-            from diagnostics import diagnose_gradient
-            diagnose_gradient(config)
-        else:
+        if config.mode == "train":
             from trainer import train
             train(config)
+        else:
+            from diagnostics import diagnose_checkpoint
+            diagnose_checkpoint(config)
     except (ValueError, FileNotFoundError, FileExistsError) as error:
         cli.error(str(error))
 

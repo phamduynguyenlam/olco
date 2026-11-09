@@ -1,122 +1,112 @@
 import json
+import math
+from pathlib import Path
+import subprocess
+import sys
 import pandas as pd
 import pytest
 import torch
 from run import Config
 from trainer import train, load_checkpoint
+from policy import make_policy
+from utils import seed_all, EvaluationCounter
+from benchmarks import QUBO
 
 
-@pytest.mark.parametrize('problem', ['qubo', 'nk', 'nk3'])
-def test_budget_seed_checkpoint(tmp_path, problem):
-    config = Config(problem=problem, n=4, epistasis=1, budget=11, batch_size=4, hidden=8, layers=1,
-                    out=str(tmp_path / 'a'))
-    a = train(config)
-    config.out = str(tmp_path / 'b')
-    b = train(config)
-    assert a['fe'] == b['fe'] == 11
-    assert a['best_solution'] == b['best_solution']
-    assert a['best'] == b['best']
-    frame = pd.read_csv(tmp_path / 'a' / 'metrics.csv')
-    assert frame.fe.tolist() == [4, 8, 11]
-    policy, payload = load_checkpoint(tmp_path / 'a' / 'checkpoint.pt')
-    assert payload['counter'].queries == 11
-    assert torch.isfinite(policy.log_prob(torch.tensor([a['best_solution']]), policy.latent_distribution.sample(1, 'cpu'))).all()
-    assert json.loads((tmp_path / 'a' / 'summary.json').read_text())['native_objective_score'] == a['best']
+ABLATIONS = [('dense-only','zero','fixed'),('sparse-only','zero','fixed'),
+             ('hybrid','fixed','fixed'),('hybrid','learned','fixed'),('hybrid','learned','learned'),('hybrid','zero','learned')]
+
+
+@pytest.mark.parametrize('problem',['qubo','nk','nk3'])
+@pytest.mark.parametrize('optimizer',['ppo','reinforce'])
+@pytest.mark.parametrize('mode,beta,graph',ABLATIONS)
+def test_compatible_training_and_checkpoint(tmp_path,problem,optimizer,mode,beta,graph):
+    config = Config(problem=problem,n=4,epistasis=1,optimizer=optimizer,policy_mode=mode,beta_mode=beta,graph_mode=graph,
+        graph_edge_prob=.3,hidden=5,layers=1,embedding_dim=3,budget=11,batch_size=4,ppo_epochs=2,ppo_minibatch_size=3,
+        diag_every=1,diag_structures=3,device='cpu',out=str(tmp_path/'run'))
+    summary = train(config)
+    assert summary['fe']==summary['objective_evaluations']==11
+    assert summary['unique_solutions']+summary['duplicates']==11
+    assert summary['graph_updates']==(3 if graph=='learned' else 0)
+    expected_updates=2*(math.ceil(4/3)*2+math.ceil(3/3)) if optimizer=='ppo' else 3
+    assert summary['generator_updates']==expected_updates
+    frame=pd.read_csv(tmp_path/'run'/'metrics.csv')
+    assert frame.fe.tolist()==[4,8,11]
+    assert frame.filter(regex='grad_norm').notna().all().all()
+    assert len(json.loads(frame.beta_values.iloc[-1]))==4
+    policy,payload=load_checkpoint(tmp_path/'run'/'checkpoint.pt')
+    u=payload['structural_distribution'].sample(4)
+    assert torch.isfinite(policy.log_prob(policy.sample(u),u)).all()
+    assert payload['generator_optimizer'] and (payload['graph_optimizer'] is not None)==(graph=='learned')
+    if graph=='learned':
+        initial=math.log(.3/.7)
+        assert not torch.allclose(payload['structural_distribution'].graph_prior.edge_logits,torch.full((4,4),initial))
+    if mode=='hybrid' and beta=='learned':
+        assert not torch.equal(policy.beta.detach(),torch.full((4,),.1))
+    assert pd.read_csv(tmp_path/'run'/'diagnostics.csv').diagnostic_objective_evaluations.sum()==0
+    X=torch.tensor([summary['best_solution']])
+    assert payload['benchmark'].evaluate(X).item()==summary['native_objective_score']
     with pytest.raises(FileExistsError):
         train(config)
 
 
-COMBINATIONS = [(latent, estimator) for latent in ['none','categorical','fixed-permutation','random-permutation','continuous']
-                for estimator in ['joint','exact','mc','cross-is']
-                if not (latent in ['random-permutation','continuous'] and estimator == 'exact')]
+def test_determinism_and_diagnostic_rng_isolation(tmp_path):
+    config=Config(n=4,graph_mode='learned',hidden=5,layers=1,embedding_dim=3,budget=11,batch_size=4,
+        ppo_epochs=2,device='cpu',seed=8,out=str(tmp_path/'a'))
+    a=train(config)
+    config.diag_every,config.out=1,str(tmp_path/'b')
+    b=train(config)
+    assert a['best_solution']==b['best_solution']
+    left=pd.read_csv(tmp_path/'a'/'metrics.csv').drop(columns='elapsed')
+    right=pd.read_csv(tmp_path/'b'/'metrics.csv').drop(columns='elapsed')
+    pd.testing.assert_frame_equal(left,right)
 
 
-@pytest.mark.parametrize('latent,estimator', COMBINATIONS)
-@pytest.mark.parametrize('problem', ['qubo','nk','nk3'])
-def test_compatible_smoke(tmp_path,latent,estimator,problem):
-    config = Config(problem=problem,n=4,epistasis=1,latent=latent,estimator=estimator,hidden=5,layers=1,
-                    budget=9,batch_size=4,mc_latents=3,updates_per_batch=2 if estimator=='cross-is' else 1,
-                    device='cpu',out=str(tmp_path/'smoke'))
-    summary = train(config)
-    assert summary['fe'] == summary['objective_evaluations'] == 9
-    assert summary['unique_solutions'] + summary['duplicates'] == 9
-    policy,payload = load_checkpoint(tmp_path/'smoke'/'checkpoint.pt')
-    U = policy.latent_distribution.sample(4,'cpu')
-    assert torch.isfinite(policy.log_prob(policy.sample(U),U)).all()
-
-
-@pytest.mark.parametrize('changes', [dict(updates_per_batch=2),dict(latent='continuous',estimator='exact'),
-                                    dict(latent='random-permutation',estimator='exact'),dict(dropout=.1),
-                                    dict(importance_clip=2),dict(n=2,epistasis=2,problem='nk'),dict(budget=0)])
-def test_invalid_combinations(changes):
-    with pytest.raises(ValueError):
-        Config(**changes).validate()
-
-
-def test_repeated_samples_and_cache():
-    from utils import EvaluationCounter
-    from benchmarks import QUBO
-    for cache in (False,True):
-        counter = EvaluationCounter(QUBO.generated(4),7,cache)
+def test_caching_repeats_and_budget():
+    for cache in [False,True]:
+        counter=EvaluationCounter(QUBO.generated(4),7,cache)
         counter.evaluate(torch.zeros(4,4,dtype=torch.long))
         counter.evaluate(torch.zeros(3,4,dtype=torch.long))
-        assert counter.queries == 7 and counter.duplicates == 6
-        assert counter.evaluations == (1 if cache else 7)
+        assert counter.queries==7 and counter.duplicates==6
+        assert counter.evaluations==(1 if cache else 7)
         with pytest.raises(ValueError):
             counter.evaluate(torch.zeros(1,4,dtype=torch.long))
 
 
+@pytest.mark.parametrize('changes',[dict(graph_edge_prob=-1),dict(graph_mode='learned',graph_edge_prob=0),
+    dict(beta_init=0),dict(beta_fixed=2),dict(residual_bound=0),dict(ppo_clip=1),dict(ppo_epochs=0),
+    dict(policy_mode='dense-only',graph_mode='learned'),dict(problem='nk',n=2,epistasis=2),dict(budget=0)])
+def test_invalid_configuration(changes):
+    with pytest.raises(ValueError):
+        Config(**changes).validate()
+
+
+def test_legacy_checkpoint_clear_error(tmp_path):
+    path=tmp_path/'old.pt'
+    torch.save({'config':{'latent':'categorical'},'policy':{}},path)
+    with pytest.raises(ValueError,match='legacy'):
+        load_checkpoint(path)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA unavailable')
-@pytest.mark.parametrize('latent,estimator', COMBINATIONS)
-def test_cuda_smoke(tmp_path,latent,estimator):
-    config = Config(n=4,latent=latent,estimator=estimator,budget=5,batch_size=4,hidden=5,layers=1,
-                    device='cuda',out=str(tmp_path/'cuda'))
-    assert train(config)['fe'] == 5
+@pytest.mark.parametrize('optimizer',['reinforce','ppo'])
+@pytest.mark.parametrize('graph',['fixed','learned'])
+def test_cuda_training(tmp_path,optimizer,graph):
+    result=train(Config(problem='nk3',n=4,epistasis=1,optimizer=optimizer,graph_mode=graph,hidden=5,layers=1,
+        embedding_dim=3,budget=7,batch_size=4,ppo_epochs=2,device='cuda',out=str(tmp_path/'cuda')))
+    assert result['fe']==7
 
 
-@pytest.mark.parametrize('latent,estimator',[('categorical','exact'),('continuous','cross-is')])
-def test_diagnostics_do_not_change_training(tmp_path,latent,estimator):
-    config = Config(n=4,latent=latent,estimator=estimator,budget=9,batch_size=4,hidden=5,layers=1,
-                    seed=4,device='cpu',out=str(tmp_path/'plain'))
-    plain = train(config)
-    config.diag_every,config.diag_samples,config.out = 1,3,str(tmp_path/'diagnostic')
-    diagnostic = train(config)
-    assert plain['best_solution'] == diagnostic['best_solution']
-    a = pd.read_csv(tmp_path/'plain'/'metrics.csv').drop(columns=['elapsed'])
-    b = pd.read_csv(tmp_path/'diagnostic'/'metrics.csv').drop(columns=['elapsed'])
-    pd.testing.assert_frame_equal(a,b)
-    diag = pd.read_csv(tmp_path/'diagnostic'/'diagnostics.csv')
-    assert len(diag)==3 and diag.grad_var.notna().all()
-    assert diag.reference_available.all() == (latent=='categorical')
-    assert diag.diagnostic_oracle_calls.sum()==36
-    assert diagnostic['objective_evaluations']==9
-    policy,payload = load_checkpoint(tmp_path/'diagnostic'/'checkpoint.pt')
-    reference_policy,_ = load_checkpoint(tmp_path/'plain'/'checkpoint.pt')
-    for a,b in zip(policy.parameters(),reference_policy.parameters()):
-        torch.testing.assert_close(a,b,atol=0,rtol=0)
-
-
-def test_plot_real_logs_and_confidence_intervals(tmp_path):
-    import subprocess
-    import sys
-    from pathlib import Path
-    import numpy as np
-    for seed in [0,1]:
-        train(Config(n=4,latent='categorical',estimator='exact',budget=5,batch_size=4,hidden=5,layers=1,
-                     diag_every=1,diag_samples=2,device='cpu',seed=seed,out=str(tmp_path/f'run{seed}')))
-    # Exercise the public plotting CLI in its own process. Some Anaconda
-    # installations bundle incompatible OpenMP DLLs in MKL and PyTorch;
-    # training and publication plotting are separate entry points by design.
-    out = tmp_path/'figures'
-    command = [sys.executable,str(Path(__file__).resolve().parents[1]/'plot.py'),str(tmp_path),
-               '--out',str(out),'--bootstrap-samples','20']
-    result = subprocess.run(command,capture_output=True,text=True)
+def test_plotting_cli_and_sweep(tmp_path):
+    for mode in ['hybrid','sparse-only','dense-only']:
+        train(Config(n=4,policy_mode=mode,hidden=5,layers=1,embedding_dim=3,budget=7,batch_size=4,
+            ppo_epochs=2,device='cpu',out=str(tmp_path/mode)))
+    root=Path(__file__).resolve().parents[1]
+    result=subprocess.run([sys.executable,str(root/'plot.py'),str(tmp_path),'--out',str(tmp_path/'figures'),
+        '--bootstrap-samples','20'],capture_output=True,text=True)
     assert result.returncode==0,result.stdout+result.stderr
-    assert (out/'manifest.json').is_file()
-    assert len(list(out.glob('*.pdf')))>=7
-    from plot import bootstrap_interval
-    mean,low,high = bootstrap_interval([[1.,2.],[3.,4.]],['a','a'],[0,1],samples=100)
-    np.testing.assert_allclose(mean,[2.,3.])
-    assert (low<=mean).all() and (mean<=high).all()
-    result = subprocess.run(command,capture_output=True,text=True)
-    assert result.returncode!=0 and 'exists' in result.stderr
+    assert len(list((tmp_path/'figures').glob('*.pdf')))>=10
+    result=subprocess.run([sys.executable,str(root/'scripts'/'sweep_phase1.py'),'--dry-run','--problems','qubo',
+        '--instances','1','--seeds','0','--n','64','--instance-source','rl-eda'],capture_output=True,text=True)
+    assert result.returncode==0,result.stdout+result.stderr
+    assert '--instance-source rl-eda' in result.stdout

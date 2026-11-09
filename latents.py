@@ -1,160 +1,167 @@
-"""Fixed priors. Learnable conditioning belongs to the policy."""
-from abc import ABC, abstractmethod
+"""Permutation-conditioned Bernoulli DAG priors; no benchmark information is used."""
+from dataclasses import dataclass
 import itertools
 import math
-import random
 import torch
+from torch import nn
+from torch.nn import functional as F
 
 
-class LatentDistribution(ABC):
-    kind = "none"
-    enumerable = False
-    is_permutation = False
-
-    @property
-    def metadata(self):
-        return {"type": self.kind, "enumerable": self.enumerable}
-
-    @abstractmethod
-    def sample(self, batch_size, device):
-        pass
-
-    def enumerate(self):
-        raise ValueError(f"{self.kind} cannot be enumerated")
-
-    @abstractmethod
-    def log_prob(self, U):
-        pass
-
-    def encode(self, U):
-        return U
+def eligible_edges(permutations):
+    ranks = permutations.argsort(1)
+    return ranks[:, :, None] < ranks[:, None, :]
 
 
-class NoLatent(LatentDistribution):
-    enumerable = True
-    num_latents = 1
+@dataclass
+class Structures:
+    permutation: torch.Tensor
+    adjacency: torch.Tensor  # [batch, source, destination], bool
 
-    def sample(self, batch_size, device):
-        return torch.zeros(batch_size, dtype=torch.long, device=device)
+    def __len__(self):
+        return len(self.permutation)
 
-    def enumerate(self):
-        return torch.zeros(1, dtype=torch.long)
+    def __getitem__(self, index):
+        if isinstance(index, int):
+            index = slice(index, index + 1)
+        return Structures(self.permutation[index], self.adjacency[index])
 
-    def log_prob(self, U):
-        return torch.where(U == 0, 0.0, -torch.inf)
+    def to(self, device):
+        return Structures(self.permutation.to(device), self.adjacency.to(device))
 
-
-class CategoricalLatent(LatentDistribution):
-    kind = "categorical"
-    enumerable = True
-
-    def __init__(self, num_latents=4):
-        if num_latents < 1:
-            raise ValueError("num_latents must be positive")
-        self.num_latents = num_latents
-
-    @property
-    def metadata(self):
-        return {**super().metadata, "num_latents": self.num_latents, "prior": "fixed uniform"}
-
-    def sample(self, batch_size, device):
-        return torch.randint(self.num_latents, (batch_size,), device=device)
-
-    def enumerate(self):
-        return torch.arange(self.num_latents)
-
-    def log_prob(self, U):
-        valid = (U >= 0) & (U < self.num_latents) & (U == U.long())
-        return torch.where(valid, -math.log(self.num_latents), -torch.inf)
+    def validate(self):
+        p, g = self.permutation, self.adjacency
+        if p.ndim != 2 or p.dtype != torch.long or g.dtype != torch.bool:
+            raise ValueError("Structures require long permutations [B,n] and bool adjacency [B,n,n]")
+        b, n = p.shape
+        if n < 1 or g.shape != (b, n, n) or p.device != g.device:
+            raise ValueError("Incompatible structure dimensions/devices")
+        if not torch.equal(p.sort(1).values, torch.arange(n, device=p.device).expand(b, n)):
+            raise ValueError("Invalid permutation")
+        if (g & ~eligible_edges(p)).any():
+            raise ValueError("Graph has a self-loop or an edge inconsistent with its permutation")
+        return self
 
 
-class FixedPermutationLatent(LatentDistribution):
-    kind = "fixed-permutation"
-    enumerable = True
-    is_permutation = True
-
-    def __init__(self, dimension, num_latents=4, seed=0):
-        total = math.factorial(dimension)
-        if not 1 <= num_latents <= total:
-            raise ValueError("num_latents must lie in [1,n!]")
-        self.dimension, self.num_latents = dimension, num_latents
-        rng = random.Random(seed)
-        # Bounded construction avoids rejection loops near K=n!.
-        if total <= 100000 and num_latents > total // 3:
-            permutations = rng.sample(list(itertools.permutations(range(dimension))), num_latents)
+class BernoulliDAGPrior(nn.Module):
+    """Independent directed edge probabilities, scored only where sigma permits."""
+    def __init__(self, dimension, mode="fixed", edge_prob=.05):
+        super().__init__()
+        if dimension < 1 or mode not in ("fixed", "learned") or not 0 <= edge_prob <= 1:
+            raise ValueError("Invalid graph prior configuration")
+        if mode == "learned" and not 0 < edge_prob < 1:
+            raise ValueError("Learned edge initialization must be strictly between zero and one")
+        self.dimension, self.mode, self.initial_edge_prob = dimension, mode, edge_prob
+        if mode == "learned":
+            self.edge_logits = nn.Parameter(torch.full((dimension, dimension), math.log(edge_prob / (1-edge_prob))))
+            self.register_buffer("fixed_probabilities", None)
         else:
-            seen, permutations = set(), []
-            while len(permutations) < num_latents:
-                permutation = tuple(rng.sample(range(dimension), dimension))
-                if permutation not in seen:
-                    seen.add(permutation)
-                    permutations.append(permutation)
-        self.permutations = torch.tensor(permutations, dtype=torch.long)
+            self.register_parameter("edge_logits", None)
+            self.register_buffer("fixed_probabilities", torch.full((dimension, dimension), float(edge_prob)))
+
+    @property
+    def probabilities(self):
+        return self.edge_logits.sigmoid() if self.mode == "learned" else self.fixed_probabilities
+
+    @torch.no_grad()
+    def sample(self, batch_size, permutations):
+        if permutations.shape != (batch_size, self.dimension):
+            raise ValueError("Permutation shape differs from graph-prior batch/dimension")
+        graphs = torch.rand(batch_size, self.dimension, self.dimension, device=permutations.device)
+        return (graphs < self.probabilities.to(permutations.device)) & eligible_edges(permutations)
+
+    def log_prob(self, graphs, permutations):
+        allowed = eligible_edges(permutations)
+        if graphs.shape != allowed.shape or graphs.dtype != torch.bool:
+            raise ValueError("Expected bool graphs [B,n,n]")
+        if self.mode == "learned":
+            yes, no = F.logsigmoid(self.edge_logits), F.logsigmoid(-self.edge_logits)
+        else:
+            yes, no = self.probabilities.log(), torch.log1p(-self.probabilities)
+        terms = torch.where(graphs, yes, no)
+        scores = torch.where(allowed, terms, 0).sum((1, 2))
+        return scores.masked_fill((graphs & ~allowed).any((1, 2)), -torch.inf)
+
+    def _edge_entropies(self):
+        p = self.probabilities
+        if self.mode == "learned":
+            return -p * F.logsigmoid(self.edge_logits) - (1-p) * F.logsigmoid(-self.edge_logits)
+        return -torch.special.xlogy(p, p) - torch.special.xlogy(1-p, 1-p)
+
+    def entropy(self, permutations):
+        return (self._edge_entropies() * eligible_edges(permutations)).sum((1, 2))
+
+    def expected_num_edges(self, permutations):
+        return (self.probabilities * eligible_edges(permutations)).sum((1, 2))
 
     @property
     def metadata(self):
-        return {**super().metadata, "num_latents": self.num_latents, "permutations": self.permutations.tolist()}
-
-    def sample(self, batch_size, device):
-        return self.permutations.to(device)[torch.randint(self.num_latents, (batch_size,), device=device)]
-
-    def enumerate(self):
-        return self.permutations.clone()
-
-    def log_prob(self, U):
-        valid = (U[:, None] == self.permutations.to(U.device)[None]).all(-1).any(-1)
-        return torch.where(valid, -math.log(self.num_latents), -torch.inf)
+        return {"type": "independent_bernoulli_dag", "mode": self.mode,
+                "dimension": self.dimension, "initial_edge_prob": self.initial_edge_prob}
 
 
-class RandomPermutationLatent(LatentDistribution):
-    kind = "random-permutation"
-    is_permutation = True
+class StructuralLatentDistribution(nn.Module):
+    """A distribution on REPRESENTATIONS (sigma,G), including permutation mass."""
+    def __init__(self, dimension, graph_mode="fixed", edge_prob=.05, order_mode="random"):
+        super().__init__()
+        if order_mode not in ("random", "fixed"):
+            raise ValueError("order_mode must be random or fixed")
+        self.dimension, self.order_mode = dimension, order_mode
+        self.graph_prior = BernoulliDAGPrior(dimension, graph_mode, edge_prob)
 
-    def __init__(self, dimension):
-        if dimension < 1:
-            raise ValueError("dimension must be positive")
-        self.dimension = dimension
+    @torch.no_grad()
+    def sample(self, batch_size, device=None):
+        device = device or self.graph_prior.probabilities.device
+        if self.order_mode == "random":
+            permutations = torch.stack([torch.randperm(self.dimension, device=device) for _ in range(batch_size)])
+        else:
+            permutations = torch.arange(self.dimension, device=device).expand(batch_size, -1).clone()
+        return Structures(permutations, self.graph_prior.sample(batch_size, permutations))
 
-    def sample(self, batch_size, device):
-        return torch.stack([torch.randperm(self.dimension, device=device) for _ in range(batch_size)])
+    def log_prob(self, structures):
+        structures.validate()
+        graph_score = self.graph_prior.log_prob(structures.adjacency, structures.permutation)
+        if self.order_mode == "random":
+            return graph_score - math.lgamma(self.dimension + 1)
+        valid = (structures.permutation == torch.arange(self.dimension, device=graph_score.device)).all(1)
+        return graph_score.masked_fill(~valid, -torch.inf)
 
-    def log_prob(self, U):
-        valid = (U.sort(1).values == torch.arange(self.dimension, device=U.device)).all(1)
-        return torch.where(valid, -math.lgamma(self.dimension + 1), -torch.inf)
+    def _average_eligible(self):
+        p = self.graph_prior.probabilities
+        if self.order_mode == "random":
+            return (~torch.eye(self.dimension, device=p.device, dtype=torch.bool)).to(p.dtype) * .5
+        return torch.triu(torch.ones_like(p), diagonal=1)
 
-    @property
-    def metadata(self):
-        return {**super().metadata, "dimension": self.dimension, "prior": "uniform over n! permutations"}
+    def expected_num_edges(self):
+        return (self.graph_prior.probabilities * self._average_eligible()).sum()
 
-
-class ContinuousLatent(LatentDistribution):
-    kind = "continuous"
-
-    def __init__(self, latent_dim=8):
-        if latent_dim < 1:
-            raise ValueError("latent_dim must be positive")
-        self.latent_dim = latent_dim
-
-    def sample(self, batch_size, device):
-        return torch.randn(batch_size, self.latent_dim, device=device)
-
-    def log_prob(self, U):
-        return -0.5 * (U.square() + math.log(2 * math.pi)).sum(-1)
+    def entropy(self):
+        """E_sigma H(rho(G|sigma)), not the entropy of the DAG quotient space."""
+        return (self.graph_prior._edge_entropies() * self._average_eligible()).sum()
 
     @property
     def metadata(self):
-        return {**super().metadata, "latent_dim": self.latent_dim, "prior": "N(0,I)"}
+        return {**self.graph_prior.metadata, "order_mode": self.order_mode,
+                "representation": "permutation and adjacency; G[source,destination]"}
 
 
-def make_latent(config):
-    if config.latent == "none":
-        return NoLatent()
-    if config.latent == "categorical":
-        return CategoricalLatent(config.num_latents)
-    if config.latent == "fixed-permutation":
-        return FixedPermutationLatent(config.n, config.num_latents, config.seed)
-    if config.latent == "random-permutation":
-        return RandomPermutationLatent(config.n)
-    if config.latent == "continuous":
-        return ContinuousLatent(config.latent_dim)
-    raise ValueError(f"Unknown latent: {config.latent}")
+def make_structural_distribution(config, device="cpu"):
+    return StructuralLatentDistribution(config.n, config.graph_mode, config.graph_edge_prob, config.order_mode).to(device)
+
+
+def enumerate_structures(distribution, max_representations=10000):
+    """Tiny-space correctness oracle only; never enumerate in online training."""
+    n = distribution.dimension
+    count = (math.factorial(n) if distribution.order_mode == "random" else 1) * 2 ** (n*(n-1)//2)
+    if count > max_representations:
+        raise ValueError("Structural enumeration exceeds diagnostic limit")
+    permutations = itertools.permutations(range(n)) if distribution.order_mode == "random" else [tuple(range(n))]
+    orders, graphs = [], []
+    for permutation in permutations:
+        edges = [(permutation[i], permutation[j]) for i in range(n) for j in range(i+1, n)]
+        for bits in itertools.product((False, True), repeat=len(edges)):
+            graph = torch.zeros(n, n, dtype=torch.bool)
+            for (i, j), bit in zip(edges, bits):
+                graph[i, j] = bit
+            orders.append(permutation)
+            graphs.append(graph)
+    return Structures(torch.tensor(orders, dtype=torch.long), torch.stack(graphs)).to(distribution.graph_prior.probabilities.device)

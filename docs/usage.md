@@ -1,372 +1,182 @@
-# Online latent-conditioned policy learning
+# DAG-residual experiments and correctness conventions
 
-README.md is intentionally empty at the repository owner's request. This file
-keeps reproducible commands and the experimental conventions available.
+See [README.md](../README.md) for installation, model equations, and six runnable
+training/sweep examples. [cli.md](cli.md) lists every training CLI flag.
 
-Implementation modules live directly in the project root: `run.py` contains
-configuration and argparse, `trainer.py` owns the online loop, and `utils.py`
-provides logging, seeds, timing, checkpoints, and evaluation counters.
-Problem implementations live in `benchmarks/`; tests and results remain in
-`tests/` and `runs/`. Previously saved local checkpoints still load through
-`trainer.load_checkpoint` after the layout change.
+## Dependency map
 
-Install the local package and test dependencies with Python 3.10 or newer:
+`run.py` validates configuration and dispatches training or frozen diagnostics.
+`trainer.py` uses `latents.py` for independently sampled per-candidate structures,
+`policy.py` for sample/teacher-forced likelihoods, `estimators.py` for conditional
+PPO/joint PG and graph score losses, `rewards.py` for detached utilities and
+previous-population baselines, and `utils.py` for output, RNG, and query budgets.
+`diagnostics.py` provides no-oracle structural diagnostics and tiny-space
+enumeration. `plot.py` consumes new-schema CSVs in a separate process. Both
+experiment scripts invoke this same training/diagnostic implementation.
 
-```text
-python -m pip install -e ".[dev]"
-python -m pytest -q
-python run.py --help
-python run.py
-```
+Benchmarks only expose dimension/alphabet and objective evaluation to training.
+No policy or structural sampler receives benchmark Q matrices or neighborhoods.
+The original `benchmarks/`, `instances/`, and benchmark fixtures are preserved.
 
-Every `run.py` invocation creates a fresh randomly initialized network and Adam
-optimizer. Training is online for one instance; there is no pretraining, replay
-dataset, preference model, pretrained weight, PPO objective, or KL penalty.
-`auto` selects CUDA when available. Explicit `--device cpu` is supported.
-The default is a single optimizer update per fresh population, raw rewards,
-a moving average baseline computed exclusively from previous batches, no
-dropout, and no reward caching.
+## Sampling, context, and probability
 
-## Examples
+The latent representation is `(sigma, G)`, with permutation `[B,n]` and bool
+adjacency `[B,n,n]`. `G[b,i,j]` means `i -> j`. Eligibility is `rank(i)<rank(j)`,
+so every graph is acyclic and has no diagonal. Each candidate has its own
+permutation and Bernoulli graph draw. Learned logits are indexed by directed
+variable pairs, so learned probabilities can be asymmetric. Diagonal logits
+are never scored and have zero gradient. A fixed prior also permits p=0/1.
 
-These commands work as single lines on Windows and Linux. Explicit output
-directories must be new. Omit `--out` for a unique named directory in `runs/`.
+Structural `log_prob` includes `-log(n!)` for uniform random permutations and
+the graph Bernoulli terms **only for eligible edges**. For fixed natural order,
+the permutation mass is one. Different permutations describing the same DAG
+remain distinct representations, exactly as in the sampler. Entropy logged as
+`graph_entropy` is `E_sigma H(rho(G|sigma))`, excluding permutation entropy.
+Expected edge count and entropy regularizers average eligibility analytically:
+one half for every off-diagonal directed pair under random order, or the
+strict upper triangle under fixed order. They are differentiable in graph logits.
 
-```text
-python run.py --problem qubo --n 32 --latent none --estimator joint --budget 4096 --seed 0
-python run.py --problem nk --n 16 --epistasis 2 --latent categorical --num-latents 4 --estimator exact --budget 4096 --instance-seed 123 --seed 0
-python run.py --problem nk3 --n 16 --epistasis 2 --latent fixed-permutation --num-latents 4 --estimator exact --budget 4096
-python run.py --problem qubo --n 16 --latent random-permutation --estimator mc --mc-latents 32 --budget 4096
-python run.py --problem nk3 --n 16 --epistasis 2 --latent continuous --latent-dim 8 --estimator mc --mc-latents 32 --budget 4096
-python run.py --problem qubo --n 16 --latent categorical --num-latents 4 --estimator cross-is --updates-per-batch 3 --budget 4096
-python run.py --problem nk3 --n 16 --epistasis 2 --latent continuous --latent-dim 8 --estimator cross-is --mc-latents 16 --updates-per-batch 2 --budget 4096
-python run.py --problem qubo --n 4 --latent categorical --estimator exact --budget 128 --batch-size 16 --diag-every 1 --diag-samples 16
-python scripts/sweep_phase1.py --n 8 --epistasis 2 --budget 128 --seeds 0 1 --instances 0 1 --latent-counts 2 4 --latent-dims 2 4 --mc-latents 1 8
-python scripts/sweep_phase1.py --dry-run
-python plot.py runs --out figures --bootstrap-samples 1000
-```
+Teacher forcing reconstructs masks for every decision. Sparse masks contain
+only parents; dense masks contain the prefix. Both branches encode observed
+zero separately from missing values through one-hot values and a separate
+mask. Variable embeddings are independent between branches. Dense logits are
+bounded individually by `residual_bound*tanh`, including in the dense-only
+ablation. Sparse-only removes the dense network; hybrid beta=0 leaves it with
+zero gradient contribution. Stochastic dropout is not part of the architecture.
 
-For fair paired comparisons, hold the problem, dimension, epistasis, instance
-source, instance ID, instance seed, architecture, training seed, batch size,
-utility, caching setting, and budget fixed across estimators. The sweep script
-does this automatically. It varies latent count/dimension and L separately.
-It runs each experiment through `run.py` and stops on a failed child process.
-`--dry-run` prints commands without creating directories or training.
-The same architecture and initialization are used across estimators for a
-given latent configuration. Parameter counts are recorded; categorical
-embedding tables grow with K, so comparisons across K also change capacity.
+`action_log_probs` is `[B,n]` in generation order and sums to `log_prob`.
+`log_prob_matrix` accepts a bank of L alternative representations and chunks
+flattened solution/structure pairs, rather than allocating a full `[B,L,n,n]`
+adjacency tensor. Teacher-forced likelihood is exact conditional on the given
+representation; it is not automatically the marginal solution likelihood.
 
-## Priors and likelihoods
+## Update semantics
 
-The policy predicts categorical variables with a shared MLP. Inputs include
-one-hot visible solution values, a visibility mask, the next variable identity,
-and learned conditioning. Unassigned values are masked before the MLP.
-`log_prob` reconstructs each sequence under its actual generation order.
-Permutation latents change the order of assignment, as well as conditioning.
-Categorical/continuous/no-latent policies use the natural variable ordering.
-Dropout is rejected because independent dropout masks would invalidate the
-likelihoods used for the on-policy estimator comparison.
+The fresh population is generated from an old-policy snapshot. Selected old
+action likelihoods, actions, masks/structures and advantages remain unchanged
+through PPO minibatches/epochs. PPO recomputes current likelihoods on the same
+teacher-forced contexts. Ratios are per decision, and the negative-advantage
+case uses the same `min(r*A,clip(r)*A)` objective. Reducing over decisions by
+mean (default) rescales the generator surrogate relative to the sum variant;
+it does not make it an exact solution-level importance correction.
 
-| Latent | Prior | Joint | Exact | MC | Cross-IS |
-| --- | --- | --- | --- | --- | --- |
-| none | one constant | yes | yes | yes | yes |
-| categorical | fixed uniform K; learned embeddings | yes | yes | yes | yes |
-| fixed-permutation | fixed uniform K distinct orders | yes | yes | yes | yes |
-| random-permutation | uniform random order | yes | rejected | yes | yes, finite proposal bank |
-| continuous | standard normal in d dimensions | yes | rejected | yes | yes, finite proposal bank |
+For fixed priors, the logged graph loss is descriptive and has no optimizer.
+Dense-only still draws structures for the common rollout/diagnostic interface
+but ignores every graph edge in its generator.
 
-The random-permutation space is never enumerated. L is independent of population
-size, finite latent count, and continuous latent dimension.
+The learned graph loss is computed at the fresh sampling prior and gets one separate
+optimizer step before generator updates. Its reward signal is from the rollout
+policy; generator PPO updates never trigger extra graph score updates. The next
+fresh population uses the updated generator and graph prior. There is no graph
+resampling inside PPO. The baseline depends exclusively on previous populations,
+and sampling plus rewards are detached. Raw REINFORCE with zero regularizers
+is unbiased for the joint raw expected-fitness objective at sampling parameters.
+Finite-sample updates, optimizer adaptation, and gradient clipping can still
+change optimization behavior. Normalized/rank utilities are explicitly different
+surrogates. The tie-aware rank utility retained from the earlier code is not
+claimed to exactly match RL-EDA's utility scaling.
 
-Joint PG uses the sampled generation latent. Exact marginal PG differentiates
-`logsumexp(log_prior + conditional_log_probability)` over the finite prior.
-MC marginal PG draws independent prior proposals and differentiates a
-log-mean-exp approximation. Its finite-L gradient is generally biased and is
-not automatically Rao-Blackwellized. Posterior proposal weights from MC are
-approximations, not exact latent posterior probabilities.
+Beta penalty is applied to the sum of effective gates. Fixed gates make that
+term constant. Non-hybrid gates are unused and logged as zero. Graph sparsity
+and entropy coefficients can be enabled independently; fixed graphs have no
+optimizer, so graph regularizers cannot change fixed probabilities. Learned
+edge initialization must lie strictly in (0,1). Main defaults are p=.05,
+beta=.1, residual bound 2, zero regularizer coefficients, PPO clip .2, four
+PPO epochs, population/minibatch size 32, shared branch MLPs of width 64 and
+two hidden layers, independent variable embeddings of dimension 16.
 
-Cross-IS uses full-solution ratios, without self-normalization. For finite
-enumerable priors, its frozen proposal is the exact old prior mixture and its
-target is the exact current mixture. The detached ratio `qbar_new/qbar_old`
-multiplies the gradient of `log(qbar_new)`. This equals the sum over all target
-latents weighted by `p(u) q_new(x|u)/qbar_old(x)`.
+## Evaluation and reproducibility
 
-For nonenumerable priors, each fresh Cross-IS batch first draws an L-element
-proposal bank from the unchanged prior. Generation draws uniformly from that
-bank. Conditional on the bank, the behavior marginal is an exactly evaluable
-finite mixture of the frozen old policy. Target latents are sampled separately
-from the true fixed prior on each update. If `m_new(x)` is their log-mean-exp
-density, the gradient uses `m_new(x)/q_behavior(x) * grad log m_new(x)`. The
-normalization cancels, leaving the MC average of full target density scores
-divided by the exact behavior mixture. Taking the expectation over the
-independent target latents recovers the true prior-mixture gradient. This
-proposal design avoids substituting a noisy denominator for the true behavior
-density. It changes within-population dependence relative to joint/MC sampling;
-log this distinction when interpreting estimator comparisons.
+Stopping FE counts all attempted queries, even cached duplicates. Actual oracle
+evaluations and unique evaluated solutions are separate counts. No rejection
+sampling retries are used to fill a population with unique solutions. A final
+partial population consumes exactly the remaining budget. PPO epochs and
+likelihood diagnostics make zero objective calls. Training diagnostics use a
+forked Torch RNG, so enabling them does not change training samples or updates.
 
-Without clipping, Cross-IS is unbiased at fixed target parameters for raw
-rewards and an action-independent baseline, including finite target L with the
-proposal-bank design. `--importance-clip` caps the complete marginal ratio
-and introduces bias. Multiple updates are accepted only for Cross-IS and reuse
-the frozen old behavior marginal, never a chosen latent's conditional density.
+Every call to `train` resets policy, graph distribution and optimizer(s) from
+`seed`. Benchmark generation uses an independent local instance RNG. Paired
+experiments must hold problem/instance source, ID, n, type/epistasis, instance
+seed, training seed, budget, utility, caching convention and architecture
+settings fixed where applicable. Architecture ablations inherently differ in
+parameter count; each count is logged. Raw FE comparisons do not match compute
+budgets when methods use different numbers of PPO epochs or likelihood passes.
 
-`normalized` and `rank` utilities use batch-dependent transformations. They
-are ablations of the objective and do not estimate the same raw-fitness
-gradient. Rank utilities use midranks for ties. Rewards, baseline values,
-actions, stored behavior likelihoods, and diagnostic weights are detached.
+Existing output directories are rejected; default directories have unique IDs.
+Checkpoint version `dag-residual-v1` stores neural and gate parameters, graph
+state, both optimizer states, benchmark data/identifiers, counter/cache, EMA,
+incumbent, update counts, and all RNG states. `load_checkpoint` reconstructs
+policy/prior and returns optimizer states in its payload. No training resume or
+pretrained initialization CLI is supplied. Old architecture checkpoints are
+preserved on disk and rejected explicitly; use their matching historical code.
 
-## Benchmarks and budgets
-
-QUBO always maximizes `-(2x-1)^T Q (2x-1)`, including generated symmetric
-matrices. NK and NK3 maximize mean table contributions. NK3 has alphabet size
-3; its epistasis K is independent of that alphabet size. Table indices use
-base-D digits in most-significant-first neighborhood order, matching RL-EDA.
-
-Generated instances use a local NumPy RNG seeded by `instance_seed` plus a
-stable SHA-256-derived offset from `instance`. Their identity does not depend
-on optimizer seed. Checkpoints include the benchmark data, and `config.json`
-records instance identity, source, and file digest where applicable.
-
-Local formats supported:
-
-- QUBO: readable `PUBOI_TERMS_V1` `.txt` coefficient lists, `.npy` symmetric matrix, JSON matrix or `{"Q": matrix}`, and RL-EDA
-  PUBOi `{"problem": {"n": ..., "terms": [{"w": ..., "ids": [...]}]}}`.
-  PUBOi conversion matches RL-EDA's `WalshExpansion.to_symmetric_Q`: singleton
-  coefficients go on the diagonal, pair coefficients split in half across
-  the symmetric off-diagonal, constants are ignored, and repeated identical
-  terms are accumulated. Higher-order terms are rejected.
-- NK/NK3: `.npz` with `neighbors` and `tables`, or RL-EDA text: header `n K [D]`,
-  followed by n*(K+1) integer neighbor indices and n*D^(K+1) table values.
-  Header D defaults to 2. Neighbors must include the locus and be distinct.
-
-The repository includes **180 reference QUBO instances** as TXT files in
-`instances/QUBO/`, converted losslessly from the RL-EDA directory at commit
-`eabe59991cc974290e03cbdbcb69e6f4a17ba2f0`. Sizes are n=64,128,256; each size has
-types t=0..5 and instance IDs 1..10. `catalog.csv` indexes all files and records
-original and converted checksums; `SOURCES.txt` records provenance and format.
-Each TXT includes source metadata and one coefficient row per upstream term:
+## Structural diagnostics and marginal experiments
 
 ```text
-PUBOI_TERMS_V1
-n 64
-terms 2
-2 2 1 6
--3 2 5 50
+python run.py --mode diagnose-structure --checkpoint runs/MY_RUN/checkpoint.pt --diag-structures 16 --diag-samples 100 --device cpu
+python scripts/diagnose_latent.py --checkpoint runs/MY_RUN/checkpoint.pt --num-structures 32 --samples-per-structure 100
 ```
 
-This is a format illustration, not an extra benchmark instance. Each row is
-`weight degree zero_based_indices...`; `2 2 1 6` means the upstream pair
-coefficient is 2, so the evaluator constructs `Q[1,6]=Q[6,1]=1`.
-Terms of degree 0 and 1 are also retained, with the same matrix-conversion
-behavior as RL-EDA. Metadata such as upstream `objective=min` and `bound` are
-preserved verbatim; reward evaluation remains the native maximization convention
-above. All imported matrices were checked against the upstream conversion and
-evaluated on 16 random solutions each.
+These freeze the saved policy and graph prior, sample a fixed structural bank,
+and save `structure_diagnostics.json`, `structure_diagnostics.csv`, and
+`structure_samples.npz` in a new output directory. Outputs contain actual
+permutations, adjacency, solutions, bank log-likelihood ratios, beta, expected
+edges, entropy and Hamming diversity. There are no objective calls or optimizer
+updates. Information estimates concern the uniform selected bank index, not
+the full distribution on all `(sigma,G)`. The reported standard error is
+conditional on that bank; repeat seeds for bank-selection sensitivity.
 
-Select these local reference instances explicitly (the default `generated`
-source still produces Gaussian matrices):
+Training `--diag-every` evaluates observed solutions under independent proposal
+structures, recording finite-bank ESS/log-likelihood spread. It consumes no
+extra solutions/rewards. These diagnostics do not establish graph recovery,
+specialization, or convergence by themselves.
+
+Tiny-space `enumerate_structures`, `exact_marginal_log_prob`, and
+`exact_expected_reward` are correctness oracles only. Their explicit limits
+prevent factorial/exponential enumeration in training. The exact marginal
+includes differentiable graph-prior mass and conditional density. The separate
+`mc_marginal_log_prob` samples independent prior structures and computes a
+no-grad log-mean-exp density approximation: finite-L bias is not hidden, and no
+graph-prior gradient or variance reduction is claimed. The current training
+path has no marginal or full-solution off-policy importance estimator.
+
+## Sweeps and plots
+
+The five named sweep ablations are `dense-only`, `sparse-only`,
+`hybrid-fixed-beta`, `hybrid-learned-beta`, and `hybrid-learned-graph`.
+Use `--ablations` to select a subset; `--optimizers` selects PPO/REINFORCE.
+`--graph-edge-probs` and `--order-modes` add paired sparsity/order ablations.
+All configurations are validated before launching subprocesses, and a failed
+child stops the sweep. `--dry-run` creates no directories and launches no work.
 
 ```text
-python run.py --problem qubo --n 64 --instance-source rl-eda --epistasis 0 --instance 1 --latent categorical --num-latents 16 --estimator exact --budget 10000 --batch-size 32 --lr 0.001 --seed 0 --device cuda
-python run.py --problem qubo --n 128 --instance-source file --instance-path instances/QUBO/puboi_evo_n_128_t_3_i_5.txt --budget 10000
+python scripts/sweep_phase1.py --problems qubo nk --n 64 --epistasis 2 --instances 0 1 --seeds 0 1 --budget 128 --ppo-epochs 2 --dry-run
+python plot.py runs/MY_SWEEP --out figures/MY_SWEEP --bootstrap-samples 1000
 ```
 
-For QUBO, `--instance-source rl-eda` defaults to the bundled `instances/QUBO/`
-directory. `--epistasis` selects the file's type t, rather than NK interactions.
-Reference IDs begin at **1**, so `--instance 0` is rejected instead of silently
-remapped. Explicit directory loading prefers `.txt` over `.json` when both
-exist. To reproduce conversion from a local checkout of the pinned RL-EDA repo:
+Plot grouping keeps objective, problem size/type and training settings apart;
+method labels identify policy/beta/graph/updater/probability/order. Confidence
+intervals use equal instance weight, seed averaging, and a hierarchical
+instance/seed bootstrap. Repeated runs with identical instance/seed are averaged
+first. Curves use common observed ranges and last-observation carry-forward;
+no unobserved performance curves are synthesized. PDF and 300-dpi PNG outputs
+cover fitness, beta, graph sparsity/entropy, Hamming diversity, policy entropy,
+PPO KL/clip fraction, losses and all gradient groups. New plotting intentionally
+skips older-schema logs with a message and leaves those logs untouched.
 
-```text
-python scripts/import_rl_eda_qubo.py --source-dir PATH_TO_RL_EDA/source_code/instances/QUBO --commit eabe59991cc974290e03cbdbcb69e6f4a17ba2f0 --out instances/QUBO
-```
+## Validation scope and limitations
 
-The importer retains every term and metadata value, validates TXT round trips,
-checks matrix and score equivalence, and refuses to overwrite different files.
+Tests enumerate binary conditional policies through n=8 and ternary at n=4;
+joint structural/solution gradient tests use n=3. They verify actual estimator
+expectations for both theta and phi against differentiated finite expected
+fitness, correct regularizer gradients, initial PPO ratios, sign-dependent
+clipping, immutable behavior data, branch/beta gradients, sampling frequencies,
+all ablations, caching/budgets, reproducibility, checkpoint reconstruction,
+no-oracle diagnostics, plotting/sweep CLI, and CUDA where available. Existing
+benchmark and imported-instance integrity tests remain unchanged.
 
-```text
-python run.py --problem qubo --n 64 --epistasis 0 --instance 1 --instance-source rl-eda --instance-path PATH_TO_INSTANCES --budget 4096
-python run.py --problem nk --n 64 --epistasis 1 --instance 0 --instance-source rl-eda --instance-path PATH_TO_INSTANCES --budget 4096
-python run.py --problem nk3 --n 64 --epistasis 1 --instance-source file --instance-path tests/fixtures/nk_64_1_3_0.txt --budget 128
-```
-
-`PATH_TO_INSTANCES` can be the RL-EDA instances root or the directory containing
-the individual file. No external dataset is downloaded implicitly. The small
-reference fixtures in `tests/fixtures/` are pinned to the source commit listed
-in `SOURCES.txt`. Source conventions are linked in `NOTICE.txt`.
-
-The stopping budget counts **attempted queries**, including duplicate samples
-and cache hits. Caching defaults off; then actual objective evaluations equal
-FE. With caching on, the same query budget applies and actual objective
-evaluations can be lower. Logs distinguish queries, actual evaluations, unique
-solutions, and duplicates. The final population is truncated to the remaining
-query budget. Sampling duplicates always consumes queries, preventing infinite
-loops even after search-space exhaustion.
-
-## Logs, checkpoints, diagnostics, and figures
-
-### Frozen paired gradient comparison
-
-Use `--mode diagnose-gradient` to compare Joint PG and Exact Marginal PG at
-**one fixed policy**. The default mode remains `train`.
-
-```text
-python run.py --mode diagnose-gradient --problem qubo --n 64 --latent categorical --num-latents 4 --diag-batches 200 --diag-batch-size 32 --reference-batches 2000 --diag-seed 0 --device cuda --out runs/qubo64-paired-gradients
-python run.py --mode diagnose-gradient --checkpoint runs/MY_RUN/checkpoint.pt --diag-batches 200 --diag-batch-size 32 --reference-batches 2000 --diag-seed 1 --save-gradients --out runs/checkpoint-paired-gradients
-python run.py --mode diagnose-gradient --problem nk3 --n 4 --epistasis 1 --latent fixed-permutation --num-latents 4 --diag-batches 200 --diag-batch-size 32 --diag-baseline 0.5 --device cpu
-```
-
-With a checkpoint, the saved network weights, architecture, prior (including
-the actual fixed permutation set), and benchmark instance take precedence over
-fresh-policy CLI settings. The diagnostic mode never constructs an optimizer,
-loads optimizer state into an optimizer, updates parameters, or rewrites the
-checkpoint. Without a checkpoint, `--seed` controls fresh policy initialization;
-`--diag-seed` independently controls diagnostic sampling. Policies run in eval
-mode, with autograd enabled solely to extract score gradients. Parameter values
-are checked to remain bitwise unchanged.
-
-Each of `--diag-batches` (default 200) independent populations has
-`--diag-batch-size` (default 32) latent-solution pairs. Each solution's raw native
-reward is evaluated once and reused in both estimators. Both gradients use
-exactly the same batch and fixed scalar baseline. `--diag-baseline` explicitly
-sets that scalar; by default it is the saved checkpoint baseline or zero for a
-fresh network. `--baseline none` selects zero unless `--diag-baseline` is set.
-No running EMA is updated during the comparison. Normalized/rank utilities
-are rejected to preserve an unbiased comparison for the fixed raw-fitness
-objective. Continuous and random-permutation priors are rejected because their
-latent sets cannot be exactly marginalized. No-latent, categorical, and
-fixed-permutation priors are supported.
-
-The reference is exhaustive when the search space has at most 4096 solutions
-and at most 65536 solution-latent combinations. Otherwise,
-`--reference-batches` additional independent populations (default 2000) provide
-an Exact Marginal PG Monte Carlo reference. These use a separate RNG stream
-with seed `(diag_seed + 1) mod 2**32`. The output reports the reference mean's
-standard-error norm and variance trace. A Monte Carlo reference is an estimate;
-increase reference batches until its reported uncertainty is suitably small.
-The exhaustive reference is evaluated at native numerical precision.
-
-Outputs in a new directory are:
-
-- `gradient_diagnostics.json`: both mean-gradient vectors; sample covariance
-  traces and bootstrap standard errors/95% intervals; variance reduction ratio
-  (Joint trace / Exact trace); norm and cosine similarity of the mean gradients;
-  paired mean-difference vector and coordinate standard errors; MSE to the
-  reference; reference uncertainty; parameter ordering; frozen policy metadata;
-  baseline; checkpoint digest; and evaluation counts.
-- `gradient_diagnostics.csv`: one row per paired population, including reward
-  mean, fixed baseline, both gradient norms, their paired difference norm and
-  cosine similarity, squared errors to the reference, and cumulative paired
-  diagnostic evaluations.
-- `gradient_vectors.npz`, when `--save-gradients` is supplied: `joint` and
-  `exact_marginal` arrays shaped `[diag_batches, parameters]`, plus `reference`.
-  Parameter names, shapes, and offsets are listed in the JSON.
-
-Uncertainty uses 1000 paired nonparametric batch bootstrap replicates. The same
-resampled population indices are used for both estimators and for the variance
-ratio. The mean-difference norm interval uses a centered bootstrap confidence
-ball, rather than a percentile interval that could exclude zero simply because
-norms are positive. These are approximate finite-sample intervals. The vector
-mean's standard-error norm is `sqrt(trace(Cov(g_joint - g_exact))/diag_batches)`.
-Undefined cosine similarities or variance ratios (zero norms/variance) are
-reported as null. MSE to an MC reference contains reference sampling noise;
-an additional `gradient_mse_reference_noise_corrected` subtracts the estimated
-reference mean variance and can be negative in finite samples. The reported
-MSE standard error is conditional on the independently estimated reference.
-
-`optimization_fe` is always zero in this mode. Paired population evaluations,
-reference evaluations, and their total are reported separately, with caching
-disabled. Prior checkpoint optimization FE is reported separately and left
-untouched. Diagnostic counts are unrelated to the training `--budget`.
-
-### Training outputs
-
-For a fixed-checkpoint latent specialization check (no optimization or objective
-queries), run:
-
-```text
-python scripts/diagnose_latent.py --checkpoint runs/MY_RUN/checkpoint.pt --num-latents 32 --samples-per-latent 100 --device cuda
-```
-
-This reports normalized within- and between-latent Hamming diversity, their
-difference, and Monte Carlo mutual information for the uniform mixture of the
-selected fixed latent bank. For finite priors with fewer than 32 categories,
-all available categories are used; categories are selected without replacement.
-For continuous priors, the bank MI is `I(C;X | bank)`, where C selects one of
-the chosen latent values, rather than the full-prior `I(U;X)`. The mixture
-likelihood for that bank is exactly summed. Approximate 95% intervals use a
-solution bootstrap stratified by latent, conditional on the bank; they do not
-capture variation across different bank draws. Use multiple `--seed` values to
-check sensitivity to bank selection. `--chunk-size` controls likelihood memory,
-and `--bootstrap-samples` defaults to 500.
-
-Outputs are `latent_specialization.json`, per-latent `latent_specialization.csv`,
-and `latent_samples.npz` containing the actual bank, generated solutions, and
-sample log-likelihood ratios. A unique default directory is created inside the
-checkpoint's run folder. Explicit `--out` paths must be new.
-
-Every run writes `config.json`, `metrics.csv`, `summary.json`, and
-`checkpoint.pt`. Diagnostics additionally write `diagnostics.csv`.
-Metrics are recorded after **every batch** with the cumulative FE count;
-`log_every` controls terminal output only. Best solutions retain the native
-maximization score. Terminal output is one-line `key=value`, without progress
-bars. Checkpoints contain policy and optimizer states, latent prior, instance,
-budget counters/cache, baseline, RNG states, step, and incumbent. A trusted
-local checkpoint can be reconstructed for evaluation as follows; training
-always starts fresh through `run.py`:
-
-```python
-from trainer import load_checkpoint
-policy, state = load_checkpoint("runs/MY_RUN/checkpoint.pt", device="cpu")
-U = policy.latent_distribution.sample(64, "cpu")
-X = policy.sample(U)
-scores = state["benchmark"].evaluate(X)
-```
-
-Diagnostic intervals are in batches. Measurements are taken at pre-update
-parameters with independent populations. They never populate the optimizer's
-`.grad` fields, and RNG state is restored afterward. Gradient variance is the
-covariance trace across `diag_samples` independent batch-gradient replicates.
-MSE is mean squared Euclidean error to the exact raw-fitness gradient when
-the prior is enumerable and the search space has at most 4096 solutions.
-Otherwise MSE/reference fields are missing; no approximate reference is
-silently presented as exact. Raw-reference MSE for utility ablations includes
-the changed objective. The squared error of the mean replicate gradient is
-also logged as `gradient_bias_squared`; it includes finite-replicate noise
-and is not a noise-corrected population bias estimate.
-
-Diagnostic and reference oracle accesses are counted separately in the
-diagnostics CSV and excluded from optimization FE. `latent_computation_budget`
-counts conditional variable predictions per gradient replicate (B*L*n,
-including a second likelihood pass for Cross-IS behavior evaluation). Sampling
-work and the exact-reference calculation are excluded from that axis.
-Posterior ESS, posterior overlap, importance ESS, and duplicate rate are
-reported where applicable. Cross-IS diagnostics measure the freshly sampled
-behavior at the current pre-update parameters, rather than later reused-batch
-updates. Importance ESS is computed from the applied weights after clipping.
-
-Plotting reads actual logs recursively. It writes PDF and 300 dpi PNG figures
-for best/mean fitness versus FE, best fitness versus time, gradient MSE versus
-latent computation, variance versus FE, final fitness versus latent count or
-dimension, and ESS/overlap traces when the corresponding logs exist. Missing
-diagnostics yield no invented curves. Problem sizes, objective/budget and
-training settings are separated into groups. Within each group, seeds are
-averaged within instances, then instances receive equal weight; 95% intervals
-use a hierarchical bootstrap of instances and seeds. Repeated runs sharing
-instance and seed are averaged first. One run has no uncertainty band.
-Learning curves use a shared observed range and last-observation carry-forward.
-The MSE-versus-computation figure averages logged diagnostic snapshots at each
-observed computation budget, so matching training stages is the caller's
-responsibility. `manifest.json` lists the source runs and group settings.
-
-## Validation
-
-The test suite exhaustively enumerates binary spaces through n=8 and ternary
-spaces at n=4. It checks conditional normalization, sample frequencies,
-permutation visibility/teacher forcing, exact mixtures, posterior score
-identities, raw expected-fitness gradient expectations, Rao-Blackwell covariance,
-MC convergence, full-solution off-policy gradients, proposal-bank correction,
-reward/behavior detachment, actual reference instance files, deterministic
-training, partial batches, caching duplicates, checkpoint reload, logging,
-diagnostic isolation, plotting, and all compatible latent/estimator pairs on
-QUBO/NK/NK3. CUDA smoke tests run when hardware is available.
+Large-n DAGs are represented by dense adjacency tensors and shared masked MLPs;
+learned graph parameters grow as n squared. Neither global convergence nor
+recovery of objective dependencies is guaranteed. Short smoke runs validate
+execution and finite gradients; they are not evidence of improved optimization
+performance over RL-EDA. A complete paired benchmark is needed for that claim.
