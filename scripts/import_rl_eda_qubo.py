@@ -10,7 +10,7 @@ import sys
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from benchmarks.loaders import format_puboi_txt, load_qubo, read_puboi_txt
+from environment.loaders import format_puboi_txt, load_qubo, read_puboi_txt
 
 
 def import_instances(source_dir, out, commit):

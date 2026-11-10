@@ -8,7 +8,7 @@ import subprocess
 import sys
 from uuid import uuid4
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from run import Config
+from main_olco import Config
 
 ABLATIONS={
     'dense-only':dict(policy_mode='dense-only',beta_mode='zero',graph_mode='fixed'),
@@ -32,7 +32,7 @@ def commands(args,root):
         config.validate()
         name=f'{problem}-n{args.n}-t{args.epistasis}-{optimizer}-{ablation}-p{edge}-{order}-i{instance}-s{seed}'
         config=replace(config,out=str(root/name))
-        command=[sys.executable,str(Path(__file__).resolve().parents[1]/'run.py')]
+        command=[sys.executable,str(Path(__file__).resolve().parents[1]/'main_olco.py')]
         for field,value in config.to_dict().items():
             if value is None or isinstance(value,bool):
                 continue

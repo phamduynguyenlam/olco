@@ -1,8 +1,8 @@
 import pytest
 import torch
-from diagnostics import search_space
-from latents import StructuralLatentDistribution, Structures
-from policy import DAGResidualPolicy
+from utils.diagnostics import search_space
+from utils.structure_utils import StructuralLatentDistribution, Structures
+from utils.olco_utils import DAGResidualPolicy
 
 
 @pytest.mark.parametrize('mode', ['hybrid', 'sparse-only', 'dense-only'])

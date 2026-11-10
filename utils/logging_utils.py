@@ -20,22 +20,73 @@ def output_directory(config):
     return path
 
 
-def write_json(path, value):
+def write_readable_text(path, value):
+    """Keep all JSON fields, with compact lists and indented named sections."""
+    def render(mapping, depth=0):
+        lines = []
+        for key, item in mapping.items():
+            prefix = "  " * depth + str(key) + ":"
+            if isinstance(item, dict):
+                lines.append(prefix)
+                lines.extend(render(item, depth + 1))
+            else:
+                lines.append(prefix + " " + json.dumps(item, ensure_ascii=False, allow_nan=False))
+        return lines
+    Path(path).write_text("\n".join(render(value)) + "\n", encoding="utf-8")
+
+
+def write_json(path, value, text_copy=False):
     Path(path).write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    if text_copy:
+        write_readable_text(Path(path).with_suffix(".txt"), value)
+
+
+TEXT_METRIC_FIELDS = ("fe", "objective_evaluations", "best", "mean_reward", "loss", "policy_loss",
+                      "generator_updates", "graph_updates", "elapsed")
+
+
+def metric_text_header(fields):
+    return "  ".join(name.ljust(max(14, len(name))) for name in fields) + "\n"
+
+
+def metric_text_row(row, fields):
+    values = []
+    for name in fields:
+        value = row.get(name, "")
+        if value != "":
+            try:
+                number = float(value)
+                value = str(int(number)) if number.is_integer() else f"{number:.8g}"
+            except (ValueError, TypeError, OverflowError):
+                pass
+        values.append(str(value).ljust(max(14, len(name))))
+    return "  ".join(values) + "\n"
 
 
 class CSVLogger:
-    def __init__(self, path, fields):
+    def __init__(self, path, fields, text_copy=False):
         self.file = open(path, "w", newline="", encoding="utf-8")
         self.writer = csv.DictWriter(self.file, fields)
         self.writer.writeheader()
+        self.text_file = None
+        if text_copy:
+            self.text_fields = [name for name in TEXT_METRIC_FIELDS if name in fields]
+            self.text_file = open(Path(path).with_suffix(".txt"), "w", encoding="utf-8")
+            self.text_file.write("Training metrics; elapsed in seconds. Full precision and all fields: metrics.csv\n")
+            self.text_file.write(metric_text_header(self.text_fields))
+            self.text_file.flush()
 
     def write(self, row):
         self.writer.writerow(row)
         self.file.flush()
+        if self.text_file:
+            self.text_file.write(metric_text_row(row, self.text_fields))
+            self.text_file.flush()
 
     def close(self):
         self.file.close()
+        if self.text_file:
+            self.text_file.close()
 
 
 def line(prefix, values):

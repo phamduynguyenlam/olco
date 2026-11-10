@@ -1,7 +1,7 @@
 import math
 import pytest
 import torch
-from latents import StructuralLatentDistribution, Structures, eligible_edges, enumerate_structures
+from utils.structure_utils import StructuralLatentDistribution, Structures, eligible_edges, enumerate_structures
 
 
 @pytest.mark.parametrize('mode', ['fixed', 'learned'])

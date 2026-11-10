@@ -15,10 +15,10 @@ dependencies = ["torch>=2.1", "numpy", "pandas", "matplotlib"]
 dev = ["pytest"]
 
 [tool.setuptools]
-py-modules = ["run", "trainer", "policy", "latents", "estimators", "rewards", "diagnostics", "plot", "utils"]
+py-modules = ["main_olco", "run", "trainer", "policy", "latents", "estimators", "rewards", "diagnostics", "plot"]
 
 [tool.setuptools.packages.find]
-include = ["benchmarks*"]
+include = ["eda_strategies*", "environment*", "utils*", "benchmarks*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

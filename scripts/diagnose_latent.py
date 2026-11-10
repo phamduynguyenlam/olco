@@ -3,8 +3,8 @@ import argparse
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from run import Config
-from diagnostics import diagnose_checkpoint
+from main_olco import Config
+from utils.diagnostics import diagnose_checkpoint
 
 
 def main():

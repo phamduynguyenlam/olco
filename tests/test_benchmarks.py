@@ -6,9 +6,9 @@ import csv
 import hashlib
 import pytest
 from pathlib import Path
-from benchmarks import QUBO, NK
-from benchmarks.loaders import load_nk, load_qubo, make_benchmark, read_puboi_txt, format_puboi_txt
-from run import Config
+from environment import QUBO, NK
+from environment.loaders import load_nk, load_qubo, make_benchmark, read_puboi_txt, format_puboi_txt
+from main_olco import Config
 
 
 def test_qubo_spin_convention():

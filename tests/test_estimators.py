@@ -1,11 +1,11 @@
 import pytest
 import torch
-from benchmarks import QUBO
-from diagnostics import search_space, exact_expected_reward, exact_marginal_log_prob, flat_gradient
-from estimators import RolloutBatch, ReinforceEstimator, PPOEstimator, graph_policy_loss, clipped_ppo_objective
-from latents import StructuralLatentDistribution, enumerate_structures
-from policy import DAGResidualPolicy
-from run import Config
+from environment import QUBO
+from utils.diagnostics import search_space, exact_expected_reward, exact_marginal_log_prob, flat_gradient
+from utils.estimators import RolloutBatch, ReinforceEstimator, PPOEstimator, graph_policy_loss, clipped_ppo_objective
+from utils.structure_utils import StructuralLatentDistribution, enumerate_structures
+from utils.olco_utils import DAGResidualPolicy
+from main_olco import Config
 
 
 @pytest.mark.parametrize('d', [2,3])
@@ -16,7 +16,7 @@ def test_joint_generator_and_graph_gradient_expectations(d):
     if d == 2:
         benchmark = QUBO.generated(n,7)
     else:
-        from benchmarks import NK
+        from environment import NK
         benchmark = NK.generated(n,1,d,seed=7)
     exact = exact_expected_reward(policy,prior,benchmark)
     theta_reference = flat_gradient(exact,policy,retain_graph=True)

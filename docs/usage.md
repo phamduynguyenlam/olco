@@ -5,18 +5,20 @@ training/sweep examples. [cli.md](cli.md) lists every training CLI flag.
 
 ## Dependency map
 
-`run.py` validates configuration and dispatches training or frozen diagnostics.
-`trainer.py` uses `latents.py` for independently sampled per-candidate structures,
-`policy.py` for sample/teacher-forced likelihoods, `estimators.py` for conditional
-PPO/joint PG and graph score losses, `rewards.py` for detached utilities and
-previous-population baselines, and `utils.py` for output, RNG, and query budgets.
-`diagnostics.py` provides no-oracle structural diagnostics and tiny-space
-enumeration. `plot.py` consumes new-schema CSVs in a separate process. Both
-experiment scripts invoke this same training/diagnostic implementation.
+`main_olco.py` validates configuration and dispatches training or frozen diagnostics.
+`eda_strategies/FactoryStrategyEA.py` constructs `OLCO`, whose `sample_solutions()`
+and `updateDistribution()` own behavior contexts, the generator, graph prior, rewards,
+and optimizers. `environment/runner.py` evaluates populations and manages FE,
+logging, diagnostics, and checkpoints. Benchmark objectives/loaders live in
+`environment/qubo.py`, `environment/nk.py`, and `environment/loaders.py`.
+Policy networks live in `utils/olco_utils.py`, structures in
+`utils/structure_utils.py`, and estimators, rewards, diagnostics, and logging in
+separate `utils/` modules. Old root imports and `python run.py` remain compatibility
+facades for existing scripts and trusted DAG-residual checkpoints.
 
 Benchmarks only expose dimension/alphabet and objective evaluation to training.
 No policy or structural sampler receives benchmark Q matrices or neighborhoods.
-The original `benchmarks/`, `instances/`, and benchmark fixtures are preserved.
+Benchmark behavior, `instances/`, and fixtures are preserved; `benchmarks/` re-exports the relocated classes so historical checkpoints still load.
 
 ## Sampling, context, and probability
 
@@ -113,7 +115,7 @@ preserved on disk and rejected explicitly; use their matching historical code.
 ## Structural diagnostics and marginal experiments
 
 ```text
-python run.py --mode diagnose-structure --checkpoint runs/MY_RUN/checkpoint.pt --diag-structures 16 --diag-samples 100 --device cpu
+python main_olco.py --mode diagnose-structure --checkpoint runs/MY_RUN/checkpoint.pt --diag-structures 16 --diag-samples 100 --device cpu
 python scripts/diagnose_latent.py --checkpoint runs/MY_RUN/checkpoint.pt --num-structures 32 --samples-per-structure 100
 ```
 

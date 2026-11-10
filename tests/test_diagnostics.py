@@ -2,13 +2,13 @@ import hashlib
 import numpy as np
 import pytest
 import torch
-from benchmarks import QUBO
-from diagnostics import (search_space, exact_marginal_log_prob, mc_marginal_log_prob, population_hamming,
+from environment import QUBO
+from utils.diagnostics import (search_space, exact_marginal_log_prob, mc_marginal_log_prob, population_hamming,
                          structural_diagnostics, diagnose_checkpoint)
-from latents import StructuralLatentDistribution
-from policy import DAGResidualPolicy
-from trainer import train
-from run import Config
+from utils.structure_utils import StructuralLatentDistribution
+from utils.olco_utils import DAGResidualPolicy
+from environment.runner import train
+from main_olco import Config
 
 
 def test_exact_and_mc_densities():

@@ -9,3 +9,6 @@ venv/
 runs/*
 !runs/.gitkeep
 figures/
+
+# Independent upstream baseline repository.
+/baseline/RL-EDA/

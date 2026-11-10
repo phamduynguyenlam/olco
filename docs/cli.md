@@ -3,7 +3,7 @@
 Generated from argparse; every extra diagnostic/chunking/reduction option is explained below.
 
 ```text
-usage: run.py [-h] [--mode MODE] [--checkpoint CHECKPOINT] [--problem PROBLEM]
+usage: main_olco.py [-h] [--mode MODE] [--checkpoint CHECKPOINT] [--problem PROBLEM]
               [--n N] [--epistasis EPISTASIS] [--instance INSTANCE]
               [--instance-source INSTANCE_SOURCE]
               [--instance-path INSTANCE_PATH] [--instance-seed INSTANCE_SEED]

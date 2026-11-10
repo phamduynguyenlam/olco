@@ -1,5 +1,4 @@
-from .qubo import QUBO
-from .nk import NK
-from .loaders import make_benchmark
+"""Compatibility imports for checkpoints created before the layout refactor."""
+from environment import QUBO, NK, make_benchmark
 
 __all__ = ["QUBO", "NK", "make_benchmark"]

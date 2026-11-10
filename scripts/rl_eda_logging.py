@@ -1,0 +1,86 @@
+"""Standalone logging adapter copied into the upstream RL-EDA checkout.
+
+Uses only the standard library, observes detached values, and never calls an
+optimizer, objective, or random sampler. Legacy 100-FE output remains intact.
+"""
+import csv
+import json
+from pathlib import Path
+from time import perf_counter
+
+
+def write_report(directory, name, value):
+    (directory / (name + ".json")).write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    (directory / (name + ".txt")).write_text(
+        "\n".join(f"{key}: {json.dumps(item, ensure_ascii=False)}" for key, item in value.items()) + "\n", encoding="utf-8")
+
+
+class BaselineLogger:
+    fields = ("fe", "objective_evaluations", "total_objective_evaluations", "step", "best", "mean_reward",
+              "policy_loss", "kl", "generator_updates", "elapsed")
+    per_run_fields = ("fe", "instance", "restart", "seed", "best", "mean_reward")
+
+    def __init__(self, legacy_file, config):
+        self.out = Path(legacy_file).with_suffix("")
+        self.out.mkdir(parents=True, exist_ok=False)
+        self.config, self.started = dict(config), perf_counter()
+        self.first_instance = 1 if config["type_problem"] == "QUBO" else 0
+        self.count = config["nb_instances_test"] * config["nb_restarts"]
+        self.last = None
+        write_report(self.out, "config", {**config, "score_convention": "maximizing fitness; legacy QUBO/NK TXT signs are reversed",
+                     "fe_convention": "FE per instance/restart; total_objective_evaluations includes all batched runs"})
+        for name, fields in (("metrics.csv", self.fields), ("per_run_metrics.csv", self.per_run_fields)):
+            with (self.out / name).open("w", newline="", encoding="utf-8") as stream:
+                csv.DictWriter(stream, fields).writeheader()
+        with (self.out / "metrics.txt").open("w", encoding="utf-8") as stream:
+            stream.write("Higher fitness is better. FE is per instance/restart; elapsed in seconds.\n")
+            stream.write("  ".join(key.ljust(max(14, len(key))) for key in self.fields) + "\n")
+        self.line("CONFIG", {"problem": config["type_problem"].lower(), "n": config["dim"],
+                  "type": config["type_instance"], "seed": config["seed"], "instances": config["nb_instances_test"],
+                  "restarts": config["nb_restarts"], "batch_size": config["lambda_"], "nb_train": config["nb_train"],
+                  "budget": config["budget"], "device": config["device"], "out": str(self.out.resolve())})
+
+    def line(self, prefix, values):
+        message = prefix + " " + " ".join(f"{key}={value:.6g}" if isinstance(value, float) else f"{key}={value}"
+                                           for key, value in values.items())
+        print(message, flush=True)
+        with (self.out / "training.log").open("a", encoding="utf-8") as stream:
+            stream.write(message + "\n")
+
+    def record(self, step, size_pop, best, rewards, strategy):
+        scores = best.detach().cpu().tolist()
+        means = rewards.detach().mean(1).cpu().tolist()
+        if len(scores) != self.count:
+            raise ValueError("Baseline log population count differs from configuration")
+        fe = step * size_pop
+        update = getattr(strategy, "last_update_metrics", {})
+        row = dict(fe=fe, objective_evaluations=fe, total_objective_evaluations=fe*self.count,
+                   step=step, best=sum(scores)/len(scores), mean_reward=sum(means)/len(means),
+                   policy_loss=update.get("policy_loss"), kl=update.get("kl"),
+                   generator_updates=step*self.config["nb_train"], elapsed=perf_counter()-self.started)
+        with (self.out / "metrics.csv").open("a", newline="", encoding="utf-8") as stream:
+            csv.DictWriter(stream, self.fields).writerow(row)
+        with (self.out / "metrics.txt").open("a", encoding="utf-8") as stream:
+            stream.write("  ".join((f"{row[key]:.8g}" if isinstance(row[key], float) else str(row[key]))
+                                   .ljust(max(14, len(key))) for key in self.fields) + "\n")
+        per_run = []
+        with (self.out / "per_run_metrics.csv").open("a", newline="", encoding="utf-8") as stream:
+            writer = csv.DictWriter(stream, self.per_run_fields)
+            for index, (score, mean) in enumerate(zip(scores, means)):
+                item = dict(fe=fe, instance=self.first_instance+index//self.config["nb_restarts"],
+                            restart=index % self.config["nb_restarts"], seed=self.config["seed"], best=score, mean_reward=mean)
+                writer.writerow(item)
+                per_run.append(item)
+        self.last = {**row, "per_run": per_run, "out": str(self.out.resolve())}
+        if step % self.config.get("log_every", 1) == 0 or fe+size_pop > self.config["budget"]:
+            self.line("TRAIN", {key: value for key, value in row.items() if value is not None})
+
+    def finish(self):
+        if self.last is None:
+            raise ValueError("No baseline generations were recorded")
+        summary = {**self.last, "requested_budget": self.config["budget"],
+                   "budget_exhausted": self.last["fe"] == self.config["budget"],
+                   "elapsed": perf_counter()-self.started}
+        write_report(self.out, "summary", summary)
+        self.line("DONE", {key: summary[key] for key in ("fe", "best", "mean_reward", "elapsed", "out")})
+        return summary

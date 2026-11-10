@@ -6,11 +6,12 @@ import sys
 import pandas as pd
 import pytest
 import torch
-from run import Config
-from trainer import train, load_checkpoint
-from policy import make_policy
-from utils import seed_all, EvaluationCounter
-from benchmarks import QUBO
+from main_olco import Config
+from environment.runner import train
+from utils.checkpoints import load_checkpoint
+from utils.olco_utils import make_policy
+from utils.logging_utils import seed_all, EvaluationCounter
+from environment import QUBO
 
 
 ABLATIONS = [('dense-only','zero','fixed'),('sparse-only','zero','fixed'),

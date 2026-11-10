@@ -11,13 +11,53 @@ Install from this source checkout with Python 3.10+:
 ```text
 python -m pip install -e ".[dev]"
 python -m pytest -q
-python run.py --help
-python run.py
+python main_olco.py --help
+python main_olco.py
 ```
 
 PyTorch, NumPy, pandas, and matplotlib are runtime dependencies; pytest is a
 development dependency. CPU and CUDA are supported (`--device auto` chooses
 CUDA when available). Bundled benchmark data live in this source checkout.
+
+## Code layout and logs
+
+```text
+main_olco.py                    CLI and configuration
+eda_strategies/Abstract_EDA.py  Sampling/update interface
+eda_strategies/FactoryStrategyEA.py
+eda_strategies/OLCO.py          Generator, graph prior, and optimizer state
+environment/runner.py          Online objective evaluation loop
+environment/{qubo,nk,loaders}.py
+utils/olco_utils.py             Sparse/dense neural policy
+utils/structure_utils.py        Permutations and DAG distributions
+utils/{estimators,rewards,diagnostics,logging_utils,checkpoints}.py
+instances/                     Unmodified benchmark data
+scripts/                       Sweeps, plotting, and baseline adapters
+runs/                          Research results
+```
+
+`run.py`, `trainer.py`, and the former root modules are small compatibility
+facades. The algorithm, defaults, FE convention, and `CONFIG / TRAIN / DONE`
+terminal format are unchanged. Runs write `config.json`/`.txt`,
+`metrics.csv`/`.txt` (every population), `summary.json`/`.txt` on completion,
+and `checkpoint.pt`. `--log-every` controls only terminal output.
+
+The independent RL-EDA clone in `baseline/RL-EDA` uses the same terminal format
+when instrumented with:
+
+```text
+python scripts/patch_rl_eda_io.py
+```
+
+This repeatable patch preserves the upstream learning operations and legacy
+100-FE result TXT. Next to that TXT, a directory with the same filename stem
+holds `config.json`/`.txt`, `metrics.csv`/`.txt`, `training.log`,
+`per_run_metrics.csv` (each instance/restart every population), and final
+`summary.json`/`.txt`. New metrics use maximizing fitness; the legacy QUBO/NK
+TXT has reversed signs. `fe` counts evaluations per instance/restart;
+`total_objective_evaluations` counts all runs in the batched baseline.
+The clone is ignored by the parent repository; the tracked patch and logging
+adapter reproduce its local changes after cloning again.
 
 ## Model and objectives
 
@@ -85,21 +125,21 @@ regularizer coefficients default to zero and can be enabled independently.
 QUBO reference instance with hybrid learned beta and fixed sparse prior:
 
 ```text
-python run.py --problem qubo --n 64 --instance-source rl-eda --epistasis 5 --instance 1 --policy-mode hybrid --beta-mode learned --optimizer ppo --budget 10000 --device cuda
+python main_olco.py --problem qubo --n 64 --instance-source rl-eda --epistasis 5 --instance 1 --policy-mode hybrid --beta-mode learned --optimizer ppo --budget 10000 --device cuda
 ```
 
 Learned graph prior, including optional sparsity and entropy regularization:
 
 ```text
-python run.py --problem qubo --n 64 --instance-source rl-eda --epistasis 5 --instance 1 --graph-mode learned --graph-edge-prob 0.05 --graph-lr 0.001 --graph-sparsity-coef 0.001 --graph-entropy-coef 0.001 --beta-penalty 0.001 --budget 10000
+python main_olco.py --problem qubo --n 64 --instance-source rl-eda --epistasis 5 --instance 1 --graph-mode learned --graph-edge-prob 0.05 --graph-lr 0.001 --graph-sparsity-coef 0.001 --graph-entropy-coef 0.001 --beta-penalty 0.001 --budget 10000
 ```
 
 NK3, sparse-only, and dense-only:
 
 ```text
-python run.py --problem nk3 --n 16 --epistasis 2 --graph-mode learned --budget 1024
-python run.py --problem qubo --n 64 --policy-mode sparse-only --optimizer reinforce --budget 1024
-python run.py --problem qubo --n 64 --policy-mode dense-only --graph-mode fixed --budget 1024
+python main_olco.py --problem nk3 --n 16 --epistasis 2 --graph-mode learned --budget 1024
+python main_olco.py --problem qubo --n 64 --policy-mode sparse-only --optimizer reinforce --budget 1024
+python main_olco.py --problem qubo --n 64 --policy-mode dense-only --graph-mode fixed --budget 1024
 ```
 
 Paired full ablation sweep on the paper's QUBO n=128, type t=5 group:
@@ -168,7 +208,7 @@ PPO KL/clip fraction are recomputed on the rollout after generator updates.
 
 ```text
 python plot.py runs/MY_SWEEP --out figures/MY_SWEEP
-python run.py --mode diagnose-structure --checkpoint runs/MY_RUN/checkpoint.pt --diag-structures 8 --diag-samples 100
+python main_olco.py --mode diagnose-structure --checkpoint runs/MY_RUN/checkpoint.pt --diag-structures 8 --diag-samples 100
 python scripts/diagnose_latent.py --checkpoint runs/MY_RUN/checkpoint.pt --num-structures 32 --samples-per-structure 100 --device cuda
 ```
 
