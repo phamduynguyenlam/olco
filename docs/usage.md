@@ -1,184 +1,189 @@
-# DAG-residual experiments and correctness conventions
+# PV-DAG v2 usage and correctness conventions
 
-See [README.md](../README.md) for installation, model equations, and six runnable
-training/sweep examples. [cli.md](cli.md) lists every training CLI flag.
+## Main interfaces
 
-## Dependency map
+`run.py` delegates to `main_olco.py`; `Config.policy_arch` defaults to `pervar-dag`.
+`FactoryStrategyEA` constructs `OLCO`. `sample_solutions()` retains behavior
+contexts/full old categorical probabilities; `updateDistribution()` adds exact
+conditional `KL(q_old || q_current)` regularization to PPO, with coefficient
+`--ppo-kl-coef 0.1`. KL is averaged over candidates and decisions, and old
+distributions stay frozen throughout all PPO epochs. Set the coefficient to zero
+for the previous PPO loss. Optional graph updates are unchanged.
+`environment/runner.py` counts objective
+queries, records diagnostics, and writes versioned checkpoints.
 
-`main_olco.py` validates configuration and dispatches training or frozen diagnostics.
-`eda_strategies/FactoryStrategyEA.py` constructs `OLCO`, whose `sample_solutions()`
-and `updateDistribution()` own behavior contexts, the generator, graph prior, rewards,
-and optimizers. `environment/runner.py` evaluates populations and manages FE,
-logging, diagnostics, and checkpoints. Benchmark objectives/loaders live in
-`environment/qubo.py`, `environment/nk.py`, and `environment/loaders.py`.
-Policy networks live in `utils/olco_utils.py`, structures in
-`utils/structure_utils.py`, and estimators, rewards, diagnostics, and logging in
-separate `utils/` modules. Old root imports and `python run.py` remain compatibility
-facades for existing scripts and trusted DAG-residual checkpoints.
+Real policies are in `utils/shared_dag_policy.py` and
+`utils/per_variable_policy.py`; `utils/olco_utils.py` is the public factory.
+Old `policy.DAGResidualPolicy` and `utils.olco_utils.DAGResidualPolicy` imports
+remain aliases for the faithful shared architecture. `trainer.py`, `latents.py`,
+`estimators.py`, and `benchmarks/` remain compatibility facades.
 
-Benchmarks only expose dimension/alphabet and objective evaluation to training.
-No policy or structural sampler receives benchmark Q matrices or neighborhoods.
-Benchmark behavior, `instances/`, and fixtures are preserved; `benchmarks/` re-exports the relocated classes so historical checkpoints still load.
+## Formulation and target IDs
 
-## Sampling, context, and probability
+For each candidate, sample a uniform permutation sigma and a Bernoulli DAG
+conditioned on that order. `adjacency[source,destination]` is true only for
+forward edges. The dense prefix for natural target j contains sources i with
+`ranks[i] < ranks[j]`. Parent masks are the transpose of adjacency intersected
+with the prefix mask. All three architectures use exactly this convention.
 
-The latent representation is `(sigma, G)`, with permutation `[B,n]` and bool
-adjacency `[B,n,n]`. `G[b,i,j]` means `i -> j`. Eligibility is `rank(i)<rank(j)`,
-so every graph is acyclic and has no diagonal. Each candidate has its own
-permutation and Bernoulli graph draw. Learned logits are indexed by directed
-variable pairs, so learned probabilities can be asymmetric. Diagonal logits
-are never scored and have zero gradient. A fixed prior also permits p=0/1.
+A binary visible zero encodes -1 and visible one +1; missing inputs are zero.
+NK3 uses visible one-hot categories and all-zero missing features. Per-variable
+linear weights have shape `[n,in,out]` and separate biases `[n,out]`; their
+initialization bound is `1/sqrt(in)`, never based on the target dimension n.
+Teacher forcing uses batched target-wise operations for each layer. There is no
+Python loop over target networks. Sampling necessarily proceeds along the order
+and selects target-specific parameters using variable ID. Teacher-forced output
+is gathered from natural target order into generation order only at the end.
 
-Structural `log_prob` includes `-log(n!)` for uniform random permutations and
-the graph Bernoulli terms **only for eligible edges**. For fixed natural order,
-the permutation mass is one. Different permutations describing the same DAG
-remain distinct representations, exactly as in the sampler. Entropy logged as
-`graph_entropy` is `E_sigma H(rho(G|sigma))`, excluding permutation entropy.
-Expected edge count and entropy regularizers average eligibility analytically:
-one half for every off-diagonal directed pair under random order, or the
-strict upper triangle under fixed order. They are differentiable in graph logits.
-
-Teacher forcing reconstructs masks for every decision. Sparse masks contain
-only parents; dense masks contain the prefix. Both branches encode observed
-zero separately from missing values through one-hot values and a separate
-mask. Variable embeddings are independent between branches. Dense logits are
-bounded individually by `residual_bound*tanh`, including in the dense-only
-ablation. Sparse-only removes the dense network; hybrid beta=0 leaves it with
-zero gradient contribution. Stochastic dropout is not part of the architecture.
-
-`action_log_probs` is `[B,n]` in generation order and sums to `log_prob`.
-`log_prob_matrix` accepts a bank of L alternative representations and chunks
-flattened solution/structure pairs, rather than allocating a full `[B,L,n,n]`
-adjacency tensor. Teacher-forced likelihood is exact conditional on the given
-representation; it is not automatically the marginal solution likelihood.
-
-## Update semantics
-
-The fresh population is generated from an old-policy snapshot. Selected old
-action likelihoods, actions, masks/structures and advantages remain unchanged
-through PPO minibatches/epochs. PPO recomputes current likelihoods on the same
-teacher-forced contexts. Ratios are per decision, and the negative-advantage
-case uses the same `min(r*A,clip(r)*A)` objective. Reducing over decisions by
-mean (default) rescales the generator surrogate relative to the sum variant;
-it does not make it an exact solution-level importance correction.
-
-For fixed priors, the logged graph loss is descriptive and has no optimizer.
-Dense-only still draws structures for the common rollout/diagnostic interface
-but ignores every graph edge in its generator.
-
-The learned graph loss is computed at the fresh sampling prior and gets one separate
-optimizer step before generator updates. Its reward signal is from the rollout
-policy; generator PPO updates never trigger extra graph score updates. The next
-fresh population uses the updated generator and graph prior. There is no graph
-resampling inside PPO. The baseline depends exclusively on previous populations,
-and sampling plus rewards are detached. Raw REINFORCE with zero regularizers
-is unbiased for the joint raw expected-fitness objective at sampling parameters.
-Finite-sample updates, optimizer adaptation, and gradient clipping can still
-change optimization behavior. Normalized/rank utilities are explicitly different
-surrogates. The tie-aware rank utility retained from the earlier code is not
-claimed to exactly match RL-EDA's utility scaling.
-
-Beta penalty is applied to the sum of effective gates. Fixed gates make that
-term constant. Non-hybrid gates are unused and logged as zero. Graph sparsity
-and entropy coefficients can be enabled independently; fixed graphs have no
-optimizer, so graph regularizers cannot change fixed probabilities. Learned
-edge initialization must lie strictly in (0,1). Main defaults are p=.05,
-beta=.1, residual bound 2, zero regularizer coefficients, PPO clip .2, four
-PPO epochs, population/minibatch size 32, shared branch MLPs of width 64 and
-two hidden layers, independent variable embeddings of dimension 16.
-
-## Evaluation and reproducibility
-
-Stopping FE counts all attempted queries, even cached duplicates. Actual oracle
-evaluations and unique evaluated solutions are separate counts. No rejection
-sampling retries are used to fill a population with unique solutions. A final
-partial population consumes exactly the remaining budget. PPO epochs and
-likelihood diagnostics make zero objective calls. Training diagnostics use a
-forked Torch RNG, so enabling them does not change training samples or updates.
-
-Every call to `train` resets policy, graph distribution and optimizer(s) from
-`seed`. Benchmark generation uses an independent local instance RNG. Paired
-experiments must hold problem/instance source, ID, n, type/epistasis, instance
-seed, training seed, budget, utility, caching convention and architecture
-settings fixed where applicable. Architecture ablations inherently differ in
-parameter count; each count is logged. Raw FE comparisons do not match compute
-budgets when methods use different numbers of PPO epochs or likelihood passes.
-
-Existing output directories are rejected; default directories have unique IDs.
-Checkpoint version `dag-residual-v1` stores neural and gate parameters, graph
-state, both optimizer states, benchmark data/identifiers, counter/cache, EMA,
-incumbent, update counts, and all RNG states. `load_checkpoint` reconstructs
-policy/prior and returns optimizer states in its payload. No training resume or
-pretrained initialization CLI is supplied. Old architecture checkpoints are
-preserved on disk and rejected explicitly; use their matching historical code.
-
-## Structural diagnostics and marginal experiments
+PV-DAG hybrid logits are:
 
 ```text
-python main_olco.py --mode diagnose-structure --checkpoint runs/MY_RUN/checkpoint.pt --diag-structures 16 --diag-samples 100 --device cpu
-python scripts/diagnose_latent.py --checkpoint runs/MY_RUN/checkpoint.pt --num-structures 32 --samples-per-structure 100
+dense(prefix) + sigmoid(gamma_logits[j]) * sparse_bound * tanh(raw_sparse(parents))
 ```
 
-These freeze the saved policy and graph prior, sample a fixed structural bank,
-and save `structure_diagnostics.json`, `structure_diagnostics.csv`, and
-`structure_samples.npz` in a new output directory. Outputs contain actual
-permutations, adjacency, solutions, bank log-likelihood ratios, beta, expected
-edges, entropy and Hamming diversity. There are no objective calls or optimizer
-updates. Information estimates concern the uniform selected bank index, not
-the full distribution on all `(sigma,G)`. The reported standard error is
-conditional on that bank; repeat seeds for bank-selection sensitivity.
+Dense logits have no final activation. A standalone sparse policy uses raw sparse
+logits; a standalone dense policy uses raw dense logits. Neither instantiates
+unused networks or trainable gate parameters. Dense-only with learned graph is
+rejected, because the graph is unused.
 
-Training `--diag-every` evaluates observed solutions under independent proposal
-structures, recording finite-bank ESS/log-likelihood spread. It consumes no
-extra solutions/rewards. These diagnostics do not establish graph recovery,
-specialization, or convergence by themselves.
+`pervar-legacy` uses `raw_sparse + beta * residual_bound * tanh(raw_dense)`.
+By default it retains the v1 one-hot + visibility + target embedding features,
+width 64 and two hidden layers. Matched features/widths/depths isolate sharing,
+with an unavoidable increase in independent parameters; they do not match total
+capacity. `--legacy-encoding masked` is a separate encoding ablation. The main
+PV-DAG model changes encoding, widths, combiner and gate initialization together;
+its performance alone cannot attribute benefits to one change.
 
-Tiny-space `enumerate_structures`, `exact_marginal_log_prob`, and
-`exact_expected_reward` are correctness oracles only. Their explicit limits
-prevent factorial/exponential enumeration in training. The exact marginal
-includes differentiable graph-prior mass and conditional density. The separate
-`mc_marginal_log_prob` samples independent prior structures and computes a
-no-grad log-mean-exp density approximation: finite-L bias is not hidden, and no
-graph-prior gradient or variance reduction is claimed. The current training
-path has no marginal or full-solution off-policy importance estimator.
+## Training rules retained
 
-## Sweeps and plots
+REINFORCE uses joint conditional log probability. PPO uses per-decision ratios
+with detached old action probabilities, clipping, frozen rollout structures,
+minibatching and the configured epochs/reduction. It is not solution-level PPO
+or exact marginal optimization. The graph prior uses the original separate
+score-function gradient. No new reward transformations, graph regularization,
+cross-structure training, or objective-informed sampling are introduced.
 
-The five named sweep ablations are `dense-only`, `sparse-only`,
-`hybrid-fixed-beta`, `hybrid-learned-beta`, and `hybrid-learned-graph`.
-Use `--ablations` to select a subset; `--optimizers` selects PPO/REINFORCE.
-`--graph-edge-probs` and `--order-modes` add paired sparsity/order ablations.
-All configurations are validated before launching subprocesses, and a failed
-child stops the sweep. `--dry-run` creates no directories and launches no work.
+Baselines depend on earlier populations only. Normalized/rank utilities are
+optional surrogates. Beta penalty applies to legacy beta gates; gamma penalty
+applies to PV-DAG gamma gates. Both default to zero. A wrong-architecture nonzero
+penalty is rejected instead of silently regularizing another gate.
+
+FE is attempted queries including duplicate/cache-hit samples. Actual objective
+evaluations, duplicate rate, generator and graph updates are separately logged.
+PPO epochs and diagnostic likelihood calls do not consume objective FE. A partial
+final population consumes exactly the remaining budget.
+
+## Example commands
+
+The following are independent fresh runs; output names are generated automatically.
+
+```powershell
+# Main PV-DAG v2
+python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --policy-arch pervar-dag --policy-mode hybrid --dense-hidden 20 --sparse-hidden 8 --pervar-layers 2 --gamma-mode learned --gamma-init 0.5 --graph-mode fixed --optimizer ppo --budget 10000 --batch-size 10 --seed 0 --device cuda
+
+# Faithful shared-v1
+python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --policy-arch shared-v1 --policy-mode hybrid --graph-mode fixed --optimizer ppo --budget 10000 --batch-size 10 --seed 0 --device cuda
+
+# Matched-encoding per-variable legacy combiner
+python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --policy-arch pervar-legacy --legacy-encoding matched-v1 --policy-mode hybrid --graph-mode fixed --optimizer ppo --budget 10000 --batch-size 10 --seed 0 --device cuda
+
+# Unbounded independent dense backbone
+python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --policy-arch pervar-dag --policy-mode dense-only --graph-mode fixed --optimizer ppo --budget 10000 --batch-size 10 --seed 0 --device cuda
+
+# NK3 generated objective; not used for PUBOi comparisons
+python run.py --problem nk3 --n 16 --epistasis 2 --policy-arch pervar-dag --optimizer reinforce --budget 1024 --device cpu
+```
+
+Keep PPO epochs, minibatch size, utility, baseline, learning rates and FE fixed
+across architecture comparisons. Defaults remain 4 PPO epochs and lr=0.001.
+Changing to 50 epochs is an explicit experiment choice, not a consequence of
+selecting per-variable networks.
+
+## Paired sweep and FE checkpoints
+
+```powershell
+python scripts/sweep_phase1.py --problems qubo --n 128 --epistasis 5 --instance-source rl-eda --instances 1 --seeds 0 1 2 --ablations shared-v1-hybrid pervar-legacy-hybrid pervar-dag-hybrid pervar-dag-dense-only pervar-dag-sparse-only --budget 10000 --batch-size 10 --ppo-epochs 4 --ppo-minibatch-size 10 --device cuda
+```
+
+This is 5 methods x 3 seeds = 15 runs. Add `--dry-run` to inspect first. The
+sixth available new ablation, `pervar-dag-learned-graph`, uses the existing graph
+optimizer. Historical ablation aliases retain their shared-v1 semantics.
+All methods use matched instance IDs/seeds. The script does not change PPO
+settings by architecture. Generated output directories contain the ablation ID.
+
+`fe_checkpoints.csv` selects observed rows at or before the requested FE targets
+(500/1000/2000/5000/10000 by default), only once the target has been reached.
+Both requested FE and actual observed FE are recorded. No missing checkpoints or
+interpolated best scores are fabricated, and these exports consume no FE.
+QUBO IDs are 1..10. `epistasis` selects PUBOi type t (0..5), not a Gaussian
+instance generator parameter. Historical instances and score scaling are intact.
+
+## Logs, gates, and graph contribution
+
+Output naming is shared by OLCO, sweep children and RL-EDA:
+`algorithm_problem_YYYYMMDD-HHMMSS-microseconds`. All timestamps are local
+Asia/Saigon time (UTC+07:00). A default example is
+`olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261110-190154-123456`.
+Problem labels include size, QUBO type t / NK K, source, instance and seed.
+Sweep children are timestamped individually at launch, not all at planning.
+Explicit `--out` preserves a custom exact path; omit it for automatic names.
+Historical and active experiment folders are retained at their original paths.
+
+`metrics.txt` mirrors the CONFIG/TRAIN/DONE console lines, with exactly the same
+fields, precision, order and `--log-every` interval. `metrics.csv` keeps every
+population and all metrics regardless of the terminal interval. RL-EDA also
+writes the same lines to `metrics.txt` and `training.log`.
+For completed older runs, `export_run_text.py` reconstructs the terminal format
+from saved CSV/config/summary data (or copies an existing terminal capture).
+Existing terminal mirrors are preserved. Incomplete older runs export to
+`metrics_snapshot.txt` so an active table writer cannot be overwritten.
+`config`/`summary` JSON and TXT report architecture ID, parameter counts, encoding,
+combiner and effective widths/depth. Graph parameters are separate from neural
+parameters. `metrics.csv` retains old fields, including beta columns.
+PV-DAG beta values are NA. Gamma columns are NA for legacy combiners and inactive
+gamma gates; gradient norms of absent groups are zero.
+
+The new metrics use centered logits: subtract the mean over categories before
+measuring standard deviation/norm. `sparse_logit_std` describes raw sparse logits;
+`sparse_correction_std` describes the actual gated bounded correction.
+`correction_to_dense_ratio` is mean L2 norm of centered correction divided by mean
+L2 norm of centered dense logits plus 1e-12. `delta_graph` is the mean conditional
+KL(hybrid || dense) over evaluated solutions/contexts. These are neural likelihood
+diagnostics, not new objective evaluations or evidence of causal graph recovery.
+Non-applicable branch metrics are NA; dense-only has zero correction ratio/KL.
 
 ```text
-python scripts/sweep_phase1.py --problems qubo nk --n 64 --epistasis 2 --instances 0 1 --seeds 0 1 --budget 128 --ppo-epochs 2 --dry-run
-python plot.py runs/MY_SWEEP --out figures/MY_SWEEP --bootstrap-samples 1000
+python plot.py runs/MY_SWEEP --out figures/MY_SWEEP
+python scripts/export_run_text.py runs/MY_SWEEP
 ```
 
-Plot grouping keeps objective, problem size/type and training settings apart;
-method labels identify policy/beta/graph/updater/probability/order. Confidence
-intervals use equal instance weight, seed averaging, and a hierarchical
-instance/seed bootstrap. Repeated runs with identical instance/seed are averaged
-first. Curves use common observed ranges and last-observation carry-forward;
-no unobserved performance curves are synthesized. PDF and 300-dpi PNG outputs
-cover fitness, beta, graph sparsity/entropy, Hamming diversity, policy entropy,
-PPO KL/clip fraction, losses and all gradient groups. New plotting intentionally
-skips older-schema logs with a message and leaves those logs untouched.
+Plotting distinguishes architecture, mode, gate, prior, optimizer, widths/depth,
+encoding, and gate initialization in its method labels and grouping; it supports
+old v1 config logs lacking new fields. Equal FE does not imply equal wall time,
+parameter count, number of FLOPs, or statistical significance.
 
-## Validation scope and limitations
+## Checkpoint versions and frozen diagnostics
 
-Tests enumerate binary conditional policies through n=8 and ternary at n=4;
-joint structural/solution gradient tests use n=3. They verify actual estimator
-expectations for both theta and phi against differentiated finite expected
-fitness, correct regularizer gradients, initial PPO ratios, sign-dependent
-clipping, immutable behavior data, branch/beta gradients, sampling frequencies,
-all ablations, caching/budgets, reproducibility, checkpoint reconstruction,
-no-oracle diagnostics, plotting/sweep CLI, and CUDA where available. Existing
-benchmark and imported-instance integrity tests remain unchanged.
+| Policy | Architecture ID |
+|---|---|
+| shared-v1 | dag-residual-v1 |
+| pervar-legacy | dag-pervar-legacy-v2 |
+| pervar-dag | dag-pervar-dense-v2 |
 
-Large-n DAGs are represented by dense adjacency tensors and shared masked MLPs;
-learned graph parameters grow as n squared. Neither global convergence nor
-recovery of objective dependencies is guaranteed. Short smoke runs validate
-execution and finite gradients; they are not evidence of improved optimization
-performance over RL-EDA. A complete paired benchmark is needed for that claim.
+The loader infers shared-v1 when an old dag-residual-v1 checkpoint has no
+policy_arch. It reconstructs widths/gates, strictly loads the policy and prior,
+and exposes the saved optimizer/FE/baseline/RNG payload. A conflicting ID or
+missing/unexpected state key fails explicitly. It never rewrites the original
+checkpoint and never broadcasts shared weights into new targets implicitly.
+Training still starts fresh; checkpoint loading is for trusted diagnostics.
+Pre-DAG latent-policy artifacts remain incompatible with these architectures.
+
+```text
+python run.py --mode diagnose-structure --checkpoint runs/MY_RUN/checkpoint.pt --diag-structures 16 --diag-samples 100 --device cpu
+```
+
+Frozen diagnostics sample a finite bank of structures with no optimizer steps or
+objective evaluations. Bank information is not full-prior mutual information.
+Diagnostics report both architecture metadata and the applicable beta/gamma gate.
+Validation/smoke artifacts are cleaned automatically after inspection. Research
+results and historical checkpoints are preserved.

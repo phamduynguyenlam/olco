@@ -5,17 +5,13 @@ import numpy as np
 import csv
 import json
 from pathlib import Path
-from datetime import datetime
-from uuid import uuid4
 import torch
+from .run_naming import run_directory_name
+from .console_logging import format_line
 
 
-def output_directory(config):
-    name = (f"{config.problem}-n{config.n}-{config.optimizer}-{config.policy_mode}"
-            f"-g{config.graph_mode}-b{config.beta_mode}-i{config.instance}-s{config.seed}")
-    if getattr(config, "mode", "train") != "train":
-        name = f"{config.mode}-{name}"
-    path = Path(config.out) if config.out else Path("runs") / f"{name}-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}"
+def output_directory(config, started_at=None):
+    path = Path(config.out) if config.out else Path("runs") / run_directory_name(config, started_at)
     path.mkdir(parents=True, exist_ok=False)
     return path
 
@@ -41,56 +37,26 @@ def write_json(path, value, text_copy=False):
         write_readable_text(Path(path).with_suffix(".txt"), value)
 
 
-TEXT_METRIC_FIELDS = ("fe", "objective_evaluations", "best", "mean_reward", "loss", "policy_loss",
-                      "generator_updates", "graph_updates", "elapsed")
-
-
-def metric_text_header(fields):
-    return "  ".join(name.ljust(max(14, len(name))) for name in fields) + "\n"
-
-
-def metric_text_row(row, fields):
-    values = []
-    for name in fields:
-        value = row.get(name, "")
-        if value != "":
-            try:
-                number = float(value)
-                value = str(int(number)) if number.is_integer() else f"{number:.8g}"
-            except (ValueError, TypeError, OverflowError):
-                pass
-        values.append(str(value).ljust(max(14, len(name))))
-    return "  ".join(values) + "\n"
-
-
 class CSVLogger:
-    def __init__(self, path, fields, text_copy=False):
+    def __init__(self, path, fields):
         self.file = open(path, "w", newline="", encoding="utf-8")
         self.writer = csv.DictWriter(self.file, fields)
         self.writer.writeheader()
-        self.text_file = None
-        if text_copy:
-            self.text_fields = [name for name in TEXT_METRIC_FIELDS if name in fields]
-            self.text_file = open(Path(path).with_suffix(".txt"), "w", encoding="utf-8")
-            self.text_file.write("Training metrics; elapsed in seconds. Full precision and all fields: metrics.csv\n")
-            self.text_file.write(metric_text_header(self.text_fields))
-            self.text_file.flush()
 
     def write(self, row):
         self.writer.writerow(row)
         self.file.flush()
-        if self.text_file:
-            self.text_file.write(metric_text_row(row, self.text_fields))
-            self.text_file.flush()
 
     def close(self):
         self.file.close()
-        if self.text_file:
-            self.text_file.close()
 
 
-def line(prefix, values):
-    print(prefix + " " + " ".join(f"{k}={v:.6g}" if isinstance(v, float) else f"{k}={v}" for k, v in values.items()), flush=True)
+def line(prefix, values, path=None):
+    message = format_line(prefix, values)
+    print(message, flush=True)
+    if path is not None:
+        with Path(path).open("a", encoding="utf-8") as stream:
+            stream.write(message + "\n")
 
 
 def save_checkpoint(path, payload):

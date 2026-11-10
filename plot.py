@@ -40,9 +40,13 @@ def read_runs(inputs):
     runs, legacy = [], 0
     for path in sorted(paths):
         config = json.loads(path.read_text(encoding='utf-8'))
-        if config.get('architecture') != 'dag-residual-v1':
+        architectures = {'dag-residual-v1': 'shared-v1', 'dag-pervar-legacy-v2': 'pervar-legacy',
+                         'dag-pervar-dense-v2': 'pervar-dag'}
+        architecture = config.get('architecture_id', config.get('architecture'))
+        if architecture not in architectures:
             legacy += 1
             continue
+        config.setdefault('policy_arch', architectures[architecture])
         if not (path.parent/'metrics.csv').is_file():
             continue
         frame = pd.read_csv(path.parent/'metrics.csv')
@@ -53,23 +57,32 @@ def read_runs(inputs):
     if legacy:
         print(f'SKIP legacy_runs={legacy} reason=incompatible_metric_schema',flush=True)
     if not runs:
-        raise ValueError('No nonempty dag-residual-v1 training logs found')
+        raise ValueError('No nonempty supported OLCO training logs found')
     return runs
 
 
 def method(config):
-    beta = f"fixed({config['beta_fixed']})" if config['beta_mode']=='fixed' else config['beta_mode']
+    architecture = config.get('policy_arch', 'shared-v1')
+    gate_name = 'gamma' if architecture == 'pervar-dag' else 'beta'
+    mode = config[gate_name+'_mode']
+    gate = f"fixed({config[gate_name+'_fixed']})" if mode == 'fixed' else mode
     if config['policy_mode'] != 'hybrid':
-        beta = 'unused'
-    return (f"{config['policy_mode']}/beta={beta}/graph={config['graph_mode']}/{config['optimizer']}"
-            f" p={config['graph_edge_prob']} {config['order_mode']}")
+        gate = 'unused'
+    if architecture == 'pervar-dag':
+        network = f"d{config['dense_hidden']}s{config['sparse_hidden']}L{config['pervar_layers']}"
+    else:
+        network = f"h{config['hidden']}L{config['layers']}e{config['embedding_dim']}"
+    encoding = config.get('legacy_encoding','matched-v1') if architecture == 'pervar-legacy' else config.get('input_encoding','matched-v1')
+    return (f"{architecture}/{config['policy_mode']}/{gate_name}={gate}/graph={config['graph_mode']}/{config['optimizer']}"
+            f" p={config['graph_edge_prob']} {config['order_mode']} {network} {encoding}")
 
 
 def problem_group(config):
     fields = ('problem','n','epistasis','instance_source','instance_seed','utility','baseline','budget','batch_size',
-              'hidden','layers','embedding_dim','lr','graph_lr','grad_clip','ppo_epochs','ppo_minibatch_size','ppo_clip',
+              'lr','graph_lr','grad_clip','ppo_epochs','ppo_minibatch_size','ppo_clip',
               'ppo_reduction','residual_bound','beta_penalty','graph_sparsity_coef','graph_entropy_coef','cache')
-    return tuple(config[field] for field in fields)
+    newer = {'beta_init': .1, 'gamma_init': .5, 'gamma_fixed': .5, 'gamma_penalty': 0., 'sparse_bound': 2., 'ppo_kl_coef': 0.}
+    return tuple(config[field] for field in fields) + tuple(config.get(field, default) for field, default in newer.items())
 
 
 def curves(runs, table, x, y, out, prefix, bootstrap_samples):
@@ -100,8 +113,9 @@ def curves(runs, table, x, y, out, prefix, bootstrap_samples):
         return False
     labels={'fe':'Attempted objective queries (FE)','elapsed':'Wall-clock time (s)','best':'Best-so-far fitness',
             'mean_reward':'Mean population fitness','population_hamming':'Mean normalized population Hamming distance',
-            'mean_beta':'Mean beta gate','mean_num_edges':'Mean sampled DAG edge count','mean_indegree':'Mean sampled indegree',
-            'ppo_kl':'Sampled conditional PPO approximate KL','ppo_clip_fraction':'Conditional PPO clip fraction'}
+            'mean_beta':'Mean beta gate','mean_gamma':'Mean gamma gate','correction_to_dense_ratio':'Centered correction/dense norm ratio','delta_graph':'Hybrid-to-dense conditional KL','mean_num_edges':'Mean sampled DAG edge count','mean_indegree':'Mean sampled indegree',
+            'ppo_kl':'Sampled conditional PPO approximate KL','ppo_clip_fraction':'Conditional PPO clip fraction',
+            'ppo_exact_kl':'Exact conditional KL (old || current)', 'ppo_kl_penalty':'Weighted conditional KL penalty'}
     ax.set_xlabel(labels.get(x,x.replace('_',' ')))
     ax.set_ylabel(labels.get(y,y.replace('_',' ')))
     ax.grid(alpha=.2)
@@ -122,8 +136,9 @@ def aggregate(inputs,out,bootstrap_samples=1000):
     for run in runs:
         groups.setdefault(problem_group(run['config']),[]).append(run)
     manifest=[]
-    metrics=['best','mean_reward','mean_beta','min_beta','max_beta','mean_num_edges','mean_indegree',
-             'graph_entropy','population_hamming','policy_entropy','ppo_kl','ppo_clip_fraction',
+    metrics=['best','mean_reward','mean_beta','min_beta','max_beta','mean_gamma','min_gamma','max_gamma','dense_logit_std','sparse_logit_std',
+             'sparse_correction_std','correction_to_dense_ratio','delta_graph','gamma_grad_norm','mean_num_edges','mean_indegree',
+             'graph_entropy','population_hamming','policy_entropy','ppo_kl','ppo_clip_fraction','ppo_exact_kl','ppo_kl_penalty',
              'sparse_grad_norm','dense_grad_norm','beta_grad_norm','graph_grad_norm','policy_loss','graph_loss']
     for index,(key,selected) in enumerate(sorted(groups.items())):
         prefix=f'{key[0]}-n{key[1]}-t{key[2]}-group{index}'
@@ -132,7 +147,8 @@ def aggregate(inputs,out,bootstrap_samples=1000):
         curves(selected,'metrics','elapsed','best',out,prefix,bootstrap_samples)
         for metric in ['proposal_structure_ess','cross_structure_log_prob_std']:
             curves(selected,'diagnostics','fe',metric,out,prefix,bootstrap_samples)
-        manifest.append({'prefix':prefix,'group_key':list(key),'runs':[str(r['path']) for r in selected]})
+        manifest.append({'prefix':prefix,'group_key':list(key),'runs':[str(r['path']) for r in selected],
+                         'methods':sorted({method(r['config']) for r in selected})})
     (out/'manifest.json').write_text(json.dumps({'groups':manifest,'ci':'95% hierarchical instance/seed bootstrap',
         'bootstrap_samples':bootstrap_samples},indent=2),encoding='utf-8')
     return out

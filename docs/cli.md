@@ -1,21 +1,35 @@
-# Complete DAG-residual CLI reference
+# OLCO CLI (PV-DAG v2)
 
-Generated from argparse; every extra diagnostic/chunking/reduction option is explained below.
+`run.py` and `main_olco.py` accept the same options. Defaults are generated from the parser. Existing PPO, reward, graph, FE, and legacy beta flags retain their meanings.
+
+PPO adds `--ppo-kl-coef 0.1` by default: the exact categorical
+`KL(q_old || q_current)` is summed over actions and averaged over the `B*n`
+rollout decision contexts, independently of `--ppo-reduction`. Old distributions
+are detached snapshots retained across all PPO epochs and minibatches. Set
+`--ppo-kl-coef 0` for the previous PPO loss. REINFORCE is unchanged.
+`ppo_exact_kl` and `ppo_kl_penalty` are logged in CSV and terminal/metrics.txt;
+`ppo_kl` remains the existing sampled-action approximation. No extra objective
+evaluations are needed. Historical checkpoints without the coefficient load as zero.
 
 ```text
-usage: main_olco.py [-h] [--mode MODE] [--checkpoint CHECKPOINT] [--problem PROBLEM]
+usage: run.py [-h] [--mode MODE] [--checkpoint CHECKPOINT] [--problem PROBLEM]
               [--n N] [--epistasis EPISTASIS] [--instance INSTANCE]
               [--instance-source INSTANCE_SOURCE]
               [--instance-path INSTANCE_PATH] [--instance-seed INSTANCE_SEED]
-              [--optimizer OPTIMIZER] [--policy-mode POLICY_MODE]
-              [--graph-mode GRAPH_MODE] [--graph-edge-prob GRAPH_EDGE_PROB]
-              [--graph-lr GRAPH_LR]
+              [--optimizer OPTIMIZER] [--policy-arch POLICY_ARCH]
+              [--policy-mode POLICY_MODE] [--dense-hidden DENSE_HIDDEN]
+              [--sparse-hidden SPARSE_HIDDEN] [--pervar-layers PERVAR_LAYERS]
+              [--gamma-mode GAMMA_MODE] [--gamma-init GAMMA_INIT]
+              [--gamma-fixed GAMMA_FIXED] [--gamma-penalty GAMMA_PENALTY]
+              [--sparse-bound SPARSE_BOUND]
+              [--legacy-encoding LEGACY_ENCODING] [--graph-mode GRAPH_MODE]
+              [--graph-edge-prob GRAPH_EDGE_PROB] [--graph-lr GRAPH_LR]
               [--graph-sparsity-coef GRAPH_SPARSITY_COEF]
               [--graph-entropy-coef GRAPH_ENTROPY_COEF]
               [--order-mode ORDER_MODE] [--beta-mode BETA_MODE]
               [--beta-init BETA_INIT] [--beta-fixed BETA_FIXED]
               [--beta-penalty BETA_PENALTY] [--residual-bound RESIDUAL_BOUND]
-              [--ppo-clip PPO_CLIP] [--ppo-epochs PPO_EPOCHS]
+              [--ppo-clip PPO_CLIP] [--ppo-kl-coef PPO_KL_COEF] [--ppo-epochs PPO_EPOCHS]
               [--ppo-minibatch-size PPO_MINIBATCH_SIZE]
               [--ppo-reduction PPO_REDUCTION] [--hidden HIDDEN]
               [--layers LAYERS] [--embedding-dim EMBEDDING_DIM]
@@ -28,14 +42,14 @@ usage: main_olco.py [-h] [--mode MODE] [--checkpoint CHECKPOINT] [--problem PROB
               [--save-every SAVE_EVERY] [--out OUT] [--cache]
               [--threads THREADS]
 
-Online random-permutation sparse-DAG policy with a bounded dense residual.
+PV-DAG v2: per-variable dense backbone and gated sparse DAG correction.
 
 options:
   -h, --help            show this help message and exit
   --mode MODE           train or frozen checkpoint diagnose-structure
                         (default: train)
   --checkpoint CHECKPOINT
-                        Trusted DAG-residual checkpoint; training never
+                        Trusted versioned OLCO checkpoint; training never
                         resumes/pretrains (default: None)
   --problem PROBLEM     qubo, nk, or nk3 (default: qubo)
   --n N                 Number of variables (default: 16)
@@ -54,8 +68,37 @@ options:
   --optimizer OPTIMIZER
                         ppo (per-variable surrogate) or reinforce (joint PG)
                         (default: ppo)
+  --policy-arch POLICY_ARCH
+                        pervar-dag (PV-DAG v2 default), pervar-legacy, or
+                        shared-v1 (default: pervar-dag)
   --policy-mode POLICY_MODE
                         hybrid, sparse-only, or dense-only (default: hybrid)
+  --dense-hidden DENSE_HIDDEN
+                        PV-DAG dense hidden width (legacy uses --hidden)
+                        (default: 20)
+  --sparse-hidden SPARSE_HIDDEN
+                        PV-DAG sparse hidden width (legacy uses --hidden)
+                        (default: 8)
+  --pervar-layers PERVAR_LAYERS
+                        PV-DAG hidden-layer count (legacy uses --layers)
+                        (default: 2)
+  --gamma-mode GAMMA_MODE
+                        PV-DAG per-variable gate: learned, fixed, or zero
+                        (default: learned)
+  --gamma-init GAMMA_INIT
+                        Initial PV-DAG sigmoid gate in learned mode (default:
+                        0.5)
+  --gamma-fixed GAMMA_FIXED
+                        Constant PV-DAG gate in fixed mode (default: 0.5)
+  --gamma-penalty GAMMA_PENALTY
+                        Penalty on PV-DAG gamma gates; defaults to zero
+                        (default: 0.0)
+  --sparse-bound SPARSE_BOUND
+                        PV-DAG hybrid sparse correction bound; dense logits
+                        remain unbounded (default: 2.0)
+  --legacy-encoding LEGACY_ENCODING
+                        pervar-legacy inputs: matched-v1 or masked; masked
+                        changes the encoding ablation (default: matched-v1)
   --graph-mode GRAPH_MODE
                         fixed or learned Bernoulli DAG prior (default: fixed)
   --graph-edge-prob GRAPH_EDGE_PROB
@@ -72,8 +115,8 @@ options:
                         random per-candidate permutation, or fixed natural-
                         order ablation (default: random)
   --beta-mode BETA_MODE
-                        learned, fixed, or zero (hybrid only) (default:
-                        learned)
+                        Legacy-combiner beta gate: learned, fixed, or zero
+                        (hybrid only) (default: learned)
   --beta-init BETA_INIT
                         Initial per-variable sigmoid gate in learned mode
                         (default: 0.1)
@@ -95,10 +138,11 @@ options:
   --ppo-reduction PPO_REDUCTION
                         mean over decisions or sum then population mean
                         (default: mean)
-  --hidden HIDDEN       Branch MLP hidden width (default: 64)
-  --layers LAYERS       Branch MLP hidden layer count (default: 2)
+  --hidden HIDDEN       Legacy-combiner branch MLP hidden width (default: 64)
+  --layers LAYERS       Legacy-combiner MLP hidden layer count (default: 2)
   --embedding-dim EMBEDDING_DIM
-                        Variable embedding width in each branch (default: 16)
+                        Legacy target embedding width in each branch (default:
+                        16)
   --likelihood-chunk-size LIKELIHOOD_CHUNK_SIZE
                         Maximum solution/structure pairs per likelihood
                         evaluation chunk (default: 128)
@@ -125,12 +169,13 @@ options:
                         Number of alternative structures in diagnostics
                         (default: 8)
   --log-every LOG_EVERY
-                        Terminal interval in populations; CSV always logs
-                        every population (default: 1)
+                        Terminal and metrics.txt interval in populations; CSV
+                        always logs every population (default: 1)
   --save-every SAVE_EVERY
                         Checkpoint interval in populations (default: 10)
-  --out OUT             New output directory; existing directories are
-                        rejected (default: None)
+  --out OUT             Exact output path override; omit for
+                        algorithm_problem_start-time naming; existing
+                        directories are rejected (default: None)
   --cache               Cache objectives but retain attempted-query stopping
                         budget (default: False)
   --threads THREADS     PyTorch CPU thread count (default: 1)

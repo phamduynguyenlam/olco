@@ -22,7 +22,7 @@ ABLATIONS = [('dense-only','zero','fixed'),('sparse-only','zero','fixed'),
 @pytest.mark.parametrize('optimizer',['ppo','reinforce'])
 @pytest.mark.parametrize('mode,beta,graph',ABLATIONS)
 def test_compatible_training_and_checkpoint(tmp_path,problem,optimizer,mode,beta,graph):
-    config = Config(problem=problem,n=4,epistasis=1,optimizer=optimizer,policy_mode=mode,beta_mode=beta,graph_mode=graph,
+    config = Config(policy_arch="shared-v1",problem=problem,n=4,epistasis=1,optimizer=optimizer,policy_mode=mode,beta_mode=beta,graph_mode=graph,
         graph_edge_prob=.3,hidden=5,layers=1,embedding_dim=3,budget=11,batch_size=4,ppo_epochs=2,ppo_minibatch_size=3,
         diag_every=1,diag_structures=3,device='cpu',out=str(tmp_path/'run'))
     summary = train(config)

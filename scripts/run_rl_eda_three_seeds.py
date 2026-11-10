@@ -6,15 +6,17 @@ import re
 import subprocess
 import sys
 import time
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from utils.run_naming import experiment_name, problem_label
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path, help="Exact output override; default uses algorithm/problem/start time")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     source = root / "baseline/RL-EDA/source_code"
-    out = args.out.resolve()
+    out = (args.out or Path("runs") / experiment_name("rl-eda", problem_label("qubo", 128, 5, "rl-eda", "1to3", "0to2"))).resolve()
     out.mkdir(parents=True, exist_ok=False)
     records = []
     for seed in range(3):

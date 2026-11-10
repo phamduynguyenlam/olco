@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "olco"
-version = "0.2.0"
-description = "Online latent DAG learning with sparse conditional policies and bounded dense residuals"
+version = "0.3.0"
+description = "PV-DAG v2: per-variable dense backbone with a gated sparse DAG correction"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {file = "LICENSE.txt"}

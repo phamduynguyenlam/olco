@@ -7,6 +7,8 @@ import csv
 import json
 from pathlib import Path
 from time import perf_counter
+from utils.run_naming import run_start_time
+from utils.console_logging import format_line
 
 
 def write_report(directory, name, value):
@@ -23,6 +25,7 @@ class BaselineLogger:
     def __init__(self, legacy_file, config):
         self.out = Path(legacy_file).with_suffix("")
         self.out.mkdir(parents=True, exist_ok=False)
+        config = {**config, "started_at": config.get("started_at", run_start_time().isoformat()), "time_zone": "Asia/Saigon"}
         self.config, self.started = dict(config), perf_counter()
         self.first_instance = 1 if config["type_problem"] == "QUBO" else 0
         self.count = config["nb_instances_test"] * config["nb_restarts"]
@@ -32,20 +35,17 @@ class BaselineLogger:
         for name, fields in (("metrics.csv", self.fields), ("per_run_metrics.csv", self.per_run_fields)):
             with (self.out / name).open("w", newline="", encoding="utf-8") as stream:
                 csv.DictWriter(stream, fields).writeheader()
-        with (self.out / "metrics.txt").open("w", encoding="utf-8") as stream:
-            stream.write("Higher fitness is better. FE is per instance/restart; elapsed in seconds.\n")
-            stream.write("  ".join(key.ljust(max(14, len(key))) for key in self.fields) + "\n")
         self.line("CONFIG", {"problem": config["type_problem"].lower(), "n": config["dim"],
                   "type": config["type_instance"], "seed": config["seed"], "instances": config["nb_instances_test"],
                   "restarts": config["nb_restarts"], "batch_size": config["lambda_"], "nb_train": config["nb_train"],
                   "budget": config["budget"], "device": config["device"], "out": str(self.out.resolve())})
 
     def line(self, prefix, values):
-        message = prefix + " " + " ".join(f"{key}={value:.6g}" if isinstance(value, float) else f"{key}={value}"
-                                           for key, value in values.items())
+        message = format_line(prefix, values)
         print(message, flush=True)
-        with (self.out / "training.log").open("a", encoding="utf-8") as stream:
-            stream.write(message + "\n")
+        for name in ("metrics.txt", "training.log"):
+            with (self.out / name).open("a", encoding="utf-8") as stream:
+                stream.write(message + "\n")
 
     def record(self, step, size_pop, best, rewards, strategy):
         scores = best.detach().cpu().tolist()
@@ -60,9 +60,6 @@ class BaselineLogger:
                    generator_updates=step*self.config["nb_train"], elapsed=perf_counter()-self.started)
         with (self.out / "metrics.csv").open("a", newline="", encoding="utf-8") as stream:
             csv.DictWriter(stream, self.fields).writerow(row)
-        with (self.out / "metrics.txt").open("a", encoding="utf-8") as stream:
-            stream.write("  ".join((f"{row[key]:.8g}" if isinstance(row[key], float) else str(row[key]))
-                                   .ljust(max(14, len(key))) for key in self.fields) + "\n")
         per_run = []
         with (self.out / "per_run_metrics.csv").open("a", newline="", encoding="utf-8") as stream:
             writer = csv.DictWriter(stream, self.per_run_fields)

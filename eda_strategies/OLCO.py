@@ -1,6 +1,5 @@
 """OLCO sampling and learning state; algorithm unchanged from the original loop."""
 import copy
-import json
 import torch
 from .Abstract_EDA import Abstract_EDA
 from utils.structure_utils import make_structural_distribution
@@ -35,18 +34,20 @@ class OLCO(Abstract_EDA):
         behavior = copy.deepcopy(self.policy).eval().requires_grad_(False)
         X = behavior.sample(structures)
         with torch.no_grad():
-            old_actions = behavior.action_log_probs(X, structures).detach().clone()
-        self._rollout = (X, structures, old_actions)
+            old_distributions = behavior.action_logits(X, structures).log_softmax(-1).detach().clone()
+            targets = X.gather(1, structures.permutation).long()
+            old_actions = old_distributions.gather(-1, targets.unsqueeze(-1)).squeeze(-1).clone()
+        self._rollout = (X, structures, old_actions, old_distributions)
         return X
 
     def updateDistribution(self, solutionList, scoreList):
         if self._rollout is None or solutionList is not self._rollout[0]:
             raise ValueError("Update requires the population from sample_solutions()")
         config = self.config
-        X, structures, old_actions = self._rollout
+        X, structures, old_actions, old_distributions = self._rollout
         values, device = scoreList, self.device
         advantages = self.processor.advantages(values)
-        batch = RolloutBatch(X, structures, advantages, old_actions)
+        batch = RolloutBatch(X, structures, advantages, old_actions, old_distributions)
         graph_loss = graph_policy_loss(self.distribution, structures, advantages, config)
         graph_norm = 0.0
         if self.graph_optimizer is not None:
@@ -56,7 +57,7 @@ class OLCO(Abstract_EDA):
             torch.nn.utils.clip_grad_norm_(self.distribution.parameters(), config.grad_clip or float("inf"), error_if_nonfinite=True)
             self.graph_optimizer.step()
             self.graph_updates += 1
-        norms = {"sparse": 0.0, "dense": 0.0, "beta": 0.0}
+        norms = {"sparse": 0.0, "dense": 0.0, "beta": 0.0, "gamma": 0.0}
         total_norm, updates = 0.0, 0
         epochs = config.ppo_epochs if config.optimizer == "ppo" else 1
         for _ in range(epochs):
@@ -78,5 +79,5 @@ class OLCO(Abstract_EDA):
         self._rollout = None
         return {"policy_loss": final.loss.item(), "graph_loss": graph_loss.item(), "grad_norm": total_norm/updates,
                 **{name+"_grad_norm": value/updates for name, value in norms.items()}, "graph_grad_norm": graph_norm,
-                **final.diagnostics, **metrics, "beta_values": json.dumps(self.policy.beta.detach().cpu().tolist()),
+                **final.diagnostics, **metrics,
                 "generator_updates": self.generator_updates, "graph_updates": self.graph_updates}

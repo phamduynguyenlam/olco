@@ -1,3 +1,5 @@
+> Historical report for shared-v1. The current default is PV-DAG v2; see [the current report](pvdag_v2_report.md).
+
 # DAG-residual refactor verification report
 
 Implementation branch: `refactor/latent-dag-residual`. This replaces the former

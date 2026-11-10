@@ -6,27 +6,61 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from utils.logging_utils import TEXT_METRIC_FIELDS, metric_text_header, metric_text_row, write_readable_text
+from utils.logging_utils import write_readable_text
+from utils.console_logging import config_log_values, train_log_values, done_log_values, format_line
+
+
+def numeric_row(row):
+    integers = {"fe", "queries", "objective_evaluations", "total_objective_evaluations", "step",
+                "generator_updates", "graph_updates", "unique_solutions", "duplicates"}
+    converted = {}
+    for key, value in row.items():
+        if value == "":
+            converted[key] = None
+        else:
+            try:
+                converted[key] = int(value) if key in integers else float(value)
+            except (TypeError, ValueError):
+                converted[key] = value
+    return converted
 
 
 def export_run(directory):
+    config = json.loads((directory / "config.json").read_text(encoding="utf-8-sig"))
+    summary_path = directory / "summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8-sig")) if summary_path.exists() else None
     for name in ("config", "summary"):
         source = directory / (name + ".json")
         if source.exists():
             write_readable_text(directory / (name + ".txt"), json.loads(source.read_text(encoding="utf-8-sig")))
     source = directory / "metrics.csv"
     if source.exists():
+        destination = directory / "metrics.txt"
+        if destination.exists() and destination.read_text(encoding="utf-8-sig").startswith("CONFIG "):
+            # Preserve the exact terminal capture, including a currently active writer.
+            print(f"PRESERVED {destination}")
+            return
+        if summary is None:
+            # Old training processes may still have the table file open.
+            destination = directory / "metrics_snapshot.txt"
+        capture = directory / "training.log"
+        if capture.exists() and capture.read_text(encoding="utf-8-sig").startswith("CONFIG "):
+            destination.write_text(capture.read_text(encoding="utf-8-sig"), encoding="utf-8")
+            print(f"EXPORTED {destination}")
+            return
         with source.open(newline="", encoding="utf-8-sig") as stream:
             reader = csv.DictReader(stream)
-            fields = [name for name in TEXT_METRIC_FIELDS if name in (reader.fieldnames or [])]
-            with (directory / "metrics.txt").open("w", encoding="utf-8") as output:
-                output.write("Snapshot of saved metrics; elapsed in seconds. Full precision and all fields: metrics.csv\n")
-                output.write(metric_text_header(fields))
-                for row in reader:
-                    # A concurrently running job may not have finished its last CSV row.
-                    if None not in row and all(value is not None for value in row.values()):
-                        output.write(metric_text_row(row, fields))
-    print(f"EXPORTED {directory}")
+            rows = [numeric_row(row) for row in reader if None not in row and all(value is not None for value in row.values())]
+        out = Path((summary or {}).get("out") or config.get("out") or directory)
+        with destination.open("w", encoding="utf-8") as output:
+            output.write(format_line("CONFIG", config_log_values(config, out)) + "\n")
+            for index, row in enumerate(rows):
+                step = row.get("step", index+1)
+                if step % config.get("log_every", 1) == 0 or (summary is not None and index == len(rows)-1):
+                    output.write(format_line("TRAIN", train_log_values(row)) + "\n")
+            if summary is not None:
+                output.write(format_line("DONE", done_log_values(summary)) + "\n")
+    print(f"EXPORTED {destination if source.exists() else directory}")
 
 
 def main():

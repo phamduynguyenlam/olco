@@ -18,3 +18,20 @@ not from a small evaluation budget alone. Preserve research experiments,
 comparison reports, active experiment runs, source code, tests, and fixtures.
 Before recursive cleanup, verify the resolved absolute paths are inside the
 intended temporary or test-output directory.
+
+# Run directory naming
+
+For new research runs, use the common `algorithm_problem_start-time` naming
+helpers in `utils/run_naming.py`. Include problem size, QUBO type/NK K, source,
+instance and seed where applicable. Timestamps use Asia/Saigon (UTC+07:00) with
+microseconds. Timestamp sweep children immediately before each child starts,
+not when the full sweep is planned. Prefer automatic names over ad hoc `--out`
+paths in examples and commands. Explicit `--out` paths remain exact overrides.
+Do not rename active or historical result directories without an explicit request.
+
+# Text logs
+
+Keep `metrics.txt` in the same CONFIG/TRAIN/DONE line format as terminal output,
+using the same fields, precision, ordering and `--log-every` interval. CSV files
+continue to store every population and all metrics. Do not replace terminal
+mirrors with aligned tables. Preserve live log files when exporting snapshots.

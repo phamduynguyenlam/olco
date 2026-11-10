@@ -22,6 +22,17 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
+def comparison_runs(directory, instance, seed):
+    """Find runs by saved identity; directory names can be historical or timestamped."""
+    paths = [directory / "config.json"] if (directory / "config.json").is_file() else list(directory.glob("*/config.json"))
+    matches = []
+    for path in paths:
+        config = json.loads(path.read_text(encoding="utf-8-sig"))
+        if str(config.get("instance")) == str(instance) and config.get("seed") == seed:
+            matches.append(path.parent)
+    return matches
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
@@ -52,7 +63,7 @@ def main():
             raise ValueError("Final scores disagree with baseline log")
         baseline_curves.append(-curve[:, 1])
         for instance, score in zip(record["instances"], record["maximizing_scores"]):
-            matches = list(args.comparison_dir.glob(f"*-i{instance}-s{seed}"))
+            matches = comparison_runs(args.comparison_dir, instance, seed)
             if len(matches) != 1:
                 raise ValueError(f"Expected one comparison run for instance={instance}, seed={seed}")
             run = matches[0]

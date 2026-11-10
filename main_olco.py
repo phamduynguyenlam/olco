@@ -1,4 +1,4 @@
-"""Online random-permutation sparse-DAG policy with a bounded dense residual."""
+"""PV-DAG v2: per-variable dense backbone and gated sparse DAG correction."""
 import argparse
 from dataclasses import asdict, dataclass, fields
 import math
@@ -16,7 +16,17 @@ class Config:
     instance_path: str | None = None
     instance_seed: int = 123
     optimizer: str = "ppo"
+    policy_arch: str = "pervar-dag"
     policy_mode: str = "hybrid"
+    dense_hidden: int = 20
+    sparse_hidden: int = 8
+    pervar_layers: int = 2
+    gamma_mode: str = "learned"
+    gamma_init: float = .5
+    gamma_fixed: float = .5
+    gamma_penalty: float = 0.0
+    sparse_bound: float = 2.0
+    legacy_encoding: str = "matched-v1"
     graph_mode: str = "fixed"
     graph_edge_prob: float = .05
     graph_lr: float = .001
@@ -29,6 +39,7 @@ class Config:
     beta_penalty: float = 0.0
     residual_bound: float = 2.0
     ppo_clip: float = .2
+    ppo_kl_coef: float = .1
     ppo_epochs: int = 4
     ppo_minibatch_size: int = 32
     ppo_reduction: str = "mean"
@@ -56,6 +67,8 @@ class Config:
     def validate(self):
         choices = {"mode": ("train", "diagnose-structure"), "problem": ("qubo", "nk", "nk3"),
             "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce"),
+            "policy_arch": ("shared-v1", "pervar-legacy", "pervar-dag"),
+            "gamma_mode": ("learned", "fixed", "zero"), "legacy_encoding": ("matched-v1", "masked"),
             "policy_mode": ("hybrid", "sparse-only", "dense-only"), "graph_mode": ("fixed", "learned"),
             "order_mode": ("random", "fixed"), "beta_mode": ("learned", "fixed", "zero"),
             "ppo_reduction": ("mean", "sum"), "baseline": ("ema", "none"), "utility": ("raw", "normalized", "rank")}
@@ -63,19 +76,25 @@ class Config:
             if getattr(self, key) not in options:
                 raise ValueError(f"{key} must be one of {options}")
         for name in ("n", "hidden", "layers", "embedding_dim", "likelihood_chunk_size", "budget", "batch_size",
-                     "ppo_epochs", "ppo_minibatch_size", "diag_samples", "diag_structures", "log_every", "save_every", "threads"):
+                     "dense_hidden", "sparse_hidden", "pervar_layers", "ppo_epochs", "ppo_minibatch_size", "diag_samples", "diag_structures", "log_every", "save_every", "threads"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be positive")
-        for name in ("lr", "graph_lr", "residual_bound"):
+        for name in ("lr", "graph_lr", "residual_bound", "sparse_bound"):
             if not math.isfinite(getattr(self, name)) or getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be finite and positive")
-        for name in ("grad_clip", "beta_penalty", "graph_sparsity_coef", "graph_entropy_coef"):
+        for name in ("grad_clip", "beta_penalty", "gamma_penalty", "graph_sparsity_coef", "graph_entropy_coef", "ppo_kl_coef"):
             if not math.isfinite(getattr(self, name)) or getattr(self, name) < 0:
                 raise ValueError(f"{name} must be finite and nonnegative")
         if not 0 <= self.graph_edge_prob <= 1 or (self.graph_mode == "learned" and not 0 < self.graph_edge_prob < 1):
             raise ValueError("graph-edge-prob must lie in [0,1], strictly inside for learned graphs")
         if not 0 < self.beta_init < 1 or not 0 <= self.beta_fixed <= 1 or not 0 < self.ppo_clip < 1:
             raise ValueError("beta-init and ppo-clip must lie in (0,1); beta-fixed in [0,1]")
+        if not 0 < self.gamma_init < 1 or not 0 <= self.gamma_fixed <= 1:
+            raise ValueError("gamma-init must lie in (0,1); gamma-fixed in [0,1]")
+        if self.policy_arch == "pervar-dag" and self.beta_penalty:
+            raise ValueError("pervar-dag uses --gamma-penalty; --beta-penalty is for legacy combiners")
+        if self.policy_arch != "pervar-dag" and self.gamma_penalty:
+            raise ValueError("--gamma-penalty applies only to pervar-dag")
         if self.diag_every < 0 or not 0 <= self.seed < 2**32:
             raise ValueError("diag-every must be nonnegative and seed must lie in [0,2**32)")
         if self.mode == "diagnose-structure":
@@ -99,7 +118,18 @@ class Config:
 
 
 HELP = {
-    "mode": "train or frozen checkpoint diagnose-structure", "checkpoint": "Trusted DAG-residual checkpoint; training never resumes/pretrains",
+    "policy_arch": "pervar-dag (PV-DAG v2 default), pervar-legacy, or shared-v1",
+    "dense_hidden": "PV-DAG dense hidden width (legacy uses --hidden)",
+    "sparse_hidden": "PV-DAG sparse hidden width (legacy uses --hidden)",
+    "pervar_layers": "PV-DAG hidden-layer count (legacy uses --layers)",
+    "gamma_mode": "PV-DAG per-variable gate: learned, fixed, or zero",
+    "gamma_init": "Initial PV-DAG sigmoid gate in learned mode",
+    "gamma_fixed": "Constant PV-DAG gate in fixed mode",
+    "gamma_penalty": "Penalty on PV-DAG gamma gates; defaults to zero",
+    "sparse_bound": "PV-DAG hybrid sparse correction bound; dense logits remain unbounded",
+    "legacy_encoding": "pervar-legacy inputs: matched-v1 or masked; masked changes the encoding ablation",
+
+    "mode": "train or frozen checkpoint diagnose-structure", "checkpoint": "Trusted versioned OLCO checkpoint; training never resumes/pretrains",
     "problem": "qubo, nk, or nk3", "n": "Number of variables", "epistasis": "NK epistasis K; RL-EDA QUBO type t",
     "instance": "Generated instance label; RL-EDA QUBO IDs 1..10", "instance_source": "generated, file, or rl-eda",
     "instance_path": "Local instance file/directory; rl-eda QUBO defaults to instances/QUBO",
@@ -107,20 +137,21 @@ HELP = {
     "policy_mode": "hybrid, sparse-only, or dense-only", "graph_mode": "fixed or learned Bernoulli DAG prior",
     "graph_edge_prob": "Initial/fixed probability for each eligible directed edge", "graph_lr": "Separate graph Adam learning rate",
     "graph_sparsity_coef": "Penalty on exact expected graph edge count", "graph_entropy_coef": "Bonus on expected conditional graph entropy",
-    "order_mode": "random per-candidate permutation, or fixed natural-order ablation", "beta_mode": "learned, fixed, or zero (hybrid only)",
+    "order_mode": "random per-candidate permutation, or fixed natural-order ablation", "beta_mode": "Legacy-combiner beta gate: learned, fixed, or zero (hybrid only)",
     "beta_init": "Initial per-variable sigmoid gate in learned mode", "beta_fixed": "Per-variable constant gate for fixed-beta ablation",
     "beta_penalty": "Penalty coefficient on sum of effective beta gates", "residual_bound": "Dense logits bounded by c*tanh(.)",
     "ppo_clip": "Per-decision ratio clipping epsilon", "ppo_epochs": "Generator epochs per fresh population (PPO only)",
+    "ppo_kl_coef": "Exact old||new categorical KL penalty averaged over rollout decisions; 0 disables (default 0.1)",
     "ppo_minibatch_size": "Generator minibatch size; keeps old rollout structures/contexts", "ppo_reduction": "mean over decisions or sum then population mean",
-    "hidden": "Branch MLP hidden width", "layers": "Branch MLP hidden layer count", "embedding_dim": "Variable embedding width in each branch",
+    "hidden": "Legacy-combiner branch MLP hidden width", "layers": "Legacy-combiner MLP hidden layer count", "embedding_dim": "Legacy target embedding width in each branch",
     "likelihood_chunk_size": "Maximum solution/structure pairs per likelihood evaluation chunk",
     "budget": "Attempted queries including duplicate samples and cache hits", "batch_size": "Fresh solutions per population",
     "lr": "Generator Adam learning rate", "baseline": "ema of PREVIOUS populations, or none", "utility": "raw, normalized, or rank (last two are alternative surrogates)",
     "grad_clip": "Gradient norm cap for each optimizer; 0 disables", "seed": "Initialization and sampling seed",
     "device": "auto, cpu, cuda, or cuda:index", "diag_every": "Extra structural diagnostics every N populations; 0 disables",
     "diag_samples": "Samples per fixed structure in standalone diagnostics", "diag_structures": "Number of alternative structures in diagnostics",
-    "log_every": "Terminal interval in populations; CSV always logs every population", "save_every": "Checkpoint interval in populations",
-    "out": "New output directory; existing directories are rejected", "cache": "Cache objectives but retain attempted-query stopping budget",
+    "log_every": "Terminal and metrics.txt interval in populations; CSV always logs every population", "save_every": "Checkpoint interval in populations",
+    "out": "Exact output path override; omit for algorithm_problem_start-time naming; existing directories are rejected", "cache": "Cache objectives but retain attempted-query stopping budget",
     "threads": "PyTorch CPU thread count",
 }
 

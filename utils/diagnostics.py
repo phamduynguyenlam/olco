@@ -1,4 +1,5 @@
 """Structural/policy diagnostics and bounded tiny-space correctness oracles."""
+import json
 import itertools
 import math
 from dataclasses import replace
@@ -55,12 +56,50 @@ def population_hamming(X, alphabet_size):
     return (1-equality).item()
 
 
+def gate_metrics(policy):
+    result = {}
+    for name in ("beta", "gamma"):
+        values = policy.gate_values.detach() if policy.gate_name == name else None
+        if name == "gamma" and policy.policy_mode != "hybrid":
+            values = None
+        result.update({"mean_"+name: values.mean().item() if values is not None else None,
+                       "min_"+name: values.min().item() if values is not None else None,
+                       "max_"+name: values.max().item() if values is not None else None,
+                       name+"_values": json.dumps(values.cpu().tolist()) if values is not None else None})
+    return result
+
+
+@torch.no_grad()
+def correction_metrics(policy, X, structures):
+    fields = ("dense_logit_std", "sparse_logit_std", "sparse_correction_std", "correction_to_dense_ratio", "delta_graph")
+    result = dict.fromkeys(fields)
+    if policy.policy_arch != "pervar-dag":
+        return result
+    dense, sparse = policy.branch_logits(X, structures)
+    def centered(value):
+        return value - value.mean(-1, keepdim=True)
+    if dense is not None:
+        dense_c = centered(dense)
+        result["dense_logit_std"] = dense_c.std(unbiased=False).item()
+    if sparse is not None:
+        result["sparse_logit_std"] = centered(sparse).std(unbiased=False).item()
+    if policy.policy_mode == "hybrid":
+        correction = policy.gamma[None, :, None] * policy.sparse_bound * sparse.tanh()
+        correction_c = centered(correction)
+        result["sparse_correction_std"] = correction_c.std(unbiased=False).item()
+        result["correction_to_dense_ratio"] = (correction_c.norm(dim=-1).mean() / (dense_c.norm(dim=-1).mean()+1e-12)).item()
+        full_log, dense_log = (dense+correction).log_softmax(-1), dense.log_softmax(-1)
+        result["delta_graph"] = (full_log.exp()*(full_log-dense_log)).sum(-1).mean().clamp_min(0).item()
+    elif policy.policy_mode == "dense-only":
+        result.update(sparse_correction_std=0., correction_to_dense_ratio=0., delta_graph=0.)
+    return result
+
+
 @torch.no_grad()
 def population_metrics(policy, distribution, X, structures):
     edges = structures.adjacency.sum((1, 2)).float().mean().item()
-    beta = policy.beta.detach()
     logs = policy.action_logits(X, structures).log_softmax(-1)
-    return {"mean_beta": beta.mean().item(), "min_beta": beta.min().item(), "max_beta": beta.max().item(),
+    return {**gate_metrics(policy), **correction_metrics(policy, X, structures), "policy_arch": policy.policy_arch,
             "mean_num_edges": edges, "mean_indegree": edges / policy.dimension,
             "expected_num_edges": distribution.expected_num_edges().item(),
             "graph_entropy": distribution.entropy().item(),
@@ -94,6 +133,7 @@ def structural_diagnostics(policy, distribution, X, num_structures=8):
 def diagnose_checkpoint(config):
     """Freeze a NEW-format checkpoint and compare samples from fixed structures."""
     from .checkpoints import load_checkpoint
+    from .olco_utils import policy_metadata
     from .logging_utils import output_directory, resolve_device, seed_all, write_json, perf_counter, CSVLogger
     config.validate()
     device = resolve_device(config.device)
@@ -129,7 +169,10 @@ def diagnose_checkpoint(config):
         "estimated_bank_information_nats": info.mean().item(),
         "bank_information_standard_error": math.sqrt(info.var(1, unbiased=True).sum().item()/(K*K*M)) if M > 1 else None,
         "information_scope": "I(C;X | fixed structure bank), uniform bank index; not full-prior mutual information",
-        "distribution": distribution.metadata, "beta": policy.beta.cpu().tolist(),
+        "distribution": distribution.metadata,
+        **policy_metadata(policy, saved_config),
+        "beta": policy.gate_values.cpu().tolist() if policy.gate_name == "beta" else None,
+        "gamma": policy.gate_values.cpu().tolist() if policy.gate_name == "gamma" and policy.policy_mode == "hybrid" else None,
         "expected_num_edges": distribution.expected_num_edges().item(), "graph_entropy": distribution.entropy().item(),
         "sampled_solutions": K*M, "diagnostic_objective_evaluations": 0, "optimization_fe": 0,
         "policy_unchanged": all(torch.equal(v, initial[k]) for k, v in policy.state_dict().items()),
