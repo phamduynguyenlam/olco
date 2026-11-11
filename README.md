@@ -5,10 +5,15 @@ and gated sparse DAG correction**. `python run.py` now selects `pervar-dag`.
 Every problem instance starts with fresh networks and optimizers; there is no
 pretraining, objective differentiation, or access to objective interaction graphs.
 
-PPO includes exact conditional KL regularization with `--ppo-kl-coef 0.1`:
-`loss = PPO_loss + 0.1 * mean_context KL(q_old || q_current)` (plus any explicitly
+PPO includes exact conditional KL regularization with `--ppo-kl-coef 1.0`:
+`loss = PPO_loss + 1.0 * mean_context KL(q_old || q_current)` (plus any explicitly
 configured gate penalty). The frozen old policy and current policy use the same
 rollout prefixes. Set `--ppo-kl-coef 0` to recover the previous PPO loss.
+
+`--reward raw` (default) retains the existing utility/baseline pipeline.
+`--reward rank` uses RL-EDA's ascending-rank weights from -1 to +1 and disables
+the EMA baseline. Objective scores and reported fitness remain in their original
+units. This changes the advantage weights; PPO clipping and KL are retained.
 
 ## Installation and layout
 
@@ -81,7 +86,10 @@ widths, combiner, and initial gate; use the ablations to investigate each effect
 
 PPO conditional action ratios/clipping, REINFORCE, reward utilities/baselines,
 and graph gradients are unchanged. Old action probabilities and sampled
-structures are frozen for every PPO epoch on a population. Adam state persists.
+structures are frozen for every PPO epoch on a population. Generator Adam state
+resets once per population by default, retaining policy weights and sharing
+moments across that population's epochs/minibatches. `--adam-state persistent`
+selects the previous behavior. The graph optimizer is unchanged.
 `--ppo-epochs` defaults to 4 as before; this refactor does not equate epochs with
 upstream RL-EDA training steps or claim equal compute.
 

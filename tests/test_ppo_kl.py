@@ -45,11 +45,11 @@ def test_exact_kl_loss_and_gradient(arch, alphabet, reduction):
     surrogate, _ = clipped_ppo_objective(selected, batch.old_action_log_probs, batch.advantages, config.ppo_clip)
     ppo = -(surrogate.mean() if reduction == "mean" else surrogate.sum(1).mean())
     result = PPOEstimator().estimate(policy, batch, config)
-    torch.testing.assert_close(result.loss, ppo + .1 * reference)
-    assert result.diagnostics["ppo_kl_penalty"] == pytest.approx(.1 * reference.item())
+    torch.testing.assert_close(result.loss, ppo + reference)
+    assert result.diagnostics["ppo_kl_penalty"] == pytest.approx(reference.item())
     parameters = tuple(policy.parameters())
     actual = torch.autograd.grad(result.loss, parameters, retain_graph=True, allow_unused=True)
-    expected = torch.autograd.grad(ppo + .1 * reference, parameters, retain_graph=True, allow_unused=True)
+    expected = torch.autograd.grad(ppo + reference, parameters, retain_graph=True, allow_unused=True)
     for a, b in zip(actual, expected):
         if a is not None:
             torch.testing.assert_close(a, b)
@@ -70,7 +70,8 @@ def test_invalid_kl_coefficient(value):
 
 
 def test_kl_cli_default_and_override():
-    assert parser().parse_args([]).ppo_kl_coef == .1
+    assert parser().parse_args([]).ppo_kl_coef == 1.0
+    assert parser().parse_args(["--ppo-kl-coef", "0.1"]).ppo_kl_coef == .1
     assert parser().parse_args(["--ppo-kl-coef", "0"]).ppo_kl_coef == 0
 
 
@@ -90,8 +91,8 @@ def test_regularized_training_logs_and_evaluation_budget(tmp_path, capsys):
     rows = list(csv.DictReader((out / "metrics.csv").open(encoding="utf-8", newline="")))
     assert [int(row["fe"]) for row in rows] == [4, 8, 10]
     for row in rows:
-        assert float(row["ppo_kl_penalty"]) == pytest.approx(.1 * float(row["ppo_exact_kl"]))
+        assert float(row["ppo_kl_penalty"]) == pytest.approx(float(row["ppo_exact_kl"]))
     assert "ppo_exact_kl=" in terminal and "ppo_kl_penalty=" in terminal
-    assert json.loads((out / "config.json").read_text(encoding="utf-8"))["ppo_kl_coef"] == .1
+    assert json.loads((out / "config.json").read_text(encoding="utf-8"))["ppo_kl_coef"] == 1.0
     _, payload = load_checkpoint(out / "checkpoint.pt")
-    assert payload["resolved_config"].ppo_kl_coef == .1
+    assert payload["resolved_config"].ppo_kl_coef == 1.0

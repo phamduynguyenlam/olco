@@ -28,13 +28,14 @@ def train(config):
     benchmark = make_benchmark(config)
     strategy = FactoryStrategyEA().createStrategyEA("OLCO", config, benchmark.alphabet_size, device)
     distribution, policy = strategy.distribution, strategy.policy
-    optimizer, graph_optimizer, processor = strategy.optimizer, strategy.graph_optimizer, strategy.processor
+    graph_optimizer, processor = strategy.graph_optimizer, strategy.processor
     counter = EvaluationCounter(benchmark, config.budget, config.cache)
     out = output_directory(config, started_at)
     metadata = {**policy_metadata(policy, config), "graph_parameters": sum(p.numel() for p in distribution.parameters()),
                 "started_at": started_at.isoformat(), "time_zone": "Asia/Saigon"}
     architecture = metadata["architecture_id"]
     run_config = {**config.to_dict(), "architecture": architecture, **metadata, "out": str(out),
+        "effective_baseline": processor.baseline,
         "resolved_device": str(device), "instance_id": benchmark.instance_id, "instance_metadata": benchmark.instance_metadata,
         "structural_prior": distribution.metadata, "parameters": policy.parameter_counts(),
         "graph_parameters": sum(p.numel() for p in distribution.parameters()),
@@ -51,7 +52,7 @@ def train(config):
     def checkpoint():
         save_checkpoint(out/"checkpoint.pt", {"architecture": architecture, **metadata, "config": config.to_dict(),
             "policy": policy.state_dict(), "graph_prior": distribution.state_dict(),
-            "generator_optimizer": optimizer.state_dict(), "graph_optimizer": graph_optimizer.state_dict() if graph_optimizer else None,
+            "generator_optimizer": strategy.optimizer.state_dict(), "graph_optimizer": graph_optimizer.state_dict() if graph_optimizer else None,
             "benchmark": benchmark, "instance_id": benchmark.instance_id, "instance_metadata": benchmark.instance_metadata,
             "counter": counter, "baseline": processor.value, "step": step, "generator_updates": generator_updates,
             "graph_updates": graph_updates, "best": best, "best_solution": best_solution, **rng_state()})

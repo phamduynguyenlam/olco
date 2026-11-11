@@ -1,0 +1,10 @@
+{
+  "runs\\pvdag-main\\config.json": "0c07b0dd5702b23e68cd02d386a70b580f96a6bbf0504ad404c9596bd93217d8",
+  "runs\\pvdag-main\\metrics.csv": "d299092928feac985c4ce93366ba4c0fe16f1505fcfeabd3dd612e8267a07ccf",
+  "runs\\pvdag-main\\summary.json": "259fc4102096b510bfdcc4de85ac7bdc2ba9d6402ee739e98a2ce697f5f02e60",
+  "runs\\pvdag-main\\checkpoint.pt": "521c36befeaef45893de23662799711594281402bfbf82ba82b7236711805cb4",
+  "runs\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261110-223547-386390\\config.json": "8de23d6eed0b10807c5d6e96d1347954088b9de4e8605e8f94e6468cd0cb8b3d",
+  "runs\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261110-223547-386390\\metrics.csv": "468778c16e26d4112eba098412146931934bf4831120cac67b1236a5bb99fe8b",
+  "runs\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261110-223547-386390\\summary.json": "d8a3d1391b0e7d9bb3ab296425e89b7c96e53545211cce2d34fc98ae76713b44",
+  "runs\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261110-223547-386390\\checkpoint.pt": "bdc7ea112ae55f45baaf651750d22661d799c226b367ca36ac94c70ca239ccba"
+}

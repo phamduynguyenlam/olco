@@ -1,0 +1,32 @@
+{
+  "ppo4": {
+    "graph_js_nats_per_decision": 2.0329895528130124e-05,
+    "kl_to_empty_graph_nats_per_decision": 2.208835307179606e-05,
+    "kl_to_removed_sparse_nats_per_decision": 0.0019947003279624995,
+    "contexts": "saved best solution; 4 fixed orders, 32 independent graphs per order",
+    "scope": "local neural sensitivity only, not I(G;X), global diversity, or fitness benefit",
+    "diagnostic_objective_evaluations": 0,
+    "optimization_fe": 0,
+    "checkpoint_sha256": "521c36befeaef45893de23662799711594281402bfbf82ba82b7236711805cb4",
+    "fresh_unscored_samples": 128,
+    "mean_bits_from_saved_best": 1.3359375,
+    "min_bits_from_saved_best": 1.0,
+    "exact_saved_best_matches": 0,
+    "unique_unscored_samples": 28
+  },
+  "ppo50": {
+    "graph_js_nats_per_decision": 0.006338068115982221,
+    "kl_to_empty_graph_nats_per_decision": 0.008906233931591817,
+    "kl_to_removed_sparse_nats_per_decision": 0.032221904636517515,
+    "contexts": "saved best solution; 4 fixed orders, 32 independent graphs per order",
+    "scope": "local neural sensitivity only, not I(G;X), global diversity, or fitness benefit",
+    "diagnostic_objective_evaluations": 0,
+    "optimization_fe": 0,
+    "checkpoint_sha256": "bdc7ea112ae55f45baaf651750d22661d799c226b367ca36ac94c70ca239ccba",
+    "fresh_unscored_samples": 128,
+    "mean_bits_from_saved_best": 54.546875,
+    "min_bits_from_saved_best": 51.0,
+    "exact_saved_best_matches": 0,
+    "unique_unscored_samples": 112
+  }
+}

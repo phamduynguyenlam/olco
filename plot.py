@@ -81,7 +81,7 @@ def problem_group(config):
     fields = ('problem','n','epistasis','instance_source','instance_seed','utility','baseline','budget','batch_size',
               'lr','graph_lr','grad_clip','ppo_epochs','ppo_minibatch_size','ppo_clip',
               'ppo_reduction','residual_bound','beta_penalty','graph_sparsity_coef','graph_entropy_coef','cache')
-    newer = {'beta_init': .1, 'gamma_init': .5, 'gamma_fixed': .5, 'gamma_penalty': 0., 'sparse_bound': 2., 'ppo_kl_coef': 0.}
+    newer = {'beta_init': .1, 'gamma_init': .5, 'gamma_fixed': .5, 'gamma_penalty': 0., 'sparse_bound': 2., 'ppo_kl_coef': 0., 'adam_state': 'persistent', 'reward': 'raw'}
     return tuple(config[field] for field in fields) + tuple(config.get(field, default) for field, default in newer.items())
 
 

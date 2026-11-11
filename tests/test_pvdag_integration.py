@@ -87,7 +87,7 @@ def test_old_checkpoint_inference_diagnostics_and_strict_loading(tmp_path, monke
     data = torch.load(source, weights_only=False)
     # Recreate the old schema, which predates policy_arch and all PV-DAG fields.
     for field in ("policy_arch", "dense_hidden", "sparse_hidden", "pervar_layers", "gamma_mode", "gamma_init",
-                  "gamma_fixed", "gamma_penalty", "sparse_bound", "legacy_encoding", "ppo_kl_coef"):
+                  "gamma_fixed", "gamma_penalty", "sparse_bound", "legacy_encoding", "ppo_kl_coef", "adam_state", "reward"):
         data["config"].pop(field)
     for field in ("architecture_id", "policy_arch", "dense_hidden", "sparse_hidden", "pervar_layers",
                   "parameter_counts", "parameter_count", "gate_type", "input_encoding", "combiner_type"):
@@ -98,6 +98,8 @@ def test_old_checkpoint_inference_diagnostics_and_strict_loading(tmp_path, monke
     policy, payload = load_checkpoint(old)
     assert policy.policy_arch == payload["resolved_config"].policy_arch == "shared-v1"
     assert payload["resolved_config"].ppo_kl_coef == 0
+    assert payload["resolved_config"].adam_state == "persistent"
+    assert payload["resolved_config"].reward == "raw"
     monkeypatch.setattr(QUBO, "evaluate", lambda *args: pytest.fail("Diagnostic queried objective"))
     monkeypatch.setattr(torch.optim.Adam, "step", lambda *args, **kwargs: pytest.fail("Diagnostic updated optimizer"))
     result = diagnose_checkpoint(Config(mode="diagnose-structure", checkpoint=str(old), diag_structures=2,

@@ -1,0 +1,10 @@
+instance,seed,fe,rl_eda,comparison,comparison_minus_rl_eda,comparison_run,instance_source_sha256
+1,0,10000,950.0,612.0,-338.0,runs\dag-sweep-20261109-225829-9332b1\qubo-n128-t5-ppo-hybrid-learned-graph-p0.05-random-i1-s0,c9fd028f2bd078f3961bf7d95f0b11a6ce2357486415ab7743a0bae53fcd3a26
+1,1,10000,908.0,560.0,-348.0,runs\dag-sweep-20261109-225829-9332b1\qubo-n128-t5-ppo-hybrid-learned-graph-p0.05-random-i1-s1,c9fd028f2bd078f3961bf7d95f0b11a6ce2357486415ab7743a0bae53fcd3a26
+1,2,10000,962.0,688.0,-274.0,runs\dag-sweep-20261109-225829-9332b1\qubo-n128-t5-ppo-hybrid-learned-graph-p0.05-random-i1-s2,c9fd028f2bd078f3961bf7d95f0b11a6ce2357486415ab7743a0bae53fcd3a26
+2,0,10000,961.0,557.0,-404.0,runs\dag-sweep-20261109-225829-9332b1\qubo-n128-t5-ppo-hybrid-learned-graph-p0.05-random-i2-s0,475e4be0a977406852330dde6598fd2b1da2afd75c3e0dbd6764203b50200c2a
+2,1,10000,983.0,709.0,-274.0,runs\dag-sweep-20261109-225829-9332b1\qubo-n128-t5-ppo-hybrid-learned-graph-p0.05-random-i2-s1,475e4be0a977406852330dde6598fd2b1da2afd75c3e0dbd6764203b50200c2a
+2,2,10000,995.0,553.0,-442.0,runs\dag-sweep-20261109-225829-9332b1\qubo-n128-t5-ppo-hybrid-learned-graph-p0.05-random-i2-s2,475e4be0a977406852330dde6598fd2b1da2afd75c3e0dbd6764203b50200c2a
+3,0,10000,924.0,624.0,-300.0,runs\dag-sweep-20261109-225829-9332b1\qubo-n128-t5-ppo-hybrid-learned-graph-p0.05-random-i3-s0,add144d391b865ae8e02a933a9b7b1d67fdda83f591665b12b3b78ed44c0ab6f
+3,1,10000,958.0,644.0,-314.0,runs\dag-sweep-20261109-225829-9332b1\qubo-n128-t5-ppo-hybrid-learned-graph-p0.05-random-i3-s1,add144d391b865ae8e02a933a9b7b1d67fdda83f591665b12b3b78ed44c0ab6f
+3,2,10000,952.0,706.0,-246.0,runs\dag-sweep-20261109-225829-9332b1\qubo-n128-t5-ppo-hybrid-learned-graph-p0.05-random-i3-s2,add144d391b865ae8e02a933a9b7b1d67fdda83f591665b12b3b78ed44c0ab6f

@@ -2,15 +2,24 @@
 
 ## Main interfaces
 
+Reward selection: `--reward raw` keeps the previous utility/EMA pipeline;
+`--reward rank` uses the RL-EDA ascending-rank weights in [-1,1] without a
+baseline. Keep `--utility raw` for the latter. Rank ties use sort order and a
+singleton population receives -1, matching the upstream convention. Logged
+objective scores remain raw. PPO clipping, KL and Adam lifecycle are unchanged.
+
 `run.py` delegates to `main_olco.py`; `Config.policy_arch` defaults to `pervar-dag`.
 `FactoryStrategyEA` constructs `OLCO`. `sample_solutions()` retains behavior
-contexts/full old categorical probabilities; `updateDistribution()` adds exact
+contexts. Generator Adam resets per population (`--adam-state reset`), keeping
+policy weights and all within-population epoch/minibatch state. Use
+`--adam-state persistent` for the previous behavior; graph Adam is unchanged.
+The rollout retains full old categorical probabilities; `updateDistribution()` adds exact
 conditional `KL(q_old || q_current)` regularization to PPO, with coefficient
-`--ppo-kl-coef 0.1`. KL is averaged over candidates and decisions, and old
+`--ppo-kl-coef 1.0`. KL is averaged over candidates and decisions, and old
 distributions stay frozen throughout all PPO epochs. Set the coefficient to zero
 for the previous PPO loss. Optional graph updates are unchanged.
-`environment/runner.py` counts objective
-queries, records diagnostics, and writes versioned checkpoints.
+`environment/runner.py` counts objective queries, records diagnostics, and writes
+versioned checkpoints.
 
 Real policies are in `utils/shared_dag_policy.py` and
 `utils/per_variable_policy.py`; `utils/olco_utils.py` is the public factory.

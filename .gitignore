@@ -6,8 +6,6 @@ build/
 dist/
 .venv/
 venv/
-runs/*
-!runs/.gitkeep
 figures/
 
 # Independent upstream baseline repository.

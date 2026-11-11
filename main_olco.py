@@ -16,6 +16,7 @@ class Config:
     instance_path: str | None = None
     instance_seed: int = 123
     optimizer: str = "ppo"
+    adam_state: str = "reset"
     policy_arch: str = "pervar-dag"
     policy_mode: str = "hybrid"
     dense_hidden: int = 20
@@ -39,7 +40,7 @@ class Config:
     beta_penalty: float = 0.0
     residual_bound: float = 2.0
     ppo_clip: float = .2
-    ppo_kl_coef: float = .1
+    ppo_kl_coef: float = 1.0
     ppo_epochs: int = 4
     ppo_minibatch_size: int = 32
     ppo_reduction: str = "mean"
@@ -51,6 +52,7 @@ class Config:
     batch_size: int = 32
     lr: float = .001
     baseline: str = "ema"
+    reward: str = "raw"
     utility: str = "raw"
     grad_clip: float = 10.0
     seed: int = 0
@@ -67,14 +69,17 @@ class Config:
     def validate(self):
         choices = {"mode": ("train", "diagnose-structure"), "problem": ("qubo", "nk", "nk3"),
             "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce"),
+            "adam_state": ("reset", "persistent"),
             "policy_arch": ("shared-v1", "pervar-legacy", "pervar-dag"),
             "gamma_mode": ("learned", "fixed", "zero"), "legacy_encoding": ("matched-v1", "masked"),
             "policy_mode": ("hybrid", "sparse-only", "dense-only"), "graph_mode": ("fixed", "learned"),
             "order_mode": ("random", "fixed"), "beta_mode": ("learned", "fixed", "zero"),
-            "ppo_reduction": ("mean", "sum"), "baseline": ("ema", "none"), "utility": ("raw", "normalized", "rank")}
+            "ppo_reduction": ("mean", "sum"), "baseline": ("ema", "none"), "reward": ("raw", "rank"), "utility": ("raw", "normalized", "rank")}
         for key, options in choices.items():
             if getattr(self, key) not in options:
                 raise ValueError(f"{key} must be one of {options}")
+        if self.reward == "rank" and self.utility != "raw":
+            raise ValueError("--reward rank requires --utility raw; rank weights already replace the reward utility")
         for name in ("n", "hidden", "layers", "embedding_dim", "likelihood_chunk_size", "budget", "batch_size",
                      "dense_hidden", "sparse_hidden", "pervar_layers", "ppo_epochs", "ppo_minibatch_size", "diag_samples", "diag_structures", "log_every", "save_every", "threads"):
             if getattr(self, name) < 1:
@@ -118,6 +123,8 @@ class Config:
 
 
 HELP = {
+    "reward": "raw (existing utility/baseline pipeline) or RL-EDA rank weights in [-1,1] without EMA",
+    "adam_state": "Generator Adam state: reset per population (default), or persistent across populations",
     "policy_arch": "pervar-dag (PV-DAG v2 default), pervar-legacy, or shared-v1",
     "dense_hidden": "PV-DAG dense hidden width (legacy uses --hidden)",
     "sparse_hidden": "PV-DAG sparse hidden width (legacy uses --hidden)",
@@ -141,7 +148,7 @@ HELP = {
     "beta_init": "Initial per-variable sigmoid gate in learned mode", "beta_fixed": "Per-variable constant gate for fixed-beta ablation",
     "beta_penalty": "Penalty coefficient on sum of effective beta gates", "residual_bound": "Dense logits bounded by c*tanh(.)",
     "ppo_clip": "Per-decision ratio clipping epsilon", "ppo_epochs": "Generator epochs per fresh population (PPO only)",
-    "ppo_kl_coef": "Exact old||new categorical KL penalty averaged over rollout decisions; 0 disables (default 0.1)",
+    "ppo_kl_coef": "Exact old||new categorical KL penalty averaged over rollout decisions; 0 disables (default 1.0)",
     "ppo_minibatch_size": "Generator minibatch size; keeps old rollout structures/contexts", "ppo_reduction": "mean over decisions or sum then population mean",
     "hidden": "Legacy-combiner branch MLP hidden width", "layers": "Legacy-combiner MLP hidden layer count", "embedding_dim": "Legacy target embedding width in each branch",
     "likelihood_chunk_size": "Maximum solution/structure pairs per likelihood evaluation chunk",

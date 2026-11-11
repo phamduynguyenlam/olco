@@ -1,0 +1,143 @@
+{
+  "matched_config_differences": {
+    "device": [
+      "cuda",
+      "cuda:0"
+    ],
+    "out": [
+      "runs\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261110-223547-386390",
+      "runs\\olco-sweep_qubo128-t5-puboi_20261111-020858-409173\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-020858-412342"
+    ],
+    "ppo_kl_coef": [
+      null,
+      0.1
+    ],
+    "resolved_device": [
+      "cuda",
+      "cuda:0"
+    ],
+    "started_at": [
+      "2026-11-10T22:35:47.386390+07:00",
+      "2026-11-11T02:09:01.146512+07:00"
+    ]
+  },
+  "statistics": [
+    {
+      "path": "runs\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261110-223547-386390",
+      "instance": 1,
+      "seed": 0,
+      "epochs": 50,
+      "kl_coef": 0.0,
+      "best": 708.0,
+      "final_population_mean": 573.200012207,
+      "last100_population_mean": 446.2540066528,
+      "mean_best_over_FE": 612.26,
+      "elapsed_seconds": 1949.7203052,
+      "generator_updates": 50000,
+      "objective_evaluations": 10000,
+      "approx_kl_median": 0.0416396279,
+      "approx_kl_p95": 0.3465721577,
+      "approx_kl_max": 3.9691960812,
+      "entropy_median": 0.0034736056,
+      "hamming_median": 0.0489583333,
+      "adjacent_population_mean_drops_over100": 8,
+      "exact_kl_median": null,
+      "exact_kl_p95": null,
+      "exact_kl_max": null
+    },
+    {
+      "path": "runs\\pvdag-main",
+      "instance": 1,
+      "seed": 0,
+      "epochs": 4,
+      "kl_coef": 0.0,
+      "best": 822.0,
+      "final_population_mean": 815.200012207,
+      "last100_population_mean": 815.0720117187,
+      "mean_best_over_FE": 748.1,
+      "elapsed_seconds": 1013.1142063,
+      "generator_updates": 4000,
+      "objective_evaluations": 10000,
+      "approx_kl_median": 0.0001535412,
+      "approx_kl_p95": 0.0029888816,
+      "approx_kl_max": 0.0063084154,
+      "entropy_median": 0.0702723823,
+      "hamming_median": 0.0426215278,
+      "adjacent_population_mean_drops_over100": 3,
+      "exact_kl_median": null,
+      "exact_kl_p95": null,
+      "exact_kl_max": null
+    },
+    {
+      "path": "runs\\olco-sweep_qubo128-t5-puboi_20261111-020858-409173\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-020858-412342",
+      "instance": 1,
+      "seed": 0,
+      "epochs": 50,
+      "kl_coef": 0.1,
+      "best": 772.0,
+      "final_population_mean": 597.4000244141,
+      "last100_population_mean": 559.9280108643,
+      "mean_best_over_FE": 590.45,
+      "elapsed_seconds": 1811.0549751,
+      "generator_updates": 50000,
+      "objective_evaluations": 10000,
+      "approx_kl_median": 0.0086886659,
+      "approx_kl_p95": 0.2431213766,
+      "approx_kl_max": 3.2342851162,
+      "entropy_median": 0.0032245237,
+      "hamming_median": 0.0182291667,
+      "adjacent_population_mean_drops_over100": 4,
+      "exact_kl_median": 0.0123101776,
+      "exact_kl_p95": 0.2465443037,
+      "exact_kl_max": 3.8224549294
+    },
+    {
+      "path": "runs\\olco-sweep_qubo128-t5-puboi_20261111-020858-409173\\olco-pervar-dag_qubo128-t5-puboi-i2-s0_20261111-023915-978344",
+      "instance": 2,
+      "seed": 0,
+      "epochs": 50,
+      "kl_coef": 0.1,
+      "best": 805.0,
+      "final_population_mean": 441.3999938965,
+      "last100_population_mean": 335.3720039189,
+      "mean_best_over_FE": 499.296,
+      "elapsed_seconds": 1842.0742939999,
+      "generator_updates": 50000,
+      "objective_evaluations": 10000,
+      "approx_kl_median": 0.0077725977,
+      "approx_kl_p95": 0.285707663,
+      "approx_kl_max": 1.9960660934,
+      "entropy_median": 0.0039877542,
+      "hamming_median": 0.0204861111,
+      "adjacent_population_mean_drops_over100": 9,
+      "exact_kl_median": 0.0111652734,
+      "exact_kl_p95": 0.2787183449,
+      "exact_kl_max": 2.4524466991
+    },
+    {
+      "path": "runs\\olco-sweep_qubo128-t5-puboi_20261111-020858-409173\\olco-pervar-dag_qubo128-t5-puboi-i3-s0_20261111-031003-024857",
+      "instance": 3,
+      "seed": 0,
+      "epochs": 50,
+      "kl_coef": 0.1,
+      "best": 708.0,
+      "final_population_mean": 681.6000366211,
+      "last100_population_mean": 657.7620129395,
+      "mean_best_over_FE": 487.746,
+      "elapsed_seconds": 1838.4735774,
+      "generator_updates": 50000,
+      "objective_evaluations": 10000,
+      "approx_kl_median": 0.0081684515,
+      "approx_kl_p95": 0.2459259488,
+      "approx_kl_max": 2.7420804501,
+      "entropy_median": 0.003409456,
+      "hamming_median": 0.0188368056,
+      "adjacent_population_mean_drops_over100": 5,
+      "exact_kl_median": 0.0121798711,
+      "exact_kl_p95": 0.2514964774,
+      "exact_kl_max": 3.2360959053
+    }
+  ],
+  "scope": "Only instance 1 has a matched PV-DAG no-KL 50-epoch control; one seed; 4-epoch run is contextual only.",
+  "new_run_mean_best": 761.6666666666666
+}

@@ -10,6 +10,11 @@ def config_log_values(config, out):
     values = {"problem": config["problem"], "instance": config.get("instance_id", config.get("instance"))}
     if "optimizer" in config:
         values["optimizer"] = config["optimizer"]
+    if "adam_state" in config:
+        values["adam_state"] = config["adam_state"]
+    if "reward" in config:
+        values["reward"] = config["reward"]
+        values["baseline"] = config.get("effective_baseline", config.get("baseline"))
     if config.get("optimizer") == "ppo" and "ppo_kl_coef" in config:
         values["ppo_kl_coef"] = config["ppo_kl_coef"]
     if "policy_arch" in config:

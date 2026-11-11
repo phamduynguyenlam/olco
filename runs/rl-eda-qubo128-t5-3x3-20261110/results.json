@@ -1,0 +1,140 @@
+[
+  {
+    "seed": 0,
+    "instances": [
+      1,
+      2,
+      3
+    ],
+    "budget_per_instance": 10000,
+    "population_size": 10,
+    "nb_train": 50,
+    "elapsed_seconds": 490.28221019997727,
+    "native_minimization_scores": [
+      -950.0,
+      -961.0,
+      -924.0
+    ],
+    "maximizing_scores": [
+      950.0,
+      961.0,
+      924.0
+    ],
+    "result_file": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\QUBO_n128_t5_s0_20261110-025820-113879.txt",
+    "command": [
+      "C:\\Users\\dauma\\anaconda3\\python.exe",
+      "-u",
+      "main_rl_eda.py",
+      "QUBO",
+      "128",
+      "5",
+      "--seed",
+      "0",
+      "--nb_instances_test",
+      "3",
+      "--nb_restarts",
+      "1",
+      "--budget",
+      "10000",
+      "--lambda_",
+      "10",
+      "--nb_train",
+      "50",
+      "--device",
+      "cuda:0",
+      "--verbose"
+    ]
+  },
+  {
+    "seed": 1,
+    "instances": [
+      1,
+      2,
+      3
+    ],
+    "budget_per_instance": 10000,
+    "population_size": 10,
+    "nb_train": 50,
+    "elapsed_seconds": 590.2320607000729,
+    "native_minimization_scores": [
+      -908.0,
+      -983.0,
+      -958.0
+    ],
+    "maximizing_scores": [
+      908.0,
+      983.0,
+      958.0
+    ],
+    "result_file": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\QUBO_n128_t5_s1_20261110-030631-082113.txt",
+    "command": [
+      "C:\\Users\\dauma\\anaconda3\\python.exe",
+      "-u",
+      "main_rl_eda.py",
+      "QUBO",
+      "128",
+      "5",
+      "--seed",
+      "1",
+      "--nb_instances_test",
+      "3",
+      "--nb_restarts",
+      "1",
+      "--budget",
+      "10000",
+      "--lambda_",
+      "10",
+      "--nb_train",
+      "50",
+      "--device",
+      "cuda:0",
+      "--verbose"
+    ]
+  },
+  {
+    "seed": 2,
+    "instances": [
+      1,
+      2,
+      3
+    ],
+    "budget_per_instance": 10000,
+    "population_size": 10,
+    "nb_train": 50,
+    "elapsed_seconds": 592.7858739000512,
+    "native_minimization_scores": [
+      -962.0,
+      -995.0,
+      -952.0
+    ],
+    "maximizing_scores": [
+      962.0,
+      995.0,
+      952.0
+    ],
+    "result_file": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\QUBO_n128_t5_s2_20261110-031621-115166.txt",
+    "command": [
+      "C:\\Users\\dauma\\anaconda3\\python.exe",
+      "-u",
+      "main_rl_eda.py",
+      "QUBO",
+      "128",
+      "5",
+      "--seed",
+      "2",
+      "--nb_instances_test",
+      "3",
+      "--nb_restarts",
+      "1",
+      "--budget",
+      "10000",
+      "--lambda_",
+      "10",
+      "--nb_train",
+      "50",
+      "--device",
+      "cuda:0",
+      "--verbose"
+    ]
+  }
+]

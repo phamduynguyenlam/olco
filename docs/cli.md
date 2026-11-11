@@ -2,7 +2,23 @@
 
 `run.py` and `main_olco.py` accept the same options. Defaults are generated from the parser. Existing PPO, reward, graph, FE, and legacy beta flags retain their meanings.
 
-PPO adds `--ppo-kl-coef 0.1` by default: the exact categorical
+`--reward raw` (default) preserves the current `--utility` and `--baseline`
+pipeline. `--reward rank` sorts the current population by ascending fitness and
+assigns `linspace(-1,1,B)`, then restores the original sample order. It uses no
+EMA baseline, even when `--baseline ema` was supplied; CONFIG logs show the
+effective baseline. It requires the default `--utility raw`. This is distinct
+from legacy `--utility rank`, whose weights use a different scale/tie rule.
+Ties follow `torch.sort` order, as in RL-EDA; a singleton batch receives -1.
+Only training weights change: objective evaluations, best and mean reward logs
+continue to use original fitness values. Sweeps also accept `--reward`.
+
+`--adam-state reset` (default) creates fresh generator Adam state once before
+each population update, retaining policy parameters and sharing optimizer state
+within its epochs/minibatches. `--adam-state persistent` keeps the previous
+behavior. Graph optimizer state is unchanged. Old checkpoints without this
+field are interpreted as `persistent`.
+
+PPO adds `--ppo-kl-coef 1.0` by default: the exact categorical
 `KL(q_old || q_current)` is summed over actions and averaged over the `B*n`
 rollout decision contexts, independently of `--ppo-reduction`. Old distributions
 are detached snapshots retained across all PPO epochs and minibatches. Set
@@ -16,7 +32,7 @@ usage: run.py [-h] [--mode MODE] [--checkpoint CHECKPOINT] [--problem PROBLEM]
               [--n N] [--epistasis EPISTASIS] [--instance INSTANCE]
               [--instance-source INSTANCE_SOURCE]
               [--instance-path INSTANCE_PATH] [--instance-seed INSTANCE_SEED]
-              [--optimizer OPTIMIZER] [--policy-arch POLICY_ARCH]
+              [--optimizer OPTIMIZER] [--adam-state ADAM_STATE] [--policy-arch POLICY_ARCH]
               [--policy-mode POLICY_MODE] [--dense-hidden DENSE_HIDDEN]
               [--sparse-hidden SPARSE_HIDDEN] [--pervar-layers PERVAR_LAYERS]
               [--gamma-mode GAMMA_MODE] [--gamma-init GAMMA_INIT]
@@ -35,7 +51,7 @@ usage: run.py [-h] [--mode MODE] [--checkpoint CHECKPOINT] [--problem PROBLEM]
               [--layers LAYERS] [--embedding-dim EMBEDDING_DIM]
               [--likelihood-chunk-size LIKELIHOOD_CHUNK_SIZE]
               [--budget BUDGET] [--batch-size BATCH_SIZE] [--lr LR]
-              [--baseline BASELINE] [--utility UTILITY]
+              [--baseline BASELINE] [--reward REWARD] [--utility UTILITY]
               [--grad-clip GRAD_CLIP] [--seed SEED] [--device DEVICE]
               [--diag-every DIAG_EVERY] [--diag-samples DIAG_SAMPLES]
               [--diag-structures DIAG_STRUCTURES] [--log-every LOG_EVERY]

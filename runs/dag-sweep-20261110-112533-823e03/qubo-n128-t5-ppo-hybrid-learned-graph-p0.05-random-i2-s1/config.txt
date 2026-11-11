@@ -1,0 +1,88 @@
+mode: "train"
+checkpoint: null
+problem: "qubo"
+n: 128
+epistasis: 5
+instance: "2"
+instance_source: "rl-eda"
+instance_path: null
+instance_seed: 123
+optimizer: "ppo"
+policy_mode: "hybrid"
+graph_mode: "learned"
+graph_edge_prob: 0.05
+graph_lr: 0.001
+graph_sparsity_coef: 0.0
+graph_entropy_coef: 0.0
+order_mode: "random"
+beta_mode: "learned"
+beta_init: 0.1
+beta_fixed: 0.1
+beta_penalty: 0.0
+residual_bound: 2.0
+ppo_clip: 0.2
+ppo_epochs: 50
+ppo_minibatch_size: 10
+ppo_reduction: "mean"
+hidden: 64
+layers: 2
+embedding_dim: 16
+likelihood_chunk_size: 128
+budget: 10000
+batch_size: 10
+lr: 0.001
+baseline: "ema"
+utility: "raw"
+grad_clip: 10.0
+seed: 1
+device: "cuda"
+diag_every: 0
+diag_samples: 16
+diag_structures: 8
+log_every: 1
+save_every: 10
+out: "runs\\dag-sweep-20261110-112533-823e03\\qubo-n128-t5-ppo-hybrid-learned-graph-p0.05-random-i2-s1"
+cache: false
+threads: 1
+architecture: "dag-residual-v1"
+resolved_device: "cuda"
+instance_id: "puboi_evo_n_128_t_5_i_2"
+instance_metadata:
+  convention: "-(2x-1)^T Q (2x-1)"
+  puboi_metadata:
+    type: "puboi"
+    date: "18:20:23 01/10/24 CET"
+    generator: "a"
+    author: "a"
+    seed: 1
+    n: 128
+    size: [32, 96]
+    degree: [8.0, 1.0]
+    m: 1626
+    factor: 1.1125
+    p_function: [0.25, 0.25, 0.25, 0.25]
+    typeWeight: 0
+    shift: true
+    objective: "min"
+    bound: -5657
+  source_url: "https://github.com/GoudetOlivier/RL-EDA/blob/eabe59991cc974290e03cbdbcb69e6f4a17ba2f0/source_code/instances/QUBO/puboi_evo_n_128_t_5_i_2.json"
+  upstream_commit: "eabe59991cc974290e03cbdbcb69e6f4a17ba2f0"
+  source_sha256: "475e4be0a977406852330dde6598fd2b1da2afd75c3e0dbd6764203b50200c2a"
+  source_git_blob_sha1: "7f14932717950994d684c10292e17212f151035a"
+  source: "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\instances\\QUBO\\puboi_evo_n_128_t_5_i_2.txt"
+  sha256: "3a402ffc1a40feee68a4f42a3010a8659b2d804bcdc16a8180960065d7735903"
+structural_prior:
+  type: "independent_bernoulli_dag"
+  mode: "learned"
+  dimension: 128
+  initial_edge_prob: 0.05
+  order_mode: "random"
+  representation: "permutation and adjacency; G[source,destination]"
+parameters:
+  sparse: 32002
+  dense: 32002
+  beta: 128
+  total: 64132
+graph_parameters: 16384
+budget_convention: "attempted queries including cache hits"
+objective_notes: "raw REINFORCE is joint expected-fitness PG; per-decision PPO and batch utilities are surrogates"

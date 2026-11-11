@@ -1,4 +1,4 @@
-"""OLCO sampling and learning state; algorithm unchanged from the original loop."""
+"""OLCO sampling and learning state with generator Adam reset per population."""
 import copy
 import torch
 from .Abstract_EDA import Abstract_EDA
@@ -22,7 +22,7 @@ class OLCO(Abstract_EDA):
         self.optimizer = torch.optim.Adam(self.policy.parameters(), lr=config.lr)
         self.graph_optimizer = torch.optim.Adam(self.distribution.parameters(), lr=config.graph_lr) if config.graph_mode == "learned" else None
         self.estimator = PPOEstimator() if config.optimizer == "ppo" else ReinforceEstimator()
-        self.processor = RewardProcessor(config.utility, config.baseline)
+        self.processor = RewardProcessor(config.utility, config.baseline, reward=config.reward)
         self.generator_updates = self.graph_updates = 0
         self._rollout = None
 
@@ -45,6 +45,10 @@ class OLCO(Abstract_EDA):
             raise ValueError("Update requires the population from sample_solutions()")
         config = self.config
         X, structures, old_actions, old_distributions = self._rollout
+        if config.adam_state == "reset":
+            # Retain policy weights; start fresh moments/step once per population,
+            # then share this optimizer across every epoch and minibatch.
+            self.optimizer = torch.optim.Adam(self.policy.parameters(), lr=config.lr)
         values, device = scoreList, self.device
         advantages = self.processor.advantages(values)
         batch = RolloutBatch(X, structures, advantages, old_actions, old_distributions)

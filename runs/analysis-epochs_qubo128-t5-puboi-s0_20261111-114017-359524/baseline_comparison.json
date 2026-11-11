@@ -1,0 +1,89 @@
+{
+  "rl_eda4": {
+    "fe": 10000,
+    "objective_evaluations": 10000,
+    "total_objective_evaluations": 30000,
+    "step": 1000,
+    "best": 904.3333333333334,
+    "mean_reward": 850.0000203450521,
+    "policy_loss": -0.0007721434333318139,
+    "kl": 8.567927579861134e-05,
+    "generator_updates": 4000,
+    "elapsed": 389.2987872000085,
+    "per_run": [
+      {
+        "fe": 10000,
+        "instance": 1,
+        "restart": 0,
+        "seed": 0,
+        "best": 918.0,
+        "mean_reward": 847.7999877929688
+      },
+      {
+        "fe": 10000,
+        "instance": 2,
+        "restart": 0,
+        "seed": 0,
+        "best": 961.0,
+        "mean_reward": 912.6000366210938
+      },
+      {
+        "fe": 10000,
+        "instance": 3,
+        "restart": 0,
+        "seed": 0,
+        "best": 834.0,
+        "mean_reward": 789.6000366210938
+      }
+    ],
+    "out": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to3-s0-r1_20261111-112633-571072",
+    "requested_budget": 10000,
+    "budget_exhausted": true
+  },
+  "rl_eda50": {
+    "seed": 0,
+    "instances": [
+      1,
+      2,
+      3
+    ],
+    "budget_per_instance": 10000,
+    "population_size": 10,
+    "nb_train": 50,
+    "elapsed_seconds": 490.28221019997727,
+    "native_minimization_scores": [
+      -950.0,
+      -961.0,
+      -924.0
+    ],
+    "maximizing_scores": [
+      950.0,
+      961.0,
+      924.0
+    ],
+    "result_file": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\QUBO_n128_t5_s0_20261110-025820-113879.txt",
+    "command": [
+      "C:\\Users\\dauma\\anaconda3\\python.exe",
+      "-u",
+      "main_rl_eda.py",
+      "QUBO",
+      "128",
+      "5",
+      "--seed",
+      "0",
+      "--nb_instances_test",
+      "3",
+      "--nb_restarts",
+      "1",
+      "--budget",
+      "10000",
+      "--lambda_",
+      "10",
+      "--nb_train",
+      "50",
+      "--device",
+      "cuda:0",
+      "--verbose"
+    ]
+  }
+}

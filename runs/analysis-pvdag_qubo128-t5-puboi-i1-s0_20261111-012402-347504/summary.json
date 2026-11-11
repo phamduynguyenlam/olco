@@ -1,0 +1,66 @@
+{
+  "PPO 4 epochs": {
+    "config": {
+      "policy_arch": "pervar-dag",
+      "n": 128,
+      "epistasis": 5,
+      "instance": "1",
+      "instance_source": "rl-eda",
+      "seed": 0,
+      "ppo_epochs": 4,
+      "ppo_minibatch_size": 32,
+      "batch_size": 10,
+      "lr": 0.001,
+      "utility": "raw",
+      "baseline": "ema",
+      "graph_mode": "fixed"
+    },
+    "final_best": 822.0,
+    "final_mean_reward": 815.2000122070312,
+    "elapsed_seconds": 1013.1142063000007,
+    "generator_updates": 4000,
+    "median_conditional_kl": 0.000153541230247356,
+    "p90_conditional_kl": 0.0015247842529788613,
+    "max_conditional_kl": 0.006308415438979864,
+    "batches_kl_above_001": 0,
+    "batches_entropy_below_001": 0,
+    "last_best_improvement_fe": 8760,
+    "nonfinite_logged_values": 0,
+    "instance_sha256": "c9fd028f2bd078f3961bf7d95f0b11a6ce2357486415ab7743a0bae53fcd3a26"
+  },
+  "PPO 50 epochs": {
+    "config": {
+      "policy_arch": "pervar-dag",
+      "n": 128,
+      "epistasis": 5,
+      "instance": "1",
+      "instance_source": "rl-eda",
+      "seed": 0,
+      "ppo_epochs": 50,
+      "ppo_minibatch_size": 10,
+      "batch_size": 10,
+      "lr": 0.001,
+      "utility": "raw",
+      "baseline": "ema",
+      "graph_mode": "fixed"
+    },
+    "final_best": 708.0,
+    "final_mean_reward": 573.2000122070312,
+    "elapsed_seconds": 1949.7203051999677,
+    "generator_updates": 50000,
+    "median_conditional_kl": 0.041639627888798714,
+    "p90_conditional_kl": 0.23373393714427948,
+    "max_conditional_kl": 3.969196081161499,
+    "batches_kl_above_001": 843,
+    "batches_entropy_below_001": 772,
+    "last_best_improvement_fe": 8510,
+    "nonfinite_logged_values": 0,
+    "instance_sha256": "c9fd028f2bd078f3961bf7d95f0b11a6ce2357486415ab7743a0bae53fcd3a26"
+  },
+  "RL-EDA": {
+    "same_instance_seed_final_best": 950.0,
+    "budget_per_instance": 10000,
+    "nb_train": 50,
+    "trajectory_scope": "only final per-instance score is available; old curves aggregate 3 instances"
+  }
+}

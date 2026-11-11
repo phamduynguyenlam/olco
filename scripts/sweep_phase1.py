@@ -31,7 +31,7 @@ def commands(args,root):
     for problem,instance,seed,optimizer,ablation,edge,order in itertools.product(args.problems,args.instances,args.seeds,
             args.optimizers,args.ablations,args.graph_edge_probs,args.order_modes):
         config_fields=dict(problem=problem,n=args.n,epistasis=args.epistasis,instance=instance,instance_source=args.instance_source,
-            instance_path=args.instance_path,instance_seed=args.instance_seed,seed=seed,optimizer=optimizer,
+            instance_path=args.instance_path,instance_seed=args.instance_seed,seed=seed,optimizer=optimizer,adam_state=args.adam_state,
             graph_edge_prob=edge,order_mode=order,budget=args.budget,batch_size=args.batch_size,hidden=args.hidden,
             layers=args.layers,embedding_dim=args.embedding_dim,lr=args.lr,graph_lr=args.graph_lr,ppo_epochs=args.ppo_epochs,
             ppo_minibatch_size=args.ppo_minibatch_size,ppo_kl_coef=args.ppo_kl_coef,graph_sparsity_coef=args.graph_sparsity_coef,
@@ -39,7 +39,7 @@ def commands(args,root):
             dense_hidden=args.dense_hidden,sparse_hidden=args.sparse_hidden,pervar_layers=args.pervar_layers,
             gamma_mode=args.gamma_mode,gamma_init=args.gamma_init,gamma_fixed=args.gamma_fixed,
             gamma_penalty=args.gamma_penalty,sparse_bound=args.sparse_bound,legacy_encoding=args.legacy_encoding,
-            utility=args.utility,baseline=args.baseline,device=args.device,diag_every=args.diag_every)
+            utility=args.utility,baseline=args.baseline,reward=args.reward,device=args.device,diag_every=args.diag_every)
         config=Config(**{**config_fields,**ABLATIONS[ablation]})
         config.validate()
         name=run_directory_name(config)
@@ -81,6 +81,7 @@ def main():
     p.add_argument('--instances',nargs='+',default=['0'])
     p.add_argument('--seeds',nargs='+',type=int,default=[0,1,2])
     p.add_argument('--optimizers',nargs='+',choices=['ppo','reinforce'],default=['ppo'])
+    p.add_argument('--adam-state',choices=['reset','persistent'],default='reset')
     p.add_argument('--ablations',nargs='+',choices=list(ABLATIONS),default=DEFAULT_ABLATIONS)
     p.add_argument('--graph-edge-probs',nargs='+',type=float,default=[.05])
     p.add_argument('--order-modes',nargs='+',choices=['random','fixed'],default=['random'])
@@ -92,9 +93,10 @@ def main():
         p.add_argument('--'+name,type=int,default=default)
     for name,default in [('lr',.001),('graph-lr',.001),('graph-sparsity-coef',0.),('graph-entropy-coef',0.),
                          ('beta-penalty',0.),('beta-fixed',.1),('gamma-init',.5),('gamma-fixed',.5),
-                         ('gamma-penalty',0.),('sparse-bound',2.),('ppo-kl-coef',.1)]:
+                         ('gamma-penalty',0.),('sparse-bound',2.),('ppo-kl-coef',1.0)]:
         p.add_argument('--'+name,type=float,default=default)
     p.add_argument('--utility',choices=['raw','normalized','rank'],default='raw')
+    p.add_argument('--reward',choices=['raw','rank'],default='raw')
     p.add_argument('--baseline',choices=['ema','none'],default='ema')
     p.add_argument('--gamma-mode',choices=['learned','fixed','zero'],default='learned')
     p.add_argument('--legacy-encoding',choices=['matched-v1','masked'],default='matched-v1')

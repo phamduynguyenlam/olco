@@ -1,0 +1,38 @@
+{
+  "checkpoint": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\runs\\qubo-n64-continuous-mc-i0-s0-20261106-015506-d0e73e\\checkpoint.pt",
+  "latent_type": "continuous",
+  "num_fixed_latents": 32,
+  "samples_per_latent": 100,
+  "seed": 0,
+  "within_latent_diversity": 0.00014589251893941044,
+  "between_latent_diversity": 0.0001462701612903152,
+  "between_minus_within": 3.7764235090475325e-07,
+  "estimated_mi_nats": 0.00011871446593431757,
+  "estimated_mi_bits": 0.00017126877128522173,
+  "mi_standard_error_conditional_on_bank": 0.00028822711768403044,
+  "within_diversity_ci95": [
+    7.73358585858616e-05,
+    0.00022038253630051374
+  ],
+  "between_diversity_ci95": [
+    7.804309475806394e-05,
+    0.00022412188130040392
+  ],
+  "between_minus_within_ci95": [
+    1.6247562570138637e-07,
+    5.0614655246943794e-06
+  ],
+  "estimated_mi_nats_ci95": [
+    -0.000444040844515257,
+    0.0006837782138900364
+  ],
+  "diversity_definition": "mean normalized Hamming distance, excluding self pairs within each latent",
+  "mi_definition": "I(C;X | fixed_bank), C uniform on selected latent indices; marginal density exactly summed over bank",
+  "mi_scope": "selected finite latent bank only; not full-prior I(U;X)",
+  "ci_method": "stratified solution bootstrap conditional on the fixed bank; approximate percentile 95% intervals",
+  "bootstrap_samples": 500,
+  "sampled_solutions": 3200,
+  "objective_evaluations": 0,
+  "optimizer_updates": 0,
+  "elapsed": 7.209235899965279
+}
