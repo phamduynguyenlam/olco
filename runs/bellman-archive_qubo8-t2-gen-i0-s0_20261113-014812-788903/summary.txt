@@ -1,0 +1,24 @@
+fe: 51
+queries: 51
+objective_evaluations: 50
+unique_solutions: 50
+duplicates: 1
+duplicate_rate: 0.0196078431372549
+step: 6
+best: 13.803327560424805
+mean_reward: -7.224944591522217
+loss: 0.0
+source_loss: 0.0
+teacher_loss: 0.0
+gamma: 0.0
+epsilon: 0.1
+weight_entropy: 0.0
+weight_ess: 1.0
+excluded_mass: 0.1938405356138375
+generator_updates: 10
+update_skipped: 1
+elapsed: 0.182349200011231
+best_solution: [0, 1, 0, 1, 0, 0, 0, 1]
+out: "runs\\bellman-archive_qubo8-t2-gen-i0-s0_20261113-014812-788903"
+budget_exhausted: true
+domain_exhausted: false

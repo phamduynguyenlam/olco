@@ -1,0 +1,36 @@
+{
+  "No sparse (gamma=0)": {
+    "path": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\runs\\olco-pervar-dag-prior_qubo128-t5-puboi-i1-s0_20261113-011503-259482",
+    "hashes": {
+      "config.json": "a6a0944f6b51454631816fc78cb456dc96ac9662106846301cf5a0c6052b6e02",
+      "metrics.csv": "dac8d6186c4d06f2a5c3d03ec537175981e94fd6b7e06d981fae9e029097111c"
+    }
+  },
+  "Original prior (learned gamma)": {
+    "path": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\runs\\olco-pervar-dag-prior_qubo128-t5-puboi-i1-s0_20261112-202025-915407",
+    "hashes": {
+      "config.json": "459e4ae18b7e9fe7673d5c80ca627e8e7059e2d9633cf586027dd79b58970aea",
+      "metrics.csv": "90f94d060739edd985f06c0ebb5d56fd379ba8785040b3c732f127c11c4835c7"
+    }
+  },
+  "Posterior (IDE reference)": {
+    "path": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\runs\\olco-sweep_qubo128-t5-puboi_20261111-162252-909753\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-162252-916267",
+    "hashes": {
+      "config.json": "52ee615cd3f3825b0de74237e086f981ff5e33bf19a96608c094cb77c9864a15",
+      "metrics.csv": "4ba14dd357f84f28c988cc8ff078d0e377eff01e7e8b05f2a559d930d84b69ea"
+    }
+  },
+  "checkpoint_inspection": {
+    "checkpoint.pt": {
+      "readable": true,
+      "fe": 7900,
+      "best": 888
+    },
+    "checkpoint.tmp": {
+      "readable": true,
+      "fe": 8000,
+      "best": 888
+    },
+    "note": "Read only; original artifacts preserved."
+  }
+}
