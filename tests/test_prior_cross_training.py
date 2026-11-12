@@ -43,6 +43,8 @@ def test_prior_resamples_frozen_structures_and_rebuilds_contexts(graph, alphabet
     X = strategy.sample_solutions()
     original = copy.deepcopy(strategy._rollout[1])
     generation_by_variable = strategy._rollout[2].gather(1, original.permutation.argsort(1))
+    generation_distributions = strategy._rollout[3].gather(
+        1, original.permutation.argsort(1).unsqueeze(-1).expand_as(strategy._rollout[3]))
     behavior, prior = strategy._behavior, strategy._frozen_distribution
     p0 = prior.graph_prior.probabilities.detach().clone()
     frozen_states = [copy.deepcopy(m.state_dict()) for m in [behavior, prior]]
@@ -55,8 +57,12 @@ def test_prior_resamples_frozen_structures_and_rebuilds_contexts(graph, alphabet
     def checked_select(batch, indices):
         expected = generation_by_variable.gather(1, batch.structures.permutation)
         torch.testing.assert_close(batch.old_action_log_probs, expected, rtol=0, atol=0)
+        expected_all = generation_distributions.gather(
+            1, batch.structures.permutation.unsqueeze(-1).expand_as(generation_distributions))
+        torch.testing.assert_close(batch.old_distribution_log_probs, expected_all, rtol=0, atol=0)
         selected = select(batch, indices)
         torch.testing.assert_close(selected.old_action_log_probs, expected[indices], rtol=0, atol=0)
+        torch.testing.assert_close(selected.old_distribution_log_probs, expected_all[indices], rtol=0, atol=0)
         return selected
 
     def sampled(size, sample_device=None):
@@ -69,12 +75,12 @@ def test_prior_resamples_frozen_structures_and_rebuilds_contexts(graph, alphabet
         return state
 
     def checked_estimate(policy, batch, config):
-        old_all = behavior.action_logits(batch.X, batch.structures).log_softmax(-1)
-        torch.testing.assert_close(batch.old_distribution_log_probs, old_all)
         assert not batch.old_distribution_log_probs.requires_grad
         result = estimate(policy, batch, config)
-        if not estimates:
-            assert abs(result.diagnostics["ppo_exact_kl"]) < 1e-7
+        reference = torch.distributions.kl_divergence(
+            torch.distributions.Categorical(logits=batch.old_distribution_log_probs),
+            torch.distributions.Categorical(logits=policy.action_logits(batch.X, batch.structures))).mean()
+        assert result.diagnostics["ppo_exact_kl"] == pytest.approx(reference.item(), abs=1e-7)
         estimates.append(True)
         return result
 
@@ -196,7 +202,7 @@ def test_budget_metadata_checkpoint_and_terminal_mirror(tmp_path, monkeypatch, c
     assert result["generator_updates"] == 9
     assert result["cross_training"] == "prior"
     assert result["cross_training_posterior_consistent"] is False
-    assert result["ppo_ratio_reference"] == "generation" and result["ppo_kl_reference"] == "training"
+    assert result["ppo_ratio_reference"] == "generation" and result["ppo_kl_reference"] == "generation"
     assert "cross_training=prior" in terminal and "posterior_consistent=False" in terminal
     assert "posterior_perm_accept_rate=NA" in terminal
     assert (out / "metrics.txt").read_text(encoding="utf-8") == terminal
@@ -211,7 +217,7 @@ def test_budget_metadata_checkpoint_and_terminal_mirror(tmp_path, monkeypatch, c
     _, payload = load_checkpoint(checkpoint)
     assert payload["resolved_config"].resolved_cross_training == payload["cross_training"] == "prior"
     assert payload["cross_training_posterior_consistent"] is False
-    assert payload["ppo_ratio_reference"] == "generation" and payload["ppo_kl_reference"] == "training"
+    assert payload["ppo_ratio_reference"] == "generation" and payload["ppo_kl_reference"] == "generation"
     assert hashlib.sha256(checkpoint.read_bytes()).hexdigest() == before
 
 

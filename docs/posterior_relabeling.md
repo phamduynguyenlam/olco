@@ -101,3 +101,6 @@ An independent `--cross-training prior` ablation is also available; it does not
 use these MH kernels or target the posterior. See [cli.md](cli.md) for the
 mode comparison, final-epoch normalized Kendall/coverage metrics and commands.
 The `posterior` implementation and its default selection are unchanged.
+Prior-mode ratio denominators and categorical KL now both use cached generation
+references aligned by natural variable. Posterior-mode references in this
+document remain on training contexts.

@@ -20,8 +20,10 @@ policy weights and all within-population epoch/minibatch state. Use
 The rollout retains full old categorical probabilities; `updateDistribution()` adds exact
 conditional `KL(q_old || q_current)` regularization to PPO, with coefficient
 `--ppo-kl-coef 1.0`. KL is averaged over candidates and decisions, and old
-behavior parameters stay frozen throughout all PPO epochs; reference action
-distributions are recomputed for relabeled contexts before each epoch. Set the
+behavior parameters stay frozen throughout all PPO epochs. Prior mode uses full
+generation reference distributions aligned to the training variable order for
+cross-context KL; posterior mode recomputes old training-context distributions.
+Both compare against current distributions on the training contexts. Set the
 coefficient to zero to disable KL. Optional graph updates are unchanged.
 `environment/runner.py` counts objective queries, records diagnostics, and writes
 versioned checkpoints.

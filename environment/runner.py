@@ -36,7 +36,7 @@ def train(config):
     metadata = {**policy_metadata(policy, config), "graph_parameters": sum(p.numel() for p in distribution.parameters()),
                 "cross_training": config.resolved_cross_training,
                 "ppo_ratio_reference": "generation" if config.resolved_cross_training == "prior" else "training",
-                "ppo_kl_reference": "training",
+                "ppo_kl_reference": "generation" if config.resolved_cross_training == "prior" else "training",
                 "posterior_target": "p_old(sigma,G)*q_old(X|sigma,G)" if config.resolved_cross_training == "posterior" else None,
                 "posterior_coverage_convention": "final epoch training structures vs generation; joint requires BOTH permutation and DAG changed",
                 "cross_training_posterior_consistent": config.resolved_cross_training != "prior",

@@ -16,8 +16,8 @@ posterior PPO on a legacy architecture. MH adds likelihood work, not objective F
 epoch draws a new uniform permutation and a new sparse DAG from the population's
 frozen prior, then recomputes behavior action probabilities on those contexts.
 The ratio denominator uses cached generation-context selected-action
-probabilities, aligned by variable into the new permutation. The KL reference
-is recomputed on the new training contexts.
+probabilities, aligned by variable into the new permutation. KL likewise uses
+the full frozen generation distributions against current training distributions.
 It requires PPO and `--order-mode random`. `auto` still resolves to posterior.
 
 | Mode | Training permutation | Training DAG | Posterior-consistent |
@@ -34,8 +34,9 @@ full causal masks. See [docs/cli.md](docs/cli.md) for metrics and a command.
 
 PPO includes exact conditional KL regularization with `--ppo-kl-coef 1.0`:
 `loss = PPO_loss + 1.0 * mean_context KL(q_old || q_current)` (plus any explicitly
-configured gate penalty). The frozen old policy and current policy use the same
-training prefixes, including relabeled structures. Set `--ppo-kl-coef 0` to
+configured gate penalty). In prior mode this is cross-context
+`KL(q_old(.|h_generation) || q_current(.|h_training))`; none/posterior keep their
+training-context old reference. Set `--ppo-kl-coef 0` to
 disable the KL penalty; use `--cross-training none` for the original contexts.
 
 `--reward raw` (default) retains the existing utility/baseline pipeline.

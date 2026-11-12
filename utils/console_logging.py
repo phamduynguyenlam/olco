@@ -16,6 +16,8 @@ def config_log_values(config, out):
         values["cross_training"] = config["cross_training"]
     if "ppo_ratio_reference" in config:
         values["ratio_reference"] = config["ppo_ratio_reference"]
+    if "ppo_kl_reference" in config:
+        values["kl_reference"] = config["ppo_kl_reference"]
     if "cross_training_posterior_consistent" in config:
         values["posterior_consistent"] = config["cross_training_posterior_consistent"]
     if "reward" in config:

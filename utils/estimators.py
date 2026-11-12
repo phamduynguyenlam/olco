@@ -10,7 +10,7 @@ class RolloutBatch:
     structures: Structures
     advantages: torch.Tensor
     old_action_log_probs: torch.Tensor | None = None  # Ratio denominator, aligned to training variable order.
-    old_distribution_log_probs: torch.Tensor | None = None  # KL reference on TRAINING contexts.
+    old_distribution_log_probs: torch.Tensor | None = None  # Full KL reference, aligned to training variable order.
 
     def select(self, indices):
         old = self.old_action_log_probs[indices] if self.old_action_log_probs is not None else None

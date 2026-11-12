@@ -63,6 +63,10 @@ class OLCO(Abstract_EDA):
         # to natural variable IDs once, then gather in each training order.
         generation_by_variable = (old_actions.gather(1, structures.permutation.argsort(1))
                                   if config.resolved_cross_training == "prior" else None)
+        generation_distributions_by_variable = (
+            old_distributions.gather(1, structures.permutation.argsort(1).unsqueeze(-1)
+                                     .expand_as(old_distributions))
+            if config.resolved_cross_training == "prior" else None)
         if config.adam_state == "reset":
             # Retain policy weights; start fresh moments/step once per population,
             # then share this optimizer across every epoch and minibatch.
@@ -91,11 +95,16 @@ class OLCO(Abstract_EDA):
                 train_structures = (chains.step(config) if chains is not None
                                     else self._frozen_distribution.sample(len(X), device))
                 with torch.no_grad():
-                    old_all = self._behavior.action_logits(X, train_structures).log_softmax(-1)
-                    targets = X.gather(1, train_structures.permutation).long()
-                    old_actions = (generation_by_variable.gather(1, train_structures.permutation)
-                                   if generation_by_variable is not None
-                                   else old_all.gather(-1, targets.unsqueeze(-1)).squeeze(-1))
+                    if generation_by_variable is not None:
+                        # Cross-context KL: old GENERATION distribution for the
+                        # same variable, compared to current TRAINING context.
+                        old_all = generation_distributions_by_variable.gather(
+                            1, train_structures.permutation.unsqueeze(-1).expand_as(old_distributions))
+                        old_actions = generation_by_variable.gather(1, train_structures.permutation)
+                    else:
+                        old_all = self._behavior.action_logits(X, train_structures).log_softmax(-1)
+                        targets = X.gather(1, train_structures.permutation).long()
+                        old_actions = old_all.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
                 batch = RolloutBatch(X, train_structures, advantages, old_actions, old_all)
             chunks = torch.randperm(len(X), device=device).split(config.ppo_minibatch_size) if config.optimizer == "ppo" else [torch.arange(len(X), device=device)]
             for indices in chunks:

@@ -18,8 +18,8 @@ existing frozen structural-prior sampler for every evaluated solution. Both
 permutation and sparse DAG are redrawn, using graph probabilities frozen before
 the population update, even when the live graph prior is learned. There is no
 MH, likelihood-based selection, objective query, or additional optimizer step.
-The same evaluated X and fixed advantage weights are reused. Frozen old action
-distributions are recomputed under each new training context. Architecture,
+The same evaluated X and fixed advantage weights are reused. Frozen generation
+action distributions are retained and aligned to each training permutation. Architecture,
 PPO clipping, exact old||new KL, rewards, Adam and the graph score update on
 generation structures retain their existing implementations.
 
@@ -34,18 +34,32 @@ j = training_permutation[i,k]
 Generation log probabilities are first mapped from generation step to natural
 variable IDs, then gathered into each new training permutation (and minibatch).
 The same frozen generation values are retained for every epoch. The exact KL
-still compares old and current **full categorical distributions on h_new**;
-it does not use generation distributions. Ratios therefore need not be one at
-the initial parameters, while training-context KL remains zero initially.
-`none` and `posterior` retain their training-context ratio denominators.
+now also uses the **full generation categorical distributions** for the same
+natural variable, compared against the current distribution on h_new:
+
+```
+KL = mean_(i,j) D_KL(q_old(. | h_generation[i,j]) || q_current(. | h_training[i,j]))
+```
+
+Sum over the full action alphabet, then average over B*n contexts. Generation
+distributions are detached, cached once per population, and mapped from source
+generation order to each training permutation before minibatch selection.
+There is no probability floor or change to PPO clipping. Even at theta=theta_old,
+both ratios and cross-context KL can differ from their usual values (one/zero),
+because the conditioning contexts differ. KL can have a nonzero gradient at
+the initial parameters, encouraging predictions to agree across orders.
+`none` and `posterior` retain their training-context ratio and KL references.
 
 Config/summary/checkpoints record `ppo_ratio_reference=generation` and
-`ppo_kl_reference=training` for new prior runs. Older checkpoints without these
+`ppo_kl_reference=generation` for new prior runs. Older checkpoints without these
 metadata fields are read as training-reference runs. Plots label the ratio
 reference separately to avoid averaging the old and new prior variants.
 `ppo_kl` remains the selected-action **ratio proxy**, not a valid categorical
-KL for a cross-context ratio; use `ppo_exact_kl` for conditional distribution
-drift. This change removes tiny reassigned-context denominators, but generation
+KL for a cross-context ratio; `ppo_exact_kl` now reports the cross-context
+categorical divergence, which includes context mismatch, not only parameter
+drift. The historical run with best 914 used generation ratio denominators but
+training KL references; metadata distinguishes it from this new ablation.
+Generation ratio denominators remove tiny reassigned-context denominators, but generation
 probabilities can still be small for rare sampled actions; it is not a general
 guarantee against nonfinite gradients. The nonfinite guard remains enabled.
 

@@ -1,0 +1,7 @@
+{
+  "dag": "runs\\olco-pervar-dag-prior_qubo128-t5-puboi-i2-s0_20261112-221342-670366",
+  "eda": "baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to3-s0-r1_20261111-112633-571072",
+  "instance": 2,
+  "seed": 0,
+  "restart": 0
+}
