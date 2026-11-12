@@ -2,6 +2,29 @@
 
 `run.py` and `main_olco.py` accept the same options. Defaults are generated from the parser. Existing PPO, reward, graph, FE, and legacy beta flags retain their meanings.
 
+`--cross-training auto` resolves to `posterior` for `pervar-dag` with PPO, and
+`none` for `shared-v1`, `pervar-legacy`, or REINFORCE. Config/checkpoint files
+store the resolved mode. Explicit modes are `--cross-training posterior` and
+`--cross-training none`; posterior requires PPO.
+
+Posterior proposals per solution **before each PPO epoch**:
+
+| Flag | Default |
+|---|---:|
+| `--posterior-perm-moves` | 4 |
+| `--posterior-dag-moves` | 2 |
+| `--posterior-dag-block-size` | 64 |
+| `--posterior-global-moves` | 1 |
+
+Move counts may be zero; block size must be positive and is capped at the
+number of eligible edges. Set DAG/global counts to zero for permutation-only,
+or permutation/global counts to zero for DAG-only. Likelihoods use frozen
+behavior policy and prior; old full categorical distributions are recomputed
+on the relabeled contexts, not copied from the original structures. Graph
+updates still use the generation structures. No extra objective FE are used.
+KL defaults to **1.0**, retaining the current setting; PPO defaults to 4 epochs.
+All flags are also accepted by `scripts/sweep_phase1.py`.
+
 `--reward raw` (default) preserves the current `--utility` and `--baseline`
 pipeline. `--reward rank` sorts the current population by ascending fitness and
 assigns `linspace(-1,1,B)`, then restores the original sample order. It uses no

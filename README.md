@@ -5,10 +5,18 @@ and gated sparse DAG correction**. `python run.py` now selects `pervar-dag`.
 Every problem instance starts with fresh networks and optimizers; there is no
 pretraining, objective differentiation, or access to objective interaction graphs.
 
+Per-variable PPO now defaults to **posterior cross-training**: each evaluated
+solution is reused under latent permutation/DAG representations sampled by MH
+from the frozen behavior posterior. `--cross-training none` reproduces training
+on the generation structures. `shared-v1`, `pervar-legacy`, and REINFORCE default
+to no cross-training; use `--cross-training posterior` explicitly to opt in to
+posterior PPO on a legacy architecture. MH adds likelihood work, not objective FE.
+
 PPO includes exact conditional KL regularization with `--ppo-kl-coef 1.0`:
 `loss = PPO_loss + 1.0 * mean_context KL(q_old || q_current)` (plus any explicitly
 configured gate penalty). The frozen old policy and current policy use the same
-rollout prefixes. Set `--ppo-kl-coef 0` to recover the previous PPO loss.
+training prefixes, including relabeled structures. Set `--ppo-kl-coef 0` to
+disable the KL penalty; use `--cross-training none` for the original contexts.
 
 `--reward raw` (default) retains the existing utility/baseline pipeline.
 `--reward rank` uses RL-EDA's ascending-rank weights from -1 to +1 and disables

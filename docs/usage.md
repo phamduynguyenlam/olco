@@ -9,6 +9,10 @@ singleton population receives -1, matching the upstream convention. Logged
 objective scores remain raw. PPO clipping, KL and Adam lifecycle are unchanged.
 
 `run.py` delegates to `main_olco.py`; `Config.policy_arch` defaults to `pervar-dag`.
+PPO defaults to posterior latent reuse; see [posterior_relabeling.md](posterior_relabeling.md)
+for MH kernels, ablations, diagnostics, and a three-instance command.
+`--cross-training none` keeps the original generation contexts; legacy policy
+architectures and REINFORCE select none automatically.
 `FactoryStrategyEA` constructs `OLCO`. `sample_solutions()` retains behavior
 contexts. Generator Adam resets per population (`--adam-state reset`), keeping
 policy weights and all within-population epoch/minibatch state. Use
@@ -16,8 +20,9 @@ policy weights and all within-population epoch/minibatch state. Use
 The rollout retains full old categorical probabilities; `updateDistribution()` adds exact
 conditional `KL(q_old || q_current)` regularization to PPO, with coefficient
 `--ppo-kl-coef 1.0`. KL is averaged over candidates and decisions, and old
-distributions stay frozen throughout all PPO epochs. Set the coefficient to zero
-for the previous PPO loss. Optional graph updates are unchanged.
+behavior parameters stay frozen throughout all PPO epochs; reference action
+distributions are recomputed for relabeled contexts before each epoch. Set the
+coefficient to zero to disable KL. Optional graph updates are unchanged.
 `environment/runner.py` counts objective queries, records diagnostics, and writes
 versioned checkpoints.
 

@@ -1,0 +1,121 @@
+mode: "train"
+checkpoint: null
+problem: "qubo"
+n: 128
+epistasis: 5
+instance: "1"
+instance_source: "rl-eda"
+instance_path: null
+instance_seed: 123
+optimizer: "ppo"
+adam_state: "reset"
+cross_training: "none"
+posterior_perm_moves: 4
+posterior_dag_moves: 2
+posterior_dag_block_size: 64
+posterior_global_moves: 1
+policy_arch: "pervar-dag"
+policy_mode: "hybrid"
+dense_hidden: 20
+sparse_hidden: 8
+pervar_layers: 2
+gamma_mode: "learned"
+gamma_init: 0.5
+gamma_fixed: 0.5
+gamma_penalty: 0.0
+sparse_bound: 2.0
+legacy_encoding: "matched-v1"
+graph_mode: "fixed"
+graph_edge_prob: 0.05
+graph_lr: 0.001
+graph_sparsity_coef: 0.0
+graph_entropy_coef: 0.0
+order_mode: "random"
+beta_mode: "learned"
+beta_init: 0.1
+beta_fixed: 0.1
+beta_penalty: 0.0
+residual_bound: 2.0
+ppo_clip: 0.2
+ppo_kl_coef: 1.0
+ppo_epochs: 50
+ppo_minibatch_size: 10
+ppo_reduction: "mean"
+hidden: 64
+layers: 2
+embedding_dim: 16
+likelihood_chunk_size: 128
+budget: 10000
+batch_size: 10
+lr: 0.001
+baseline: "none"
+reward: "rank"
+utility: "raw"
+grad_clip: 10.0
+seed: 0
+device: "cuda:0"
+diag_every: 0
+diag_samples: 16
+diag_structures: 8
+log_every: 1
+save_every: 10
+out: "runs\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261112-014712-369767"
+cache: false
+threads: 1
+architecture: "dag-pervar-dense-v2"
+architecture_id: "dag-pervar-dense-v2"
+parameter_counts:
+  dense: 389376
+  sparse: 143616
+  gate: 128
+  total: 533120
+parameter_count: 533120
+gate_type: "gamma"
+input_encoding: "masked-spin"
+combiner_type: "dense+gamma*bounded-sparse"
+graph_parameters: 0
+posterior_target: null
+posterior_coverage_convention: "final epoch training structures vs generation; joint requires BOTH permutation and DAG changed"
+started_at: "2026-11-12T01:47:12.369767+07:00"
+time_zone: "Asia/Saigon"
+effective_baseline: "none"
+resolved_device: "cuda:0"
+instance_id: "puboi_evo_n_128_t_5_i_1"
+instance_metadata:
+  convention: "-(2x-1)^T Q (2x-1)"
+  puboi_metadata:
+    type: "puboi"
+    date: "18:20:23 01/10/24 CET"
+    generator: "a"
+    author: "a"
+    seed: 0
+    n: 128
+    size: [32, 96]
+    degree: [8.0, 1.0]
+    m: 1626
+    factor: 1.1125
+    p_function: [0.25, 0.25, 0.25, 0.25]
+    typeWeight: 0
+    shift: true
+    objective: "min"
+    bound: -5664
+  source_url: "https://github.com/GoudetOlivier/RL-EDA/blob/eabe59991cc974290e03cbdbcb69e6f4a17ba2f0/source_code/instances/QUBO/puboi_evo_n_128_t_5_i_1.json"
+  upstream_commit: "eabe59991cc974290e03cbdbcb69e6f4a17ba2f0"
+  source_sha256: "c9fd028f2bd078f3961bf7d95f0b11a6ce2357486415ab7743a0bae53fcd3a26"
+  source_git_blob_sha1: "3aa2b54ef00900fda6b1f18e2b8d6e38138c05f3"
+  source: "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\instances\\QUBO\\puboi_evo_n_128_t_5_i_1.txt"
+  sha256: "d8ed59341210595798300dc6578acdc2d5053c9302febce2c8976893cbcacbed"
+structural_prior:
+  type: "independent_bernoulli_dag"
+  mode: "fixed"
+  dimension: 128
+  initial_edge_prob: 0.05
+  order_mode: "random"
+  representation: "permutation and adjacency; G[source,destination]"
+parameters:
+  dense: 389376
+  sparse: 143616
+  gate: 128
+  total: 533120
+budget_convention: "attempted queries including cache hits"
+objective_notes: "raw REINFORCE is joint expected-fitness PG; per-decision PPO and batch utilities are surrogates"

@@ -1,0 +1,155 @@
+{
+  "source": "runs\\olco-sweep_qubo128-t5-puboi_20261111-162252-909753\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-162252-916267",
+  "comparison": [
+    {
+      "path": "runs\\olco-sweep_qubo128-t5-puboi_20261111-162252-909753\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-162252-916267",
+      "cross_training": "posterior",
+      "reward": "rank",
+      "adam_state": "reset",
+      "epochs": 50,
+      "kl_coef": 1.0,
+      "fe": 10000,
+      "best": 748.0,
+      "final_mean": 555.6000366210938,
+      "last100_mean": 486.62400634765623,
+      "last100_std": 66.8411343972661,
+      "mean_best_over_FE": 711.92,
+      "elapsed": 4042.153770099976,
+      "exact_kl_median": 0.01353777060285205,
+      "exact_kl_max": 0.0218720380216836
+    },
+    {
+      "path": "runs\\olco-sweep_qubo128-t5-puboi_20261111-133401-021772\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-133401-025090",
+      "cross_training": "none",
+      "reward": "rank",
+      "adam_state": "reset",
+      "epochs": 50,
+      "kl_coef": 0.1,
+      "fe": 10000,
+      "best": 780.0,
+      "final_mean": 598.6000366210938,
+      "last100_mean": 384.366007232666,
+      "last100_std": 91.26142225171587,
+      "mean_best_over_FE": 702.862,
+      "elapsed": 972.2757770000026,
+      "exact_kl_median": 0.05816431716084475,
+      "exact_kl_max": 0.0771165415644645
+    },
+    {
+      "path": "runs\\pvdag-main",
+      "cross_training": "none",
+      "reward": "raw",
+      "adam_state": "persistent",
+      "epochs": 4,
+      "kl_coef": 0,
+      "fe": 10000,
+      "best": 822.0,
+      "final_mean": 815.2000122070312,
+      "last100_mean": 815.07201171875,
+      "last100_std": 2.4877116923171054,
+      "mean_best_over_FE": 748.1,
+      "elapsed": 1012.0269671001006
+    }
+  ],
+  "posterior": {
+    "posterior_perm_accept_rate": {
+      "mean": 0.9656675,
+      "median": 0.9655,
+      "p95": 0.978,
+      "max": 0.995,
+      "last100_mean": 0.9600000000000002
+    },
+    "posterior_dag_accept_rate": {
+      "mean": 0.977136,
+      "median": 0.979,
+      "p95": 0.992,
+      "max": 0.998,
+      "last100_mean": 0.9845899999999999
+    },
+    "posterior_global_accept_rate": {
+      "mean": 0.005418,
+      "median": 0.0,
+      "p95": 0.012,
+      "max": 0.68,
+      "last100_mean": 0.00036
+    },
+    "perm_changed_fraction": {
+      "mean": 1.0,
+      "median": 1.0,
+      "p95": 1.0,
+      "max": 1.0,
+      "last100_mean": 1.0
+    },
+    "dag_changed_fraction": {
+      "mean": 1.0,
+      "median": 1.0,
+      "p95": 1.0,
+      "max": 1.0,
+      "last100_mean": 1.0
+    },
+    "joint_changed_fraction": {
+      "mean": 1.0,
+      "median": 1.0,
+      "p95": 1.0,
+      "max": 1.0,
+      "last100_mean": 1.0
+    },
+    "dag_hamming": {
+      "mean": 436.3505065917969,
+      "median": 422.7000122070313,
+      "p95": 508.5600051879879,
+      "max": 809.5,
+      "last100_mean": 424.2040063476563
+    },
+    "ppo_exact_kl": {
+      "mean": 0.013925720683298955,
+      "median": 0.01353777060285205,
+      "p95": 0.018172088731080286,
+      "max": 0.0218720380216836,
+      "last100_mean": 0.012359706209972452
+    },
+    "ppo_clip_fraction": {
+      "mean": 0.13932578376308083,
+      "median": 0.1359374970197677,
+      "p95": 0.19535156264901157,
+      "max": 0.3414062559604645,
+      "last100_mean": 0.1463828150182962
+    },
+    "policy_entropy": {
+      "mean": 0.2760260571837425,
+      "median": 0.26705804467201233,
+      "p95": 0.3827781677246094,
+      "max": 0.6555200815200806,
+      "last100_mean": 0.2615381160378456
+    },
+    "population_hamming": {
+      "mean": 0.24260486111111107,
+      "median": 0.2352430555555555,
+      "p95": 0.3460243055555555,
+      "max": 0.4961805555555555,
+      "last100_mean": 0.25771527777777775
+    },
+    "mean_gamma": {
+      "mean": 0.45180978712439535,
+      "median": 0.4557012766599655,
+      "p95": 0.5069016218185425,
+      "max": 0.5086561441421509,
+      "last100_mean": 0.38068218261003495
+    },
+    "relabel_time": {
+      "mean": 2.400524930096115,
+      "median": 3.037083099829033,
+      "p95": 3.5520572352223097,
+      "max": 5.528161699650809,
+      "last100_mean": 2.6430607079865878
+    }
+  },
+  "global_zero_populations": 782,
+  "global_zero_last100": 93,
+  "first_final_best_fe": 5930,
+  "total_relabel_seconds": 2400.524930096115,
+  "relabel_time_fraction": 0.5938727387990343,
+  "global_proposals": 500000,
+  "global_acceptances": 2709,
+  "note": "Cross vs no-cross comparison changes BOTH posterior reuse and KL coefficient (0.1 -> 1); not a causal ablation."
+}

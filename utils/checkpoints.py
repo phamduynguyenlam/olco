@@ -24,6 +24,7 @@ def load_checkpoint(path, device="cpu"):
     saved.setdefault("ppo_kl_coef", 0.0)  # Historical checkpoints used no KL penalty.
     saved.setdefault("adam_state", "persistent")
     saved.setdefault("reward", "raw")
+    saved.setdefault("cross_training", "none")
     if ARCHITECTURES.get(saved["policy_arch"]) != architecture:
         raise ValueError("Checkpoint policy_arch does not match its architecture ID")
     config = Config(**saved)

@@ -3,6 +3,7 @@ import torch
 from utils.olco_utils import ARCHITECTURES, policy_metadata
 from utils.run_naming import run_start_time
 from utils.console_logging import config_log_values, train_log_values, done_log_values
+from utils.posterior_relabeling import POSTERIOR_FIELDS
 from environment import make_benchmark
 from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
 from utils.diagnostics import structural_diagnostics, STRUCTURAL_FIELDS
@@ -14,7 +15,7 @@ METRICS = ["policy_arch", "mean_gamma", "min_gamma", "max_gamma", "gamma_values"
            "dense_logit_std", "sparse_logit_std", "sparse_correction_std", "correction_to_dense_ratio", "delta_graph", "step", "best", "mean_reward", "policy_loss", "graph_loss", "grad_norm",
            "sparse_grad_norm", "dense_grad_norm", "beta_grad_norm", "graph_grad_norm", "ppo_kl", "ppo_clip_fraction", "ppo_exact_kl", "ppo_kl_penalty",
            "mean_beta", "min_beta", "max_beta", "beta_values", "mean_num_edges", "mean_indegree", "expected_num_edges",
-           "graph_entropy", "population_hamming", "policy_entropy", "generator_updates", "graph_updates", "elapsed"]
+           "graph_entropy", "population_hamming", "policy_entropy", "generator_updates", "graph_updates", "elapsed", *POSTERIOR_FIELDS]
 
 
 def train(config):
@@ -32,6 +33,9 @@ def train(config):
     counter = EvaluationCounter(benchmark, config.budget, config.cache)
     out = output_directory(config, started_at)
     metadata = {**policy_metadata(policy, config), "graph_parameters": sum(p.numel() for p in distribution.parameters()),
+                "cross_training": config.resolved_cross_training,
+                "posterior_target": "p_old(sigma,G)*q_old(X|sigma,G)" if config.resolved_cross_training == "posterior" else None,
+                "posterior_coverage_convention": "final epoch training structures vs generation; joint requires BOTH permutation and DAG changed",
                 "started_at": started_at.isoformat(), "time_zone": "Asia/Saigon"}
     architecture = metadata["architecture_id"]
     run_config = {**config.to_dict(), "architecture": architecture, **metadata, "out": str(out),

@@ -7,6 +7,7 @@ from utils.olco_utils import make_policy
 from utils.estimators import RolloutBatch, ReinforceEstimator, PPOEstimator, graph_policy_loss
 from utils.rewards import RewardProcessor
 from utils.diagnostics import population_metrics
+from utils.posterior_relabeling import PosteriorChains, POSTERIOR_FIELDS
 
 
 def gradient_norm(parameters):
@@ -25,13 +26,19 @@ class OLCO(Abstract_EDA):
         self.processor = RewardProcessor(config.utility, config.baseline, reward=config.reward)
         self.generator_updates = self.graph_updates = 0
         self._rollout = None
+        self._behavior = self._frozen_distribution = None
 
     def sample_solutions(self, batch_size=None):
         config = self.config
         batch_size = config.batch_size if batch_size is None else batch_size
-        structures = self.distribution.sample(batch_size, self.device)
-        # Snapshot BEFORE generating rollouts; all PPO epochs retain these contexts.
+        source = self.distribution
+        if config.resolved_cross_training == "posterior":
+            source = self._frozen_distribution = copy.deepcopy(self.distribution).eval().requires_grad_(False)
+        structures = source.sample(batch_size, self.device)
+        # Freeze before generation; relabeled contexts always use this behavior.
         behavior = copy.deepcopy(self.policy).eval().requires_grad_(False)
+        if config.resolved_cross_training == "posterior":
+            self._behavior = behavior
         X = behavior.sample(structures)
         with torch.no_grad():
             old_distributions = behavior.action_logits(X, structures).log_softmax(-1).detach().clone()
@@ -43,6 +50,12 @@ class OLCO(Abstract_EDA):
     def updateDistribution(self, solutionList, scoreList):
         if self._rollout is None or solutionList is not self._rollout[0]:
             raise ValueError("Update requires the population from sample_solutions()")
+        try:
+            return self._update_population(scoreList)
+        finally:
+            self._rollout = self._behavior = self._frozen_distribution = None
+
+    def _update_population(self, scoreList):
         config = self.config
         X, structures, old_actions, old_distributions = self._rollout
         if config.adam_state == "reset":
@@ -52,6 +65,8 @@ class OLCO(Abstract_EDA):
         values, device = scoreList, self.device
         advantages = self.processor.advantages(values)
         batch = RolloutBatch(X, structures, advantages, old_actions, old_distributions)
+        chains = (PosteriorChains(X, structures, self._behavior, self._frozen_distribution)
+                  if config.resolved_cross_training == "posterior" else None)
         graph_loss = graph_policy_loss(self.distribution, structures, advantages, config)
         graph_norm = 0.0
         if self.graph_optimizer is not None:
@@ -65,6 +80,13 @@ class OLCO(Abstract_EDA):
         total_norm, updates = 0.0, 0
         epochs = config.ppo_epochs if config.optimizer == "ppo" else 1
         for _ in range(epochs):
+            if chains is not None:
+                train_structures = chains.step(config)
+                with torch.no_grad():
+                    old_all = self._behavior.action_logits(X, train_structures).log_softmax(-1)
+                    targets = X.gather(1, train_structures.permutation).long()
+                    old_actions = old_all.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+                batch = RolloutBatch(X, train_structures, advantages, old_actions, old_all)
             chunks = torch.randperm(len(X), device=device).split(config.ppo_minibatch_size) if config.optimizer == "ppo" else [torch.arange(len(X), device=device)]
             for indices in chunks:
                 result = self.estimator.estimate(self.policy, batch.select(indices), config)
@@ -80,8 +102,8 @@ class OLCO(Abstract_EDA):
         with torch.no_grad():
             final = self.estimator.estimate(self.policy, batch, config)
             metrics = population_metrics(self.policy, self.distribution, X, structures)
-        self._rollout = None
+        posterior = chains.diagnostics() if chains is not None else dict.fromkeys(POSTERIOR_FIELDS, 0.0)
         return {"policy_loss": final.loss.item(), "graph_loss": graph_loss.item(), "grad_norm": total_norm/updates,
                 **{name+"_grad_norm": value/updates for name, value in norms.items()}, "graph_grad_norm": graph_norm,
-                **final.diagnostics, **metrics,
+                **final.diagnostics, **metrics, **posterior,
                 "generator_updates": self.generator_updates, "graph_updates": self.graph_updates}

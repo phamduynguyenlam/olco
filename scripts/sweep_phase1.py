@@ -39,7 +39,10 @@ def commands(args,root):
             dense_hidden=args.dense_hidden,sparse_hidden=args.sparse_hidden,pervar_layers=args.pervar_layers,
             gamma_mode=args.gamma_mode,gamma_init=args.gamma_init,gamma_fixed=args.gamma_fixed,
             gamma_penalty=args.gamma_penalty,sparse_bound=args.sparse_bound,legacy_encoding=args.legacy_encoding,
-            utility=args.utility,baseline=args.baseline,reward=args.reward,device=args.device,diag_every=args.diag_every)
+            utility=args.utility,baseline=args.baseline,reward=args.reward,device=args.device,diag_every=args.diag_every,
+            cross_training=args.cross_training,posterior_perm_moves=args.posterior_perm_moves,
+            posterior_dag_moves=args.posterior_dag_moves,posterior_dag_block_size=args.posterior_dag_block_size,
+            posterior_global_moves=args.posterior_global_moves)
         config=Config(**{**config_fields,**ABLATIONS[ablation]})
         config.validate()
         name=run_directory_name(config)
@@ -82,6 +85,7 @@ def main():
     p.add_argument('--seeds',nargs='+',type=int,default=[0,1,2])
     p.add_argument('--optimizers',nargs='+',choices=['ppo','reinforce'],default=['ppo'])
     p.add_argument('--adam-state',choices=['reset','persistent'],default='reset')
+    p.add_argument('--cross-training',choices=['auto','none','posterior'],default='auto')
     p.add_argument('--ablations',nargs='+',choices=list(ABLATIONS),default=DEFAULT_ABLATIONS)
     p.add_argument('--graph-edge-probs',nargs='+',type=float,default=[.05])
     p.add_argument('--order-modes',nargs='+',choices=['random','fixed'],default=['random'])
@@ -89,7 +93,8 @@ def main():
     p.add_argument('--instance-path')
     for name,default in [('n',16),('epistasis',2),('instance-seed',123),('budget',1024),('batch-size',32),
                          ('hidden',64),('layers',2),('embedding-dim',16),('dense-hidden',20),('sparse-hidden',8),
-                         ('pervar-layers',2),('ppo-epochs',4),('ppo-minibatch-size',32),('diag-every',0)]:
+                         ('pervar-layers',2),('ppo-epochs',4),('ppo-minibatch-size',32),('diag-every',0),
+                         ('posterior-perm-moves',4),('posterior-dag-moves',2),('posterior-dag-block-size',64),('posterior-global-moves',1)]:
         p.add_argument('--'+name,type=int,default=default)
     for name,default in [('lr',.001),('graph-lr',.001),('graph-sparsity-coef',0.),('graph-entropy-coef',0.),
                          ('beta-penalty',0.),('beta-fixed',.1),('gamma-init',.5),('gamma-fixed',.5),

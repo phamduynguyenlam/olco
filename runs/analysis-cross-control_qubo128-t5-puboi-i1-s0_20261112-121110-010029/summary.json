@@ -1,0 +1,80 @@
+{
+  "config_differences": {
+    "started_at": [
+      "2026-11-12T01:47:12.369767+07:00",
+      "2026-11-11T16:22:55.192260+07:00"
+    ],
+    "posterior_target": [
+      null,
+      "p_old(sigma,G)*q_old(X|sigma,G)"
+    ],
+    "cross_training": [
+      "none",
+      "posterior"
+    ],
+    "out": [
+      "runs\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261112-014712-369767",
+      "runs\\olco-sweep_qubo128-t5-puboi_20261111-162252-909753\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-162252-916267"
+    ]
+  },
+  "comparison": [
+    {
+      "label": "No cross; KL=1",
+      "path": "runs\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261112-014712-369767",
+      "best": 638.0,
+      "final_population_mean": 425.3999938964844,
+      "last100_mean": 374.6360066223144,
+      "last100_std": 57.40685368116106,
+      "median_exact_kl": 0.014261033385992,
+      "max_exact_kl": 0.0239251237362623,
+      "median_clip_fraction": 0.1531250029802322,
+      "last100_entropy": 0.28250094294548034,
+      "last100_hamming": 0.27923263888888883,
+      "mean_best_over_FE": 598.026,
+      "first_final_best_fe": 5120,
+      "elapsed_seconds": 1856.579848500085
+    },
+    {
+      "label": "Posterior; KL=1",
+      "path": "runs\\olco-sweep_qubo128-t5-puboi_20261111-162252-909753\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-162252-916267",
+      "best": 748.0,
+      "final_population_mean": 555.6000366210938,
+      "last100_mean": 486.62400634765623,
+      "last100_std": 66.8411343972661,
+      "median_exact_kl": 0.01353777060285205,
+      "max_exact_kl": 0.0218720380216836,
+      "median_clip_fraction": 0.1359374970197677,
+      "last100_entropy": 0.2615381160378456,
+      "last100_hamming": 0.25771527777777775,
+      "mean_best_over_FE": 711.92,
+      "first_final_best_fe": 5930,
+      "elapsed_seconds": 4042.153770099976
+    },
+    {
+      "label": "No cross; KL=0.1",
+      "path": "runs\\olco-sweep_qubo128-t5-puboi_20261111-133401-021772\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-133401-025090",
+      "best": 780.0,
+      "final_population_mean": 598.6000366210938,
+      "last100_mean": 384.366007232666,
+      "last100_std": 91.26142225171587,
+      "median_exact_kl": 0.05816431716084475,
+      "max_exact_kl": 0.0771165415644645,
+      "median_clip_fraction": 0.4640625119209289,
+      "last100_entropy": 0.3481530833244324,
+      "last100_hamming": 0.35193402777777777,
+      "mean_best_over_FE": 702.862,
+      "first_final_best_fe": 9610,
+      "elapsed_seconds": 972.2757770000026
+    }
+  ],
+  "posterior_best_gain": 110,
+  "posterior_best_gain_percent": 17.24137931034482,
+  "posterior_late_mean_gain": 111.98799972534181,
+  "posterior_at_control_completion": {
+    "elapsed_limit_seconds": 1856.579848500085,
+    "fe": 4810,
+    "best": 742.0
+  },
+  "limitation": "One instance and one seed; posterior and generation contexts differ for conditional KL metrics. Wall times were recorded in separate sessions.",
+  "next_missing_cell": "posterior, rank, reset Adam, 50 epochs, KL=0.1"
+}

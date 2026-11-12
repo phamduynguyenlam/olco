@@ -58,8 +58,8 @@ def test_determinism_and_diagnostic_rng_isolation(tmp_path):
     config.diag_every,config.out=1,str(tmp_path/'b')
     b=train(config)
     assert a['best_solution']==b['best_solution']
-    left=pd.read_csv(tmp_path/'a'/'metrics.csv').drop(columns='elapsed')
-    right=pd.read_csv(tmp_path/'b'/'metrics.csv').drop(columns='elapsed')
+    left=pd.read_csv(tmp_path/'a'/'metrics.csv').drop(columns=['elapsed', 'relabel_time'])
+    right=pd.read_csv(tmp_path/'b'/'metrics.csv').drop(columns=['elapsed', 'relabel_time'])
     pd.testing.assert_frame_equal(left,right)
 
 

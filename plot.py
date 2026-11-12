@@ -73,7 +73,8 @@ def method(config):
     else:
         network = f"h{config['hidden']}L{config['layers']}e{config['embedding_dim']}"
     encoding = config.get('legacy_encoding','matched-v1') if architecture == 'pervar-legacy' else config.get('input_encoding','matched-v1')
-    return (f"{architecture}/{config['policy_mode']}/{gate_name}={gate}/graph={config['graph_mode']}/{config['optimizer']}"
+    cross = config.get('cross_training', 'none')
+    return (f"{architecture}/{config['policy_mode']}/{gate_name}={gate}/graph={config['graph_mode']}/{config['optimizer']}/cross={cross}"
             f" p={config['graph_edge_prob']} {config['order_mode']} {network} {encoding}")
 
 
@@ -82,7 +83,11 @@ def problem_group(config):
               'lr','graph_lr','grad_clip','ppo_epochs','ppo_minibatch_size','ppo_clip',
               'ppo_reduction','residual_bound','beta_penalty','graph_sparsity_coef','graph_entropy_coef','cache')
     newer = {'beta_init': .1, 'gamma_init': .5, 'gamma_fixed': .5, 'gamma_penalty': 0., 'sparse_bound': 2., 'ppo_kl_coef': 0., 'adam_state': 'persistent', 'reward': 'raw'}
-    return tuple(config[field] for field in fields) + tuple(config.get(field, default) for field, default in newer.items())
+    # MH settings must not aggregate distinct posterior protocols together.
+    posterior = tuple(config.get(k, default) if config.get('cross_training', 'none') == 'posterior' else 0
+                      for k, default in [('posterior_perm_moves',4), ('posterior_dag_moves',2),
+                                         ('posterior_dag_block_size',64), ('posterior_global_moves',1)])
+    return tuple(config[field] for field in fields) + tuple(config.get(field, default) for field, default in newer.items()) + posterior
 
 
 def curves(runs, table, x, y, out, prefix, bootstrap_samples):
@@ -139,6 +144,8 @@ def aggregate(inputs,out,bootstrap_samples=1000):
     metrics=['best','mean_reward','mean_beta','min_beta','max_beta','mean_gamma','min_gamma','max_gamma','dense_logit_std','sparse_logit_std',
              'sparse_correction_std','correction_to_dense_ratio','delta_graph','gamma_grad_norm','mean_num_edges','mean_indegree',
              'graph_entropy','population_hamming','policy_entropy','ppo_kl','ppo_clip_fraction','ppo_exact_kl','ppo_kl_penalty',
+             'posterior_perm_accept_rate','posterior_dag_accept_rate','posterior_global_accept_rate',
+             'perm_changed_fraction','dag_changed_fraction','joint_changed_fraction','dag_hamming','relabel_time',
              'sparse_grad_norm','dense_grad_norm','beta_grad_norm','graph_grad_norm','policy_loss','graph_loss']
     for index,(key,selected) in enumerate(sorted(groups.items())):
         prefix=f'{key[0]}-n{key[1]}-t{key[2]}-group{index}'

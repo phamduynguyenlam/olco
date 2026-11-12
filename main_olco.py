@@ -17,6 +17,11 @@ class Config:
     instance_seed: int = 123
     optimizer: str = "ppo"
     adam_state: str = "reset"
+    cross_training: str = "auto"
+    posterior_perm_moves: int = 4
+    posterior_dag_moves: int = 2
+    posterior_dag_block_size: int = 64
+    posterior_global_moves: int = 1
     policy_arch: str = "pervar-dag"
     policy_mode: str = "hybrid"
     dense_hidden: int = 20
@@ -70,6 +75,7 @@ class Config:
         choices = {"mode": ("train", "diagnose-structure"), "problem": ("qubo", "nk", "nk3"),
             "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce"),
             "adam_state": ("reset", "persistent"),
+            "cross_training": ("auto", "none", "posterior"),
             "policy_arch": ("shared-v1", "pervar-legacy", "pervar-dag"),
             "gamma_mode": ("learned", "fixed", "zero"), "legacy_encoding": ("matched-v1", "masked"),
             "policy_mode": ("hybrid", "sparse-only", "dense-only"), "graph_mode": ("fixed", "learned"),
@@ -80,8 +86,13 @@ class Config:
                 raise ValueError(f"{key} must be one of {options}")
         if self.reward == "rank" and self.utility != "raw":
             raise ValueError("--reward rank requires --utility raw; rank weights already replace the reward utility")
+        if self.resolved_cross_training == "posterior" and self.optimizer != "ppo":
+            raise ValueError("Posterior cross-training requires --optimizer ppo; use --cross-training none for REINFORCE")
+        for name in ("posterior_perm_moves", "posterior_dag_moves", "posterior_global_moves"):
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} must be nonnegative")
         for name in ("n", "hidden", "layers", "embedding_dim", "likelihood_chunk_size", "budget", "batch_size",
-                     "dense_hidden", "sparse_hidden", "pervar_layers", "ppo_epochs", "ppo_minibatch_size", "diag_samples", "diag_structures", "log_every", "save_every", "threads"):
+                     "dense_hidden", "sparse_hidden", "pervar_layers", "ppo_epochs", "ppo_minibatch_size", "posterior_dag_block_size", "diag_samples", "diag_structures", "log_every", "save_every", "threads"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be positive")
         for name in ("lr", "graph_lr", "residual_bound", "sparse_bound"):
@@ -118,11 +129,22 @@ class Config:
             raise ValueError("dense-only ignores graphs; use graph-mode fixed for this ablation")
         return self
 
+    @property
+    def resolved_cross_training(self):
+        if self.cross_training == "auto":
+            return "posterior" if self.policy_arch == "pervar-dag" and self.optimizer == "ppo" else "none"
+        return self.cross_training
+
     def to_dict(self):
-        return asdict(self)
+        return {**asdict(self), "cross_training": self.resolved_cross_training}
 
 
 HELP = {
+    "cross_training": "auto: posterior for pervar-dag PPO, none for legacy architectures/REINFORCE; or explicit none/posterior",
+    "posterior_perm_moves": "Adjacent permutation-swap MH proposals per solution per PPO epoch",
+    "posterior_dag_moves": "Prior-refresh DAG block MH proposals per solution per PPO epoch",
+    "posterior_dag_block_size": "Eligible edges refreshed in each DAG block (capped at n*(n-1)/2)",
+    "posterior_global_moves": "Joint structural-prior MH proposals per solution per PPO epoch",
     "reward": "raw (existing utility/baseline pipeline) or RL-EDA rank weights in [-1,1] without EMA",
     "adam_state": "Generator Adam state: reset per population (default), or persistent across populations",
     "policy_arch": "pervar-dag (PV-DAG v2 default), pervar-legacy, or shared-v1",
