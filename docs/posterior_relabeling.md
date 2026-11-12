@@ -96,3 +96,8 @@ space for n=3, each kernel's detailed balance and stationarity, composite
 stationarity, asymmetric-prior correction, context alignment, no extra FE,
 and preservation of the none baseline. No long benchmark is launched by tests.
 PPO remains a surrogate after parameters move away from the behavior policy.
+
+An independent `--cross-training prior` ablation is also available; it does not
+use these MH kernels or target the posterior. See [cli.md](cli.md) for the
+mode comparison, final-epoch normalized Kendall/coverage metrics and commands.
+The `posterior` implementation and its default selection are unchanged.

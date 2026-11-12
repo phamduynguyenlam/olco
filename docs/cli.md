@@ -4,8 +4,99 @@
 
 `--cross-training auto` resolves to `posterior` for `pervar-dag` with PPO, and
 `none` for `shared-v1`, `pervar-legacy`, or REINFORCE. Config/checkpoint files
-store the resolved mode. Explicit modes are `--cross-training posterior` and
-`--cross-training none`; posterior requires PPO.
+store the resolved mode. Explicit modes are `--cross-training posterior`,
+`--cross-training none` and `--cross-training prior`; posterior and prior require PPO.
+
+| Mode | Training permutation | Training DAG | Posterior-consistent |
+|---|---|---|---|
+| `none` | Generation permutation | Generation DAG | Yes |
+| `posterior` | Posterior MH | Posterior MH | Yes |
+| `prior` | Independent uniform | Frozen conditional DAG prior | No |
+
+`prior` requires `--order-mode random`. Each epoch independently calls the
+existing frozen structural-prior sampler for every evaluated solution. Both
+permutation and sparse DAG are redrawn, using graph probabilities frozen before
+the population update, even when the live graph prior is learned. There is no
+MH, likelihood-based selection, objective query, or additional optimizer step.
+The same evaluated X and fixed advantage weights are reused. Frozen old action
+distributions are recomputed under each new training context. Architecture,
+PPO clipping, exact old||new KL, rewards, Adam and the graph score update on
+generation structures retain their existing implementations.
+
+For **prior** mode, the selected-action ratio now uses the cached **generation**
+context denominator:
+
+```
+r(i,k) = q_current(x[i,j] | h_new[i,k]) / q_old(x[i,j] | h_generation[i,j])
+j = training_permutation[i,k]
+```
+
+Generation log probabilities are first mapped from generation step to natural
+variable IDs, then gathered into each new training permutation (and minibatch).
+The same frozen generation values are retained for every epoch. The exact KL
+still compares old and current **full categorical distributions on h_new**;
+it does not use generation distributions. Ratios therefore need not be one at
+the initial parameters, while training-context KL remains zero initially.
+`none` and `posterior` retain their training-context ratio denominators.
+
+Config/summary/checkpoints record `ppo_ratio_reference=generation` and
+`ppo_kl_reference=training` for new prior runs. Older checkpoints without these
+metadata fields are read as training-reference runs. Plots label the ratio
+reference separately to avoid averaging the old and new prior variants.
+`ppo_kl` remains the selected-action **ratio proxy**, not a valid categorical
+KL for a cross-context ratio; use `ppo_exact_kl` for conditional distribution
+drift. This change removes tiny reassigned-context denominators, but generation
+probabilities can still be small for rare sampled actions; it is not a general
+guarantee against nonfinite gradients. The nonfinite guard remains enabled.
+
+This is a heuristic off-joint-distribution ablation. The cross-context action ratio
+does not correct the mismatch between generation and independently assigned
+latent structures. No importance weights are introduced. It resembles RL-EDA's
+independent random-order training, while retaining OLCO's learning objective
+and sparse masks rather than RL-EDA's default full causal masks. MH flags are
+ignored in prior mode. The default algorithm remains posterior.
+
+All modes record final-epoch training structure metrics relative to generation:
+
+| Metric | Definition |
+|---|---|
+| `train_perm_changed_fraction` | Fraction whose permutation differs |
+| `train_dag_changed_fraction` | Fraction whose directed adjacency differs |
+| `train_joint_changed_fraction` | Fraction where BOTH differ (AND) |
+| `train_perm_kendall_distance` | Mean inversions / binom(n,2), normalized to [0,1]; zero at n=1 |
+| `train_dag_hamming` | Mean number of differing directed adjacency entries |
+
+These describe the last epoch, not an average over epochs or an epoch trace.
+Kendall is computed in the same natural-variable index system for both orders;
+each inverted pair changes two entries of the precedence mask. A reversal
+changes two DAG adjacency entries. No additional random draws are used for
+these diagnostics. With none, every training-structure distance is zero.
+
+Existing columns remain available. Prior mode uses legacy coverage fields as
+aliases of the corresponding training metrics, and marks MH acceptance rates
+and `relabel_time` as NA in terminal/metrics.txt, empty in CSV and null in JSON.
+`relabel_time` measures MH work only; total elapsed includes prior resampling.
+Config, summary and checkpoints identify the resolved mode and its consistency;
+new prior runs have `olco-pervar-dag-prior_...` names. Existing none/posterior
+naming and random sampling behavior are preserved.
+
+Example: QUBO128, type 5, PUBOi instance 1, seed 0, rank, 50 epochs, KL=1:
+
+```powershell
+python run.py `
+  --problem qubo --n 128 --epistasis 5 `
+  --instance-source rl-eda --instance 1 --seed 0 `
+  --policy-arch pervar-dag --policy-mode hybrid `
+  --dense-hidden 20 --sparse-hidden 8 --pervar-layers 2 `
+  --graph-mode fixed --graph-edge-prob 0.05 --order-mode random `
+  --optimizer ppo --cross-training prior `
+  --reward rank --baseline none --adam-state reset `
+  --budget 10000 --batch-size 10 `
+  --ppo-epochs 50 --ppo-minibatch-size 10 `
+  --ppo-kl-coef 1 --lr 0.001 --device cuda:0
+```
+
+The sweep entry point accepts the same `--cross-training prior` option.
 
 Posterior proposals per solution **before each PPO epoch**:
 

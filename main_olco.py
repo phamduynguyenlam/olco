@@ -75,7 +75,7 @@ class Config:
         choices = {"mode": ("train", "diagnose-structure"), "problem": ("qubo", "nk", "nk3"),
             "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce"),
             "adam_state": ("reset", "persistent"),
-            "cross_training": ("auto", "none", "posterior"),
+            "cross_training": ("auto", "none", "posterior", "prior"),
             "policy_arch": ("shared-v1", "pervar-legacy", "pervar-dag"),
             "gamma_mode": ("learned", "fixed", "zero"), "legacy_encoding": ("matched-v1", "masked"),
             "policy_mode": ("hybrid", "sparse-only", "dense-only"), "graph_mode": ("fixed", "learned"),
@@ -88,6 +88,11 @@ class Config:
             raise ValueError("--reward rank requires --utility raw; rank weights already replace the reward utility")
         if self.resolved_cross_training == "posterior" and self.optimizer != "ppo":
             raise ValueError("Posterior cross-training requires --optimizer ppo; use --cross-training none for REINFORCE")
+        if self.resolved_cross_training == "prior":
+            if self.optimizer != "ppo":
+                raise ValueError("Prior cross-training requires --optimizer ppo")
+            if self.order_mode != "random":
+                raise ValueError("Prior cross-training requires --order-mode random for uniform training permutations")
         for name in ("posterior_perm_moves", "posterior_dag_moves", "posterior_global_moves"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must be nonnegative")
@@ -140,7 +145,7 @@ class Config:
 
 
 HELP = {
-    "cross_training": "auto: posterior for pervar-dag PPO, none for legacy architectures/REINFORCE; or explicit none/posterior",
+    "cross_training": "auto: posterior for pervar-dag PPO, none for legacy architectures/REINFORCE; or explicit none/posterior/prior (prior is a heuristic ablation)",
     "posterior_perm_moves": "Adjacent permutation-swap MH proposals per solution per PPO epoch",
     "posterior_dag_moves": "Prior-refresh DAG block MH proposals per solution per PPO epoch",
     "posterior_dag_block_size": "Eligible edges refreshed in each DAG block (capped at n*(n-1)/2)",

@@ -1,0 +1,61 @@
+{
+  "paper": {
+    "source": "C:\\Users\\dauma\\Documents\\HUST\\Research\\paper\\24497_Black_Box_Combinatorial_.pdf",
+    "figure": "2b",
+    "pdf_page": 8,
+    "definition": "Mean Hamming distance from population individuals to best solution found in trajectory",
+    "problem": "NK n=256 K=4",
+    "aggregation": "100 independent optimization runs",
+    "estimates": [
+      {
+        "fe": 2000,
+        "hamming_to_best_bits_range": [
+          110,
+          120
+        ]
+      },
+      {
+        "fe": 4000,
+        "hamming_to_best_bits_range": [
+          70,
+          85
+        ]
+      },
+      {
+        "fe": 6000,
+        "hamming_to_best_bits_range": [
+          15,
+          25
+        ]
+      },
+      {
+        "fe": 10000,
+        "hamming_to_best_bits_range": [
+          0,
+          2
+        ]
+      }
+    ],
+    "precision": "Visual approximate ranges, not digitized or tabulated data"
+  },
+  "rl_dag": {
+    "checkpoint_fe": 10000,
+    "best_score": 914,
+    "n": 128,
+    "samples": 1024,
+    "sampling_seed": 12345,
+    "mean_hamming_to_saved_best_bits": 1.1787109375,
+    "normalized_hamming_to_best": 0.00920867919921875,
+    "sampling_standard_error_bits": 0.017321342993165196,
+    "sampling_ci95_bits": [
+      1.1447611052333961,
+      1.2126607697666039
+    ],
+    "pairwise_hamming": 0.004152105933643346,
+    "unique_solutions": 107,
+    "exact_saved_best_fraction": 0.0341796875,
+    "objective_evaluations": 0,
+    "optimizer_updates": 0
+  },
+  "warning": "Different problems, dimensions and run aggregation; final frozen-policy probe is not a reconstruction of the historical trajectory."
+}

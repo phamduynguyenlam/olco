@@ -8,6 +8,7 @@ from utils.estimators import RolloutBatch, ReinforceEstimator, PPOEstimator, gra
 from utils.rewards import RewardProcessor
 from utils.diagnostics import population_metrics
 from utils.posterior_relabeling import PosteriorChains, POSTERIOR_FIELDS
+from utils.training_structures import training_structure_diagnostics
 
 
 def gradient_norm(parameters):
@@ -32,12 +33,12 @@ class OLCO(Abstract_EDA):
         config = self.config
         batch_size = config.batch_size if batch_size is None else batch_size
         source = self.distribution
-        if config.resolved_cross_training == "posterior":
+        if config.resolved_cross_training in ("posterior", "prior"):
             source = self._frozen_distribution = copy.deepcopy(self.distribution).eval().requires_grad_(False)
         structures = source.sample(batch_size, self.device)
         # Freeze before generation; relabeled contexts always use this behavior.
         behavior = copy.deepcopy(self.policy).eval().requires_grad_(False)
-        if config.resolved_cross_training == "posterior":
+        if config.resolved_cross_training in ("posterior", "prior"):
             self._behavior = behavior
         X = behavior.sample(structures)
         with torch.no_grad():
@@ -58,6 +59,10 @@ class OLCO(Abstract_EDA):
     def _update_population(self, scoreList):
         config = self.config
         X, structures, old_actions, old_distributions = self._rollout
+        # Cached selected-action probabilities are in generation order. Convert
+        # to natural variable IDs once, then gather in each training order.
+        generation_by_variable = (old_actions.gather(1, structures.permutation.argsort(1))
+                                  if config.resolved_cross_training == "prior" else None)
         if config.adam_state == "reset":
             # Retain policy weights; start fresh moments/step once per population,
             # then share this optimizer across every epoch and minibatch.
@@ -80,12 +85,17 @@ class OLCO(Abstract_EDA):
         total_norm, updates = 0.0, 0
         epochs = config.ppo_epochs if config.optimizer == "ppo" else 1
         for _ in range(epochs):
-            if chains is not None:
-                train_structures = chains.step(config)
+            if chains is not None or config.resolved_cross_training == "prior":
+                # prior is an intentionally off-joint-distribution ablation:
+                # every epoch draws independently, without MH or reweighting.
+                train_structures = (chains.step(config) if chains is not None
+                                    else self._frozen_distribution.sample(len(X), device))
                 with torch.no_grad():
                     old_all = self._behavior.action_logits(X, train_structures).log_softmax(-1)
                     targets = X.gather(1, train_structures.permutation).long()
-                    old_actions = old_all.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+                    old_actions = (generation_by_variable.gather(1, train_structures.permutation)
+                                   if generation_by_variable is not None
+                                   else old_all.gather(-1, targets.unsqueeze(-1)).squeeze(-1))
                 batch = RolloutBatch(X, train_structures, advantages, old_actions, old_all)
             chunks = torch.randperm(len(X), device=device).split(config.ppo_minibatch_size) if config.optimizer == "ppo" else [torch.arange(len(X), device=device)]
             for indices in chunks:
@@ -103,7 +113,15 @@ class OLCO(Abstract_EDA):
             final = self.estimator.estimate(self.policy, batch, config)
             metrics = population_metrics(self.policy, self.distribution, X, structures)
         posterior = chains.diagnostics() if chains is not None else dict.fromkeys(POSTERIOR_FIELDS, 0.0)
+        training = training_structure_diagnostics(structures, batch.structures)
+        if config.resolved_cross_training == "prior":
+            # Keep the legacy columns, but MH statistics are not applicable.
+            posterior = dict.fromkeys(POSTERIOR_FIELDS, None)
+            posterior.update(perm_changed_fraction=training["train_perm_changed_fraction"],
+                             dag_changed_fraction=training["train_dag_changed_fraction"],
+                             joint_changed_fraction=training["train_joint_changed_fraction"],
+                             dag_hamming=training["train_dag_hamming"])
         return {"policy_loss": final.loss.item(), "graph_loss": graph_loss.item(), "grad_norm": total_norm/updates,
                 **{name+"_grad_norm": value/updates for name, value in norms.items()}, "graph_grad_norm": graph_norm,
-                **final.diagnostics, **metrics, **posterior,
+                **final.diagnostics, **metrics, **posterior, **training,
                 "generator_updates": self.generator_updates, "graph_updates": self.graph_updates}

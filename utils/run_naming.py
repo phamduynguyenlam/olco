@@ -40,6 +40,8 @@ def problem_label(problem, n, epistasis, source, instance=None, seed=None):
 
 def run_directory_name(config, started_at=None):
     algorithm = "olco-" + config.policy_arch
+    if getattr(config, "resolved_cross_training", "none") == "prior":
+        algorithm += "-prior"
     if config.policy_mode != "hybrid":
         algorithm += "-" + config.policy_mode
     if config.graph_mode == "learned":

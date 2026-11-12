@@ -85,7 +85,7 @@ def main():
     p.add_argument('--seeds',nargs='+',type=int,default=[0,1,2])
     p.add_argument('--optimizers',nargs='+',choices=['ppo','reinforce'],default=['ppo'])
     p.add_argument('--adam-state',choices=['reset','persistent'],default='reset')
-    p.add_argument('--cross-training',choices=['auto','none','posterior'],default='auto')
+    p.add_argument('--cross-training',choices=['auto','none','posterior','prior'],default='auto')
     p.add_argument('--ablations',nargs='+',choices=list(ABLATIONS),default=DEFAULT_ABLATIONS)
     p.add_argument('--graph-edge-probs',nargs='+',type=float,default=[.05])
     p.add_argument('--order-modes',nargs='+',choices=['random','fixed'],default=['random'])

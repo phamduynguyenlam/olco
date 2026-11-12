@@ -14,6 +14,10 @@ def config_log_values(config, out):
         values["adam_state"] = config["adam_state"]
     if "cross_training" in config:
         values["cross_training"] = config["cross_training"]
+    if "ppo_ratio_reference" in config:
+        values["ratio_reference"] = config["ppo_ratio_reference"]
+    if "cross_training_posterior_consistent" in config:
+        values["posterior_consistent"] = config["cross_training_posterior_consistent"]
     if "reward" in config:
         values["reward"] = config["reward"]
         values["baseline"] = config.get("effective_baseline", config.get("baseline"))
@@ -41,8 +45,11 @@ def train_log_values(row, gate_name=None):
     fields = ("fe", "objective_evaluations", "best", "mean_reward", "policy_loss", "loss", "graph_loss", "grad_norm",
               "mean_"+gate_name, "mean_num_edges", "population_hamming", "ppo_kl", "ppo_exact_kl", "ppo_kl_penalty",
               "posterior_perm_accept_rate", "posterior_dag_accept_rate", "posterior_global_accept_rate",
-              "perm_changed_fraction", "dag_changed_fraction", "joint_changed_fraction", "dag_hamming", "relabel_time", "duplicate_rate", "elapsed")
-    return {key: row[key] for key in fields if key in row}
+              "perm_changed_fraction", "dag_changed_fraction", "joint_changed_fraction", "dag_hamming", "relabel_time",
+              "train_perm_changed_fraction", "train_dag_changed_fraction", "train_joint_changed_fraction",
+              "train_perm_kendall_distance", "train_dag_hamming", "duplicate_rate", "elapsed")
+    return {key: ("NA" if row[key] is None and (key.startswith("posterior_") or key == "relabel_time") else row[key])
+            for key in fields if key in row}
 
 
 def done_log_values(summary):

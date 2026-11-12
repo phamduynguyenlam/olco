@@ -12,6 +12,26 @@ on the generation structures. `shared-v1`, `pervar-legacy`, and REINFORCE defaul
 to no cross-training; use `--cross-training posterior` explicitly to opt in to
 posterior PPO on a legacy architecture. MH adds likelihood work, not objective FE.
 
+`--cross-training prior` is an independent structural-prior ablation: each PPO
+epoch draws a new uniform permutation and a new sparse DAG from the population's
+frozen prior, then recomputes behavior action probabilities on those contexts.
+The ratio denominator uses cached generation-context selected-action
+probabilities, aligned by variable into the new permutation. The KL reference
+is recomputed on the new training contexts.
+It requires PPO and `--order-mode random`. `auto` still resolves to posterior.
+
+| Mode | Training permutation | Training DAG | Posterior-consistent |
+|---|---|---|---|
+| `none` | Generation permutation | Generation DAG | Yes |
+| `posterior` | Posterior MH | Posterior MH | Yes |
+| `prior` | Independent uniform | Frozen conditional DAG prior | No |
+
+Prior mode is intentionally off the generation joint distribution. Its
+cross-context action ratio does not correct that mismatch; no joint importance weights
+are added. It resembles RL-EDA's independent random-order training while
+retaining OLCO's PPO objective and sparse DAGs, rather than RL-EDA's default
+full causal masks. See [docs/cli.md](docs/cli.md) for metrics and a command.
+
 PPO includes exact conditional KL regularization with `--ppo-kl-coef 1.0`:
 `loss = PPO_loss + 1.0 * mean_context KL(q_old || q_current)` (plus any explicitly
 configured gate penalty). The frozen old policy and current policy use the same

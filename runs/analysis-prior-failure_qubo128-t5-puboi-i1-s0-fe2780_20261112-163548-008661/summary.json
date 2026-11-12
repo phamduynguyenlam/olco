@@ -1,0 +1,81 @@
+{
+  "analysis_cutoff_fe": 2780,
+  "last_successful_csv_fe": 2830,
+  "no_summary_file": true,
+  "comparison": [
+    {
+      "label": "Prior, rank, KL=1, 50 epochs",
+      "path": "runs\\olco-pervar-dag-prior_qubo128-t5-puboi-i1-s0_20261112-162320-473664",
+      "fe": 2780,
+      "best": 742.0,
+      "mean_reward": 369.6000061035156,
+      "last50_population_mean": 415.44400665283206,
+      "first_current_best_fe": 1470,
+      "elapsed": 210.8994562000007
+    },
+    {
+      "label": "Posterior, rank, KL=1, 50 epochs",
+      "path": "runs\\olco-sweep_qubo128-t5-puboi_20261111-162252-909753\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-162252-916267",
+      "fe": 2780,
+      "best": 714.0,
+      "mean_reward": 311.8000183105469,
+      "last50_population_mean": 486.58000610351564,
+      "first_current_best_fe": 2450,
+      "elapsed": 878.3888923999621
+    },
+    {
+      "label": "None, rank, KL=1, 50 epochs",
+      "path": "runs\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261112-014712-369767",
+      "fe": 2780,
+      "best": 586.0,
+      "mean_reward": 407.8000183105469,
+      "last50_population_mean": 373.9400051879883,
+      "first_current_best_fe": 2470,
+      "elapsed": 484.7603316000896
+    },
+    {
+      "label": "None, rank, KL=0.1, 50 epochs",
+      "path": "runs\\olco-sweep_qubo128-t5-puboi_20261111-133401-021772\\olco-pervar-dag_qubo128-t5-puboi-i1-s0_20261111-133401-025090",
+      "fe": 2780,
+      "best": 728.0,
+      "mean_reward": 256.20001220703125,
+      "last50_population_mean": 368.6720031738281,
+      "first_current_best_fe": 2230,
+      "elapsed": 247.0254294000333
+    },
+    {
+      "label": "None, raw, KL=0, 4 epochs",
+      "path": "runs\\pvdag-main",
+      "fe": 2780,
+      "best": 752.0,
+      "mean_reward": 700.6000366210938,
+      "last50_population_mean": 688.9080102539062,
+      "first_current_best_fe": 2690,
+      "elapsed": 274.8732295000227
+    }
+  ],
+  "gradient_thresholds": {
+    "10": {
+      "count": 94,
+      "first_fe": 1590
+    },
+    "1000": {
+      "count": 74,
+      "first_fe": 1840
+    },
+    "1000000": {
+      "count": 50,
+      "first_fe": 2080
+    },
+    "10000000000": {
+      "count": 23,
+      "first_fe": 2080
+    }
+  },
+  "first_current_best_fe": 1470,
+  "latest_grad_norm": 579036549785.1998,
+  "max_grad_norm": 1.78507477498093e+16,
+  "median_normalized_kendall": 0.5001045763492584,
+  "latest_exact_kl": 0.1909075826406479,
+  "latest_proxy_kl": 16149.8232421875
+}

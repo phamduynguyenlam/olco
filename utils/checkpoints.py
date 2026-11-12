@@ -34,5 +34,8 @@ def load_checkpoint(path, device="cpu"):
     policy.load_state_dict(payload["policy"], strict=True)
     distribution.load_state_dict(payload["graph_prior"], strict=True)
     payload["structural_distribution"], payload["resolved_config"] = distribution, config
+    # Historical prior experiments used training-context denominators too.
+    payload.setdefault("ppo_ratio_reference", "training")
+    payload.setdefault("ppo_kl_reference", "training")
     payload["policy_metadata"] = policy_metadata(policy, config)
     return policy, payload

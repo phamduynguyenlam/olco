@@ -74,7 +74,8 @@ def method(config):
         network = f"h{config['hidden']}L{config['layers']}e{config['embedding_dim']}"
     encoding = config.get('legacy_encoding','matched-v1') if architecture == 'pervar-legacy' else config.get('input_encoding','matched-v1')
     cross = config.get('cross_training', 'none')
-    return (f"{architecture}/{config['policy_mode']}/{gate_name}={gate}/graph={config['graph_mode']}/{config['optimizer']}/cross={cross}"
+    ratio = config.get('ppo_ratio_reference', 'training')
+    return (f"{architecture}/{config['policy_mode']}/{gate_name}={gate}/graph={config['graph_mode']}/{config['optimizer']}/cross={cross}/ratio={ratio}"
             f" p={config['graph_edge_prob']} {config['order_mode']} {network} {encoding}")
 
 

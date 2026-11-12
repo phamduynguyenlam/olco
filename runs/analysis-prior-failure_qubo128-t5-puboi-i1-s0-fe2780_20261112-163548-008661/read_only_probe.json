@@ -1,0 +1,14 @@
+{
+  "checkpoint_fe": 2800,
+  "seed": 12345,
+  "solutions": 10,
+  "independent_structure_batches": 10,
+  "objective_evaluations": 0,
+  "optimizer_updates": 0,
+  "generation_selected_logp_min": -0.6398900747299194,
+  "independent_selected_logp_min": -76.28327941894531,
+  "independent_fraction_logp_below_minus20": 0.21132811903953552,
+  "independent_fraction_logp_below_minus40": 0.1560937464237213,
+  "checkpoint_policy_finite": true,
+  "checkpoint_adam_finite": true
+}
