@@ -1,0 +1,70 @@
+problem: "qubo"
+n: 64
+epistasis: 0
+instance: "1"
+instance_source: "rl-eda"
+instance_path: null
+instance_seed: 123
+budget: 10000
+batch_size: 10
+top_k: 16
+actor_hidden: 20
+actor_layers: 2
+actor_epochs: 10
+actor_lr: 0.001
+ppo_clip: 0.2
+ppo_kl_coef: 1.0
+rank_coef: 0.5
+critic_lr: 0.001
+critic_steps: 4
+buffer_size: 64
+critic_min_buffer: 4
+critic_batch_size: 16
+target_tau: 0.01
+grad_clip: 10.0
+cache: false
+seed: 0
+device: "cuda"
+threads: 1
+log_every: 1
+save_every: 10
+out: "runs\\bellman-rank-ac_qubo64-t0-puboi-i1-s0_20261113-221619-094466"
+algorithm: "bellman-rank-ac"
+checkpoint_version: 1
+started_at: "2026-11-13T22:16:19.094466+07:00"
+time_zone: "Asia/Saigon"
+resolved_device: "cuda"
+instance_id: "puboi_evo_n_64_t_0_i_1"
+instance_metadata:
+  convention: "-(2x-1)^T Q (2x-1)"
+  puboi_metadata:
+    type: "puboi"
+    date: "18:11:57 01/10/24 CET"
+    generator: "a"
+    author: "a"
+    seed: 0
+    n: 64
+    size: [16, 48]
+    degree: [1.0, 1.0]
+    m: 101
+    factor: 1.0
+    p_function: [0.25, 0.25, 0.25, 0.25]
+    typeWeight: 0
+    shift: true
+    objective: "min"
+    bound: -362
+  source_url: "https://github.com/GoudetOlivier/RL-EDA/blob/eabe59991cc974290e03cbdbcb69e6f4a17ba2f0/source_code/instances/QUBO/puboi_evo_n_64_t_0_i_1.json"
+  upstream_commit: "eabe59991cc974290e03cbdbcb69e6f4a17ba2f0"
+  source_sha256: "0b8433deec50b3fa48f07d39487cba01285ae09754ced0ace3d9419d9a42236e"
+  source_git_blob_sha1: "a0c7747de7ece0024ab1141fa4e0f32fe34d611d"
+  source: "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\instances\\QUBO\\puboi_evo_n_64_t_0_i_1.txt"
+  sha256: "d8c773567a47d306ad6298ed5279e60b6d845d2d63ee7604ad48be3115a92baa"
+initial_batch_size: 10
+normalization: "b0=initial max; s0=max(initial population std,1), fixed"
+budget_convention: "attempted queries, including duplicates and cache hits"
+actor_objective: "conditional per-bit PPO surrogate, not exact batch importance sampling"
+actor_parameters: 277824
+critic_parameters: 10497
+b0: 64.0
+s0: 23.36236289419373
+horizon: 9990

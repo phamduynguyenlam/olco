@@ -18,7 +18,7 @@ dev = ["pytest"]
 py-modules = ["main_olco", "run", "trainer", "policy", "latents", "estimators", "rewards", "diagnostics", "plot"]
 
 [tool.setuptools.packages.find]
-include = ["eda_strategies*", "environment*", "utils*", "benchmarks*"]
+include = ["eda_strategies*", "environment*", "utils*", "benchmarks*", "bellman_batch*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
