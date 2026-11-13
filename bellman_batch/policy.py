@@ -20,9 +20,9 @@ class VariableLinear(nn.Module):
 
 
 class Actor(nn.Module):
-    def __init__(self, n, hidden=20, layers=2):
+    def __init__(self, n, hidden=20, layers=2, state_dim=None):
         super().__init__()
-        self.n, self.state_dim = n, 2 * n + 2
+        self.n, self.state_dim = n, 2 * n + 2 if state_dim is None else state_dim
         widths = [n + self.state_dim] + [hidden] * layers + [1]
         self.layers = nn.ModuleList(VariableLinear(n, a, b) for a, b in zip(widths[:-1], widths[1:]))
 

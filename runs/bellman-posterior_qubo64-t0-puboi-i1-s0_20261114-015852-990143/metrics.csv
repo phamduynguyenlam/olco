@@ -1,0 +1,3 @@
+fe,queries,objective_evaluations,unique_solutions,duplicates,duplicate_rate,step,phase,best,mean_reward,proposal_filtered,proposal_attempts,fallback_samples,virtual_batches,posterior_rank,loss,anchor_nll,teacher_nll,gamma,optimizer_steps,teacher_copies,trajectory_restarts,elapsed
+10,10,10,10,0,0.0,0,init,46.0,6.0,0,0,0,0,10,0.0,0.0,0.0,0.95,0,0,0,0.12117170001147315
+20,20,20,20,0,0.0,1,real+virtual,52.0,3.799999952316284,0,10,0,2,20,43.972469329833984,43.73432922363281,43.98500061035156,0.95,1,0,1,0.8060541999875568

@@ -143,3 +143,115 @@ no oracle calls during epochs, logging/checkpoints and reward telescoping.
 Large-instance optimization quality and speed versus RL-EDA are not established.
 Top-K maintenance currently sorts the distinct archive per state, and actor
 sampling is sequential over bits. These are candidates for later profiling.
+
+## Posterior distribution mode (separate entry point)
+
+The baseline command above remains rank/PPO actor-critic. The new posterior mode
+does not use ranks, conditional PPO ratios, a scalar critic, or remaining FE as a
+Bellman terminal condition:
+
+```powershell
+python -m bellman_batch.run_posterior --problem qubo --n 5 --instance-source generated --instance 1 --seed 0 --budget 23 --batch-size 10 --gamma 0.9 --teacher-samples 2 --teacher-every 20 --device cpu
+```
+
+PUBOi example (not a claim of tuned hyperparameters or large-scale performance):
+
+```powershell
+python -m bellman_batch.run_posterior --problem qubo --n 64 --epistasis 0 --instance-source rl-eda --instance 1 --seed 0 --budget 10000 --batch-size 10 --gamma 0.9 --teacher-samples 2 --teacher-every 20 --uniform-prob 0.1 --proposal-limit 100 --device cuda:0
+```
+
+Use `python -m bellman_batch.run_posterior --help` for its independent config.
+This initial version supports only binary QUBO, n>=4, budget>=10. Initialization
+is ten **distinct** uniform real queries. Gamma stays fixed for each run.
+
+**Inference and tie breaking.** With s=2x-1, features are
+`psi(x)=[sqrt(d), sqrt(2)*s_i*s_j for i<j]` and eta~N(0,I).
+The Gaussian prior matches the generated Gaussian spin QUBO distribution in
+exact arithmetic; for PUBOi it is an algorithm-chosen prior. Inference only
+receives d and evaluated (x,y) pairs, never Q or instance coefficients. Float64
+incremental conditioning stores orthonormal rows U and mean m, with two-pass
+reorthogonalization. Samples are `m+z-U.T@(U@z)`. Dependent observations are
+checked with `posterior_atol + posterior_rtol*abs(y)` (defaults .01 and 2e-5)
+to accommodate float32 oracle arithmetic. Larger inconsistencies raise an error.
+All incumbent choices, true or virtual, maximize fitness then choose the
+lexicographically smallest bitstring. The verifier uses the same convention.
+This matters for the x versus 1-x symmetry.
+
+**Posterior q versus real querying.** q is a distribution on all bitstrings,
+including evaluated solutions. A small learned set encoder takes the whole
+distinct archive, mean/max pools pair embeddings, and appends incumbent bits,
+incumbent score in archive-scaled units, log archive size, and gamma. Compressing
+an archive into this vector is a neural approximation, not sufficient-statistic
+Gaussian inference. Actor's configurable state_dim leaves its baseline default
+unchanged. Fixed bit orders make log q the exact sum of selected-bit log
+probabilities under this autoregressive model. When the archive contains the
+entire domain, q is explicitly the tie-broken incumbent delta distribution.
+
+The real-query policy uses student q as a proposal, filters archive and in-batch
+duplicates before evaluating, and takes a uniform-unseen branch with probability
+uniform_prob. After at most proposal_limit attempts, remaining slots are filled
+uniformly from unseen points. This filtered policy is NOT q and is NOT the
+uniform continuation mu. Proposals and rejections consume zero real FE; only
+accepted distinct oracle queries go through EvaluationCounter, in one call per
+batch. Uniform unseen subsets are sampled without enumerating 2^d vectors.
+
+**Virtual backup.** Before each real online batch, train on two student contexts:
+the current real archive, and a state on a running virtual trajectory. For the
+real-root transition draw one eta from its posterior and score the entire
+uniform unseen virtual batch with that same eta. At the start of a trajectory,
+draw one posterior function and retain it for every successive virtual batch.
+Restart the trajectory from the current real archive with probability 1-gamma,
+or after domain exhaustion. Restarting is data selection, not Bellman termination.
+Only real observations update the inference posterior; virtual scores never
+enter the true archive, counter, or inference observations.
+
+For each context D, materialize K frozen teacher samples from D+ before the one
+Adam step. Student receives D in BOTH terms of
+
+    -(1-gamma)*log q_student(incumbent(D)|D)
+    - gamma/K * sum_j log q_student(z_j|D), z_j ~ q_teacher(.|D+).
+
+The implementation averages the losses of the real-root and trajectory contexts.
+Constants in forward KL(M||q) are omitted. Full-domain successor samples are
+exact incumbent deltas. Teacher is hard-copied from student every 20 optimizer
+steps by default, never differentiated. Gamma is not set to zero on the last
+real FE batch. Only domain exhaustion is a distributional boundary. The true
+loop terminates with reason=budget_exhausted or domain_exhausted; a final batch
+may be smaller than ten.
+
+Outputs use `bellman-posterior_...` automatic names. CONFIG identifies real and
+virtual branches; per-batch CSV/TXT include filtered proposals, fallback fills,
+virtual batch count, posterior rank, anchor/teacher joint NLL, gamma and teacher
+copies. Checkpoints store student, teacher, optimizer, real archive, posterior
+U/mean, virtual trajectory and its fixed eta, counters and RNG. A resume CLI is
+not implemented. Baseline and posterior checkpoint formats are distinct.
+
+**Exact finite-prior verification:**
+
+```powershell
+python -m bellman_batch.verify_posterior --gammas 0 0.5 0.9 0.99 1
+```
+
+The independent verifier uses three finite-prior, three-bit QUBO functions that
+agree on the initial observation but have three different tie-broken optima.
+p_D is aggregated directly from the filtered function posterior. q_gamma is
+computed by Bellman recursion over full archives with the deterministic
+lexicographic-next-unseen query rule, independently checked against forward
+geometric stopping along each function's query trajectory. This is a disclosed
+verifier query rule, distinct from the uniform batch continuation of the neural
+trainer. It checks TV <= 1-E[gamma^T_star]. Results for gamma=0,.5,.9,.99,1:
+TV=1,.5,.14235,.01537035,0; bounds=1,.69375,.18235,.01937035,0.
+
+Tests also verify Gaussian sample consistency, complement dependence, terminal
+delta/tie rules, joint likelihood normalization, frozen teacher target loss,
+fixed-function virtual trajectories, bounded fallback, distinct true queries,
+zero virtual FE, and nonterminal gamma at real budget exhaustion. A Gaussian
+CLI CPU smoke with n=5,budget=23 verifies initialization, partial batch, and logs.
+Tabular checks validate the finite-prior Bellman target; neural results at fixed
+gamma remain empirical approximations and have no search-performance guarantee.
+
+The posterior basis costs O(r*p) storage for p=1+d(d-1)/2 and rank r; observation
+updates/projections can be expensive at large d. The basis, model and virtual
+simulation are not constant-cost substitutes for RL-EDA. No large-run timing or
+optimization quality claim is made. Fit/check tolerances acknowledge oracle
+roundoff; posterior samples reproduce observations within that tolerance.
