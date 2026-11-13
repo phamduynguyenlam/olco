@@ -1,0 +1,14 @@
+{
+  "1": {
+    "off": "runs\\olco-pervar-dag-prior_qubo128-t5-puboi-i1-s0_20261113-011503-259482",
+    "original": "runs\\olco-pervar-dag-prior_qubo128-t5-puboi-i1-s0_20261112-202025-915407",
+    "snapshot_fe": 8000,
+    "off_has_summary": false
+  },
+  "2": {
+    "off": "runs\\olco-pervar-dag-prior_qubo128-t5-puboi-i2-s0_20261113-142707-104561",
+    "original": "runs\\olco-pervar-dag-prior_qubo128-t5-puboi-i2-s0_20261112-221342-670366",
+    "snapshot_fe": 4250,
+    "off_has_summary": false
+  }
+}

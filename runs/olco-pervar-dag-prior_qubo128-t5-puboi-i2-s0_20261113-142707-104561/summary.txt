@@ -1,0 +1,88 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 10000
+unique_solutions: 5180
+duplicates: 4820
+duplicate_rate: 0.482
+step: 1000
+best: 993.0
+mean_reward: 991.6000366210938
+policy_loss: -0.00019464330398477614
+graph_loss: -3.8604981899261475
+grad_norm: 0.0010656226024730131
+sparse_grad_norm: 0.0
+dense_grad_norm: 0.0010656225722050295
+beta_grad_norm: 0.0
+gamma_grad_norm: 0.0
+graph_grad_norm: 0.0
+ppo_kl: 0.0001398420863552019
+ppo_clip_fraction: 0.0015625000232830644
+ppo_exact_kl: 1.7993112123804167e-05
+ppo_kl_penalty: 1.7993112123804167e-05
+mean_beta: null
+min_beta: null
+max_beta: null
+beta_values: null
+mean_gamma: 0.0
+min_gamma: 0.0
+max_gamma: 0.0
+gamma_values: "[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]"
+dense_logit_std: 3.943193197250366
+sparse_logit_std: 0.16152454912662506
+sparse_correction_std: 0.0
+correction_to_dense_ratio: 0.0
+delta_graph: 0.0
+policy_arch: "pervar-dag"
+mean_num_edges: 406.20001220703125
+mean_indegree: 3.1734375953674316
+expected_num_edges: 406.4000244140625
+graph_entropy: 1613.5322265625
+population_hamming: 0.0031249999999999334
+policy_entropy: 0.007563103921711445
+posterior_perm_accept_rate: null
+posterior_dag_accept_rate: null
+posterior_global_accept_rate: null
+perm_changed_fraction: 1.0
+dag_changed_fraction: 1.0
+joint_changed_fraction: 1.0
+dag_hamming: 792.6000366210938
+relabel_time: null
+train_perm_changed_fraction: 1.0
+train_dag_changed_fraction: 1.0
+train_joint_changed_fraction: 1.0
+train_perm_kendall_distance: 0.491473913192749
+train_dag_hamming: 792.6000366210938
+generator_updates: 50000
+graph_updates: 0
+elapsed: 1112.3702768000076
+beta: null
+gamma: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+best_solution: [0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0]
+native_objective_score: 993.0
+instance_id: "puboi_evo_n_128_t_5_i_2"
+architecture: "dag-pervar-dense-v2"
+architecture_id: "dag-pervar-dense-v2"
+dense_hidden: 20
+sparse_hidden: 8
+pervar_layers: 2
+parameter_counts:
+  dense: 389376
+  sparse: 143616
+  gate: 0
+  total: 532992
+parameter_count: 532992
+gate_type: "gamma"
+input_encoding: "masked-spin"
+combiner_type: "dense+gamma*bounded-sparse"
+graph_parameters: 0
+cross_training: "prior"
+ppo_ratio_reference: "generation"
+ppo_kl_reference: "generation"
+posterior_target: null
+posterior_coverage_convention: "final epoch training structures vs generation; joint requires BOTH permutation and DAG changed"
+cross_training_posterior_consistent: false
+training_structure_distribution: "frozen structural prior, independently resampled each epoch"
+train_structure_metrics_convention: "final epoch vs generation; normalized Kendall inversions/binom(n,2), zero for n=1; directed DAG Hamming count; joint requires BOTH changed"
+started_at: "2026-11-13T14:27:07.104561+07:00"
+time_zone: "Asia/Saigon"
+out: "runs\\olco-pervar-dag-prior_qubo128-t5-puboi-i2-s0_20261113-142707-104561"

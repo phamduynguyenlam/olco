@@ -1,0 +1,22 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 9996
+unique_solutions: 9996
+duplicates: 4
+duplicate_rate: 0.0004
+step: 1000
+best: 454.0
+mean_reward: 108.0
+loss: 22.858204683494144
+source_loss: 22.858204683494144
+teacher_loss: 0.0
+gamma: 0.0
+teacher_samples: 0
+weight_entropy: 2.1745398564948415
+weight_ess: 7.959234602081814
+generator_updates: 1000
+elapsed: 374.5974161000049
+best_solution: [1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1]
+out: "runs\\bellman-archive_qubo128-t5-puboi-i1-s0_20261113-125541-398832"
+budget_exhausted: true
+domain_exhausted: false
