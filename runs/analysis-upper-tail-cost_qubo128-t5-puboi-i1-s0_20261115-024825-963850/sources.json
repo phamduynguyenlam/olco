@@ -1,0 +1,9 @@
+{
+  "paths": [
+    "baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to1-s0-r1_20261115-022914-058892",
+    "baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to1-s0-r1_20261115-003747-482069",
+    "baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to1-s0-r1_20261115-011318-579766",
+    "baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to1-s0-r1_20261114-195615-292888"
+  ],
+  "note": "NLL differs in solver and refresh; only upper-tail/raw-alignment/conditional-KL share solver and schedule."
+}

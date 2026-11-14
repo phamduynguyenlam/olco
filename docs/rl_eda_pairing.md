@@ -229,3 +229,45 @@ Logs record pairing_cost and refresh interval. Analytic gradients are checked
 against autograd, including ratio, KL, negative ranks and threshold saturation.
 CUDA smoke verifies actual upstream hooks, two runs, valid bijections and the
 0,5 refresh schedule. Updated adapter and patch support fresh and existing clones.
+
+## Upper-tail alignment
+
+Use `--pairing-cost upper-tail-alignment` to replace only the reference signal
+of alignment. For each instance/restart, retain the previous 10 evaluated
+populations, **excluding the current population**. Set tau to their pooled 80th
+fitness percentile and T=max(.5*(q90-q50),tail_temp_floor). Compute
+`a_i=sigmoid((f_i-tau)/T)` and use centered a instead of centered raw fitness
+in G_ref. Candidate pair gradients keep the same signed ranks, generation ratio
+denominator and KL penalty as raw-fitness alignment. Output weights and bias,
+snapshot, solver, bank RNG and refresh semantics are unchanged.
+
+Flags: `--tail-window 10`, `--tail-quantile 0.8`, `--tail-temp-floor 1.0`.
+The floor is in raw fitness units: 1 is a QUBO starting setting, not a tuned NK
+temperature. The first population has no past observations and uses constant
+a=.5, hence zero reference and tied costs (deterministic Hungarian tie handling).
+History is appended only after freezing the current signal. Thresholds and
+temperature stay fixed through all refreshes of that population. Equal fitness
+within a batch produces exactly zero centered reference. The centering uses a
+shift before the mean to avoid floating-point artifacts for equal values.
+
+`pairing.jsonl` records per-run tail_threshold, tail_temperature, history length,
+warm-up flag, current-batch soft score mean, current-batch fraction above the
+past threshold, and tail_reference_norm, also inside each refresh record. These
+use already evaluated rollout fitness and consume zero extra FE. This is not a
+post-update held-out tail-probability estimate; that diagnostic would require
+separate, explicitly budgeted evaluated rollouts. No such oracle probe is enabled
+by default. The reference remains in-batch, may saturate, and does not measure
+basin coverage or guarantee improved best-so-far.
+
+From root, reapply `python scripts/patch_rl_eda_io.py`, then enter
+baseline/RL-EDA/source_code and run:
+
+```powershell
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing hungarian --pairing-refresh epoch --pairing-every 5 --pairing-cost upper-tail-alignment --tail-window 10 --tail-quantile 0.8 --tail-temp-floor 1
+```
+
+Compare against raw `--pairing-cost alignment` and random-bank at the same bank
+schedule, budget and 50 epochs. Shared seed/population/epoch still yields the
+same banks. Tests cover past-only/per-run quantiles, floor, warm-up, zero-tie
+reference and agreement with autograd; CUDA smoke checks rolling window counts,
+fixed thresholds across epochs and unchanged FE.

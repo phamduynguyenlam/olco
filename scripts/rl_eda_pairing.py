@@ -8,10 +8,11 @@ import copy
 import math
 from time import perf_counter
 import torch
+from collections import deque
 try:
-    from .rl_eda_cost import column_cost, output_forward, reference_gradient
+    from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores
 except ImportError:
-    from utils.cost import column_cost, output_forward, reference_gradient
+    from utils.cost import column_cost, output_forward, reference_gradient, upper_tail_scores
 
 
 @torch.no_grad()
@@ -36,18 +37,24 @@ def sinkhorn(cost, epsilon=.1, max_iters=200, tol=1e-6):
 
 
 class PopulationPairing:
-    def __init__(self, mode='independent', seed=0, epsilon=.1, max_iters=200, refresh='population', cost='nll', refresh_every=1):
+    def __init__(self, mode='independent', seed=0, epsilon=.1, max_iters=200, refresh='population', cost='nll', refresh_every=1,
+                 tail_window=10, tail_quantile=.8, tail_temp_floor=1.):
         if refresh not in ('population', 'epoch'):
             raise ValueError('Unknown pairing refresh interval')
         self.mode, self.seed, self.epsilon, self.max_iters = mode, seed, epsilon, max_iters
         self.refresh = refresh
         self.cost, self.refresh_every = cost, refresh_every
-        if cost not in ('nll', 'alignment', 'conditional-kl') or refresh_every < 1:
+        if cost not in ('nll', 'alignment', 'conditional-kl', 'upper-tail-alignment') or refresh_every < 1:
             raise ValueError('Invalid pairing cost/refresh interval')
         self.population = 0
         self.epoch_records = []
         self.cost_generator = None
         self.context = None
+        if tail_window < 1 or not 0 < tail_quantile < 1 or not math.isfinite(tail_temp_floor) or tail_temp_floor <= 0:
+            raise ValueError('Invalid upper-tail window/quantile/temperature floor')
+        self.tail_history = deque(maxlen=tail_window)
+        self.tail_quantile, self.tail_temp_floor = tail_quantile, tail_temp_floor
+        self.tail_metrics = {}
 
     def rng(self, stream, epoch=None):
         seed = (int(self.seed)+104729*self.population+1000000007*stream
@@ -60,14 +67,25 @@ class PopulationPairing:
         self.cost_generator = (copy.deepcopy(strategy.generator).eval().requires_grad_(False)
                                if self.mode != 'independent' and self.refresh == 'epoch' else None)
         self.context = None
+        self.tail_metrics = {}
         if self.mode != 'independent' and self.cost != 'nll':
             if X is None or old_probs is None or old_actions is None:
                 raise ValueError('Missing sorted generation-context pairing data')
             self.context = {'old_probs': old_probs.detach(), 'old_actions': old_actions.detach()}
-            if self.cost == 'alignment':
+            if self.cost in ('alignment', 'upper-tail-alignment'):
+                signal = fitness
+                if self.cost == 'upper-tail-alignment':
+                    signal, self.tail_metrics = upper_tail_scores(fitness, self.tail_history,
+                                                                 self.tail_quantile, self.tail_temp_floor)
+                    # Append AFTER freezing the thresholds and signal, never within epochs.
+                    self.tail_history.append(fitness.detach().cpu().clone())
                 generator = self.cost_generator if self.cost_generator is not None else strategy.generator
                 q, hidden, derivative = output_forward(generator, X, generation_masks, strategy)
-                self.context['reference'] = reference_gradient(hidden, q, derivative, X, fitness)
+                self.context['reference'] = reference_gradient(hidden, q, derivative, X, signal,
+                    stable_center=self.cost == 'upper-tail-alignment')
+                if self.cost == 'upper-tail-alignment':
+                    w, b = self.context['reference']
+                    self.tail_metrics['tail_reference_norm'] = (w.square().sum((1,2))+b.square().sum(1)).sqrt().cpu().tolist()
 
     def finish_epochs(self):
         records = self.epoch_records
@@ -152,6 +170,7 @@ class PopulationPairing:
         info.update(pairing_refresh=self.refresh, pairing_refreshes=1, pairing_epoch=epoch,
                     pairing_cost=self.cost, pairing_refresh_every=self.refresh_every,
                     pairing_cost_reference='population-snapshot' if epoch is not None else 'population-current')
+        info.update(self.tail_metrics)
         if epoch is None:
             self.population += 1
         else:

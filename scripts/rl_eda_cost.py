@@ -8,6 +8,26 @@ averaged over bits. This is not an unbiased out-of-batch fitness predictor.
 import torch
 
 
+@torch.no_grad()
+def upper_tail_scores(fitness, history, quantile=.8, temp_floor=1.):
+    """Thresholds use PRIOR populations only, independently for each run.
+
+    With no past population, return a constant .5 (zero centered reference).
+    Current fitness must be appended to history only after calling this function.
+    """
+    if not history:
+        return torch.full_like(fitness, .5), {'tail_warmup': True, 'tail_history_populations': 0,
+                                            'tail_threshold': None, 'tail_temperature': None}
+    past = torch.stack(list(history), 1).double().reshape(fitness.shape[0], -1)
+    threshold = torch.quantile(past, quantile, dim=1)
+    temperature = (.5*(torch.quantile(past, .9, dim=1)-torch.quantile(past, .5, dim=1))).clamp_min(temp_floor)
+    scores = ((fitness.detach().double().cpu()-threshold[:, None])/temperature[:, None]).sigmoid().to(fitness)
+    return scores, {'tail_warmup': False, 'tail_history_populations': len(history),
+                    'tail_threshold': threshold.tolist(), 'tail_temperature': temperature.tolist(),
+                    'tail_score_mean': scores.mean(1).cpu().tolist(),
+                    'tail_batch_exceedance': (fitness.detach().cpu()>threshold[:,None]).float().mean(1).tolist()}
+
+
 def bounded(strategy, p):
     return -strategy.second_threshold(-strategy.first_threshold(p))
 
@@ -39,8 +59,12 @@ def output_forward(generator, X, masks, strategy):
 
 
 @torch.no_grad()
-def reference_gradient(hidden, q, derivative, X, fitness):
-    centered = fitness-fitness.mean(1, keepdim=True)
+def reference_gradient(hidden, q, derivative, X, fitness, stable_center=False):
+    if stable_center:
+        shifted = fitness-fitness[:, :1]
+        centered = shifted-shifted.mean(1, keepdim=True)
+    else:
+        centered = fitness-fitness.mean(1, keepdim=True)
     observed = torch.where(X == 1, q, 1-q)
     coefficient = centered[:, :, None]*(2*X-1)*derivative/observed
     batch = X.shape[1]
@@ -68,7 +92,7 @@ def column_cost(name, generator, X, masks, strategy, context=None):
         q = bounded(strategy, generator(X, masks, strategy.mask_categorical))
         p = context['old_probs']
         return (p*(p/q).log()+(1-p)*((1-p)/(1-q)).log()).mean(-1)
-    if name != 'alignment':
+    if name not in ('alignment', 'upper-tail-alignment'):
         raise ValueError('Unknown pairing cost')
     q, hidden, derivative = output_forward(generator, X, masks, strategy)
     return alignment_cost(hidden, q, derivative, X, context['old_probs'], context['old_actions'],

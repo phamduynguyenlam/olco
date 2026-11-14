@@ -96,6 +96,18 @@ def pairing_edits(main, strategy):
         strategy = strategy.replace('            pairing.begin_population(self)', '''            # OLCO pairing cost v3
             pairing.begin_population(self, input_pop, sorted, sorted_mask_gen, init_distributions, proba_action_init)''')
         strategy = strategy.replace("pairing.refresh == 'epoch':\n                matched_masks", "pairing.refresh == 'epoch' and epoch % pairing.refresh_every == 0:\n                matched_masks")
+    if '--tail-window' not in main:
+        main = main.replace("['nll', 'alignment', 'conditional-kl']", "['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment']")
+        main = main.replace('    args = parser.parse_args()', '''    parser.add_argument('--tail-window', type=int, default=10)
+    parser.add_argument('--tail-quantile', type=float, default=0.8)
+    parser.add_argument('--tail-temp-floor', type=float, default=1.0)
+    args = parser.parse_args()
+    import math
+    if args.tail_window < 1 or not 0 < args.tail_quantile < 1 or not math.isfinite(args.tail_temp_floor) or args.tail_temp_floor <= 0:
+        parser.error('Invalid upper-tail window, quantile or positive temperature floor')''')
+        main = main.replace("args.pairing_cost == 'alignment'", "args.pairing_cost in ('alignment', 'upper-tail-alignment')")
+        main = main.replace('args.pairing_cost, args.pairing_every)',
+                            'args.pairing_cost, args.pairing_every, args.tail_window, args.tail_quantile, args.tail_temp_floor)')
     ast.parse(main)
     ast.parse(strategy)
     return main, strategy
