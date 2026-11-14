@@ -173,3 +173,59 @@ table fitness; compare positive best/mean fields in metrics.csv/per_run_metrics.
 Legacy TXT uses the original sign convention. NK3 is still excluded from bank
 modes because the cost helper is binary. NK smoke uses n=8,K=2, two instances,
 20 FE/instance and validates lookup scores against the parent NK loader.
+
+## Output-layer gradient alignment
+
+Costs are separated into upstream `utils/cost.py`, installed from tracked
+`scripts/rl_eda_cost.py` by the adapter (and included in the unified patch).
+New options, with backward-compatible defaults:
+
+- `--pairing-cost nll`: the previous mean observed-bit NLL.
+- `--pairing-cost conditional-kl`: mean KL from old generation probabilities
+  to old training-context probabilities, without rewards.
+- `--pairing-cost alignment`: negative output-layer gradient dot product.
+- `--train-pairing hungarian`: Hungarian directly minimizes the selected cost;
+  Sinkhorn still maximizes transport-plan mass with Hungarian(-plan).
+- `--pairing-every 5 --pairing-refresh epoch`: re-bank/re-pair at zero-based
+  epochs 0,5,10,...; hold masks between refreshes. Default interval is 1.
+
+Alignment freezes the generator at population start. Once per population/run,
+compute G_ref = mean_i[(f_i-mean(f))*grad_output log p_old(x_i|gen_mask_i)].
+The reference log likelihood sums over bits. For each candidate pair compute
+
+    J_im = mean_bits[rank_i * p_observed_train / p_observed_gen
+                    - beta * KL(p_old_gen || p_old_train)]
+    C_im = -dot(G_ref, grad_output J_im).
+
+Both output weights and bias are included; other layers are omitted. Reference
+and pair gradients use the population-start snapshot even at later refreshes.
+They include the original probability-threshold derivatives, signed ranks,
+generation denominator and generation KL reference. No extra PPO ratio clipping
+is added. A forward hook captures hidden activations and logits; analytic logit
+derivatives and contractions avoid a separate backward for each of B squared
+pairs. Pairing is detached and does not change the original optimizer/loss/FE.
+The common population-averaging factor does not change hard assignment.
+Alignment requires vanilla NeuralNet per-variable output layers, not Linear,
+shared-parameter or categorical models.
+
+This is an in-batch centered-fitness reference, not a held-out or unbiased
+expected-fitness gradient estimate. All equal fitness yields zero reference.
+The projection does not account for Adam preconditioning. Cost setup/reference
+time is included in total run elapsed, outside the per-refresh pairing timers.
+Alignment is signed and not in NLL units: start with Hungarian rather than
+reusing an NLL Sinkhorn epsilon. Held-out predictive value and search improvement
+still require experiments.
+
+After applying the IO adapter, run in baseline/RL-EDA/source_code. Same bank
+schedule, QUBO128/type5/instance1/seed0, 50 epochs, refresh every 5 steps:
+
+```powershell
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing random-bank --pairing-refresh epoch --pairing-every 5 --pairing-cost nll
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing hungarian --pairing-refresh epoch --pairing-every 5 --pairing-cost nll
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing hungarian --pairing-refresh epoch --pairing-every 5 --pairing-cost alignment
+```
+
+Logs record pairing_cost and refresh interval. Analytic gradients are checked
+against autograd, including ratio, KL, negative ranks and threshold saturation.
+CUDA smoke verifies actual upstream hooks, two runs, valid bijections and the
+0,5 refresh schedule. Updated adapter and patch support fresh and existing clones.

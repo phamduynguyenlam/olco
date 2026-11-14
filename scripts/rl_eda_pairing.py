@@ -8,6 +8,10 @@ import copy
 import math
 from time import perf_counter
 import torch
+try:
+    from .rl_eda_cost import column_cost, output_forward, reference_gradient
+except ImportError:
+    from utils.cost import column_cost, output_forward, reference_gradient
 
 
 @torch.no_grad()
@@ -32,24 +36,38 @@ def sinkhorn(cost, epsilon=.1, max_iters=200, tol=1e-6):
 
 
 class PopulationPairing:
-    def __init__(self, mode='independent', seed=0, epsilon=.1, max_iters=200, refresh='population'):
+    def __init__(self, mode='independent', seed=0, epsilon=.1, max_iters=200, refresh='population', cost='nll', refresh_every=1):
         if refresh not in ('population', 'epoch'):
             raise ValueError('Unknown pairing refresh interval')
         self.mode, self.seed, self.epsilon, self.max_iters = mode, seed, epsilon, max_iters
         self.refresh = refresh
+        self.cost, self.refresh_every = cost, refresh_every
+        if cost not in ('nll', 'alignment', 'conditional-kl') or refresh_every < 1:
+            raise ValueError('Invalid pairing cost/refresh interval')
         self.population = 0
         self.epoch_records = []
         self.cost_generator = None
+        self.context = None
 
     def rng(self, stream, epoch=None):
         seed = (int(self.seed)+104729*self.population+1000000007*stream
                 + (0 if epoch is None else 1000000000039*(epoch+1))) % (2**63-1)
         return torch.Generator(device='cpu').manual_seed(seed)
 
-    def begin_population(self, strategy):
+    @torch.no_grad()
+    def begin_population(self, strategy, X=None, fitness=None, generation_masks=None, old_probs=None, old_actions=None):
         self.epoch_records = []
         self.cost_generator = (copy.deepcopy(strategy.generator).eval().requires_grad_(False)
                                if self.mode != 'independent' and self.refresh == 'epoch' else None)
+        self.context = None
+        if self.mode != 'independent' and self.cost != 'nll':
+            if X is None or old_probs is None or old_actions is None:
+                raise ValueError('Missing sorted generation-context pairing data')
+            self.context = {'old_probs': old_probs.detach(), 'old_actions': old_actions.detach()}
+            if self.cost == 'alignment':
+                generator = self.cost_generator if self.cost_generator is not None else strategy.generator
+                q, hidden, derivative = output_forward(generator, X, generation_masks, strategy)
+                self.context['reference'] = reference_gradient(hidden, q, derivative, X, fitness)
 
     def finish_epochs(self):
         records = self.epoch_records
@@ -64,6 +82,7 @@ class PopulationPairing:
                   'pairing_matched_cost': sum(r['pairing_matched_cost'] for r in records)/len(records)}
         self.population += 1
         self.cost_generator = None
+        self.context = None
         self.epoch_records = []
         return result
 
@@ -71,7 +90,7 @@ class PopulationPairing:
     def match(self, strategy, sorted_population, epoch=None, cost_generator=None):
         if self.mode == 'independent':
             return None, {}
-        if self.mode not in ('random-bank', 'sinkhorn'):
+        if self.mode not in ('random-bank', 'sinkhorn', 'hungarian'):
             raise ValueError('Unknown pairing mode')
         device = sorted_population.device
         if device.type == 'cuda':
@@ -87,13 +106,12 @@ class PopulationPairing:
         for column in range(batch):
             masks = bank[:, column:column+1].expand(-1, batch, -1, -1)
             generator = strategy.generator if cost_generator is None else cost_generator
-            probs = generator(sorted_population, masks, strategy.mask_categorical)
-            probs = -strategy.second_threshold(-strategy.first_threshold(probs))
-            observed = torch.where(sorted_population == 1, probs, 1-probs)
-            costs[:, :, column] = -observed.log().mean(-1)
+            costs[:, :, column] = column_cost(self.cost, generator, sorted_population, masks, strategy, self.context)
+        if not torch.isfinite(costs).all():
+            raise FloatingPointError('Nonfinite pairing costs')
         errors, iterations, assignment, selected_mass = [], [], [], []
         random_rng = self.rng(2, epoch)
-        if self.mode == 'sinkhorn':
+        if self.mode in ('sinkhorn', 'hungarian'):
             from scipy.optimize import linear_sum_assignment
         for run in range(runs):
             if self.mode == 'random-bank':
@@ -101,7 +119,7 @@ class PopulationPairing:
                 errors.append(0.)
                 iterations.append(0)
                 selected_mass.append(0.)
-            else:
+            elif self.mode == 'sinkhorn':
                 plan, error, count = sinkhorn(costs[run], self.epsilon, self.max_iters)
                 rows, cols = linear_sum_assignment(-plan.cpu().numpy())
                 columns = torch.empty(batch, device=device, dtype=torch.long)
@@ -109,6 +127,13 @@ class PopulationPairing:
                 errors.append(error)
                 iterations.append(count)
                 selected_mass.append(plan[torch.arange(batch, device=device), columns].sum().item())
+            else:
+                rows, cols = linear_sum_assignment(costs[run].cpu().numpy())
+                columns = torch.empty(batch, device=device, dtype=torch.long)
+                columns[torch.as_tensor(rows, device=device)] = torch.as_tensor(cols, device=device)
+                errors.append(0.)
+                iterations.append(0)
+                selected_mass.append(0.)
             if not torch.equal(columns.sort().values, torch.arange(batch, device=device)):
                 raise RuntimeError('Pairing must use every bank column exactly once per run')
             assignment.append(columns)
@@ -125,6 +150,7 @@ class PopulationPairing:
                 'pairing_matched_cost': costs.gather(2, columns[:, :, None]).mean().item(),
                 'pairing_bank_sha256': hashlib.sha256(orders.numpy().tobytes()).hexdigest()}
         info.update(pairing_refresh=self.refresh, pairing_refreshes=1, pairing_epoch=epoch,
+                    pairing_cost=self.cost, pairing_refresh_every=self.refresh_every,
                     pairing_cost_reference='population-snapshot' if epoch is not None else 'population-current')
         if epoch is None:
             self.population += 1

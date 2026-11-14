@@ -35,3 +35,12 @@ Keep `metrics.txt` in the same CONFIG/TRAIN/DONE line format as terminal output,
 using the same fields, precision, ordering and `--log-every` interval. CSV files
 continue to store every population and all metrics. Do not replace terminal
 mirrors with aligned tables. Preserve live log files when exporting snapshots.
+
+# Benchmark comparisons
+
+Default to 50 training epochs/updates per population for comparisons between
+RL-EDA, RL-DAG and pairing variants, unless the user explicitly requests a
+different setting. Do not use 4-epoch runs as default baselines. Match FE budget,
+instance, seed, population size and training epochs; disclose differences in
+solver, pairing refresh schedule, batched instance count and compute cost.
+This comparison convention does not change algorithm CLI defaults or tests.

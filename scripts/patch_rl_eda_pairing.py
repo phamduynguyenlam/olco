@@ -80,6 +80,22 @@ def pairing_edits(main, strategy):
     # Upgrade existing installations, preserving the NK3 exclusion (binary cost).
     main = main.replace("args.type_problem != 'QUBO'", "args.type_problem not in ('QUBO', 'NK')")
     main = main.replace('RL-EDA on QUBO', 'RL-EDA on binary QUBO/NK')
+    # Cost-based hard matching and held assignments refreshed every k epochs.
+    if '--pairing-cost' not in main:
+        main = main.replace("['independent', 'random-bank', 'sinkhorn']", "['independent', 'random-bank', 'sinkhorn', 'hungarian']")
+        main = main.replace('    args = parser.parse_args()', '''    parser.add_argument('--pairing-cost', choices=['nll', 'alignment', 'conditional-kl'], default='nll')
+    parser.add_argument('--pairing-every', type=int, default=1)
+    args = parser.parse_args()
+    if args.pairing_every < 1 or (args.pairing_every != 1 and args.pairing_refresh != 'epoch'):
+        parser.error('--pairing-every must be positive; values >1 require --pairing-refresh epoch')
+    if args.pairing_cost == 'alignment' and args.train_pairing != 'independent' and args.typeModel != 'NeuralNet':
+        parser.error('Alignment cost requires vanilla NeuralNet output layer')''')
+        main = main.replace('args.ot_max_iters, args.pairing_refresh)',
+                            'args.ot_max_iters, args.pairing_refresh, args.pairing_cost, args.pairing_every)')
+    if '# OLCO pairing cost v3' not in strategy:
+        strategy = strategy.replace('            pairing.begin_population(self)', '''            # OLCO pairing cost v3
+            pairing.begin_population(self, input_pop, sorted, sorted_mask_gen, init_distributions, proba_action_init)''')
+        strategy = strategy.replace("pairing.refresh == 'epoch':\n                matched_masks", "pairing.refresh == 'epoch' and epoch % pairing.refresh_every == 0:\n                matched_masks")
     ast.parse(main)
     ast.parse(strategy)
     return main, strategy
@@ -92,6 +108,7 @@ def patch_pairing(source_dir):
     main.write_text(updated_main, encoding='utf-8', newline='\n')
     strategy.write_text(updated_strategy, encoding='utf-8', newline='\n')
     (source_dir/'utils/ot_pairing.py').write_bytes(Path(__file__).with_name('rl_eda_pairing.py').read_bytes())
+    (source_dir/'utils/cost.py').write_bytes(Path(__file__).with_name('rl_eda_cost.py').read_bytes())
     print(f'PAIRING_PATCHED directory={source_dir}')
 
 

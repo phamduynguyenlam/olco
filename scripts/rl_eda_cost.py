@@ -1,0 +1,75 @@
+"""Detached pairing costs; deployed as upstream utils/cost.py.
+
+Alignment uses only per-variable output weights/bias. G_ref is the centered
+fitness score-function direction in generation contexts, estimated in-batch.
+g_im maximizes rank*observed_probability/generation_denominator - beta*KL,
+averaged over bits. This is not an unbiased out-of-batch fitness predictor.
+"""
+import torch
+
+
+def bounded(strategy, p):
+    return -strategy.second_threshold(-strategy.first_threshold(p))
+
+
+@torch.no_grad()
+def output_forward(generator, X, masks, strategy):
+    if getattr(generator, 'linear', False) or getattr(generator, 'shareParameters', False):
+        raise ValueError('Alignment requires vanilla NeuralNet with per-variable output layer')
+    captured = {}
+    def hook(layer, args, output):
+        captured['hidden'] = args[0].detach()
+        captured['logits'] = output.detach()
+    handle = generator.output_layer.register_forward_hook(hook)
+    try:
+        p = generator(X, masks, strategy.mask_categorical)
+    finally:
+        handle.remove()
+    hidden, logits = captured['hidden'], captured['logits']
+    if logits.shape != p.shape:
+        logits = logits.squeeze(-1)
+    if hidden.shape[:3] != X.shape or logits.shape != X.shape:
+        raise ValueError('Unexpected upstream output-layer shapes')
+    # Thresholds have zero derivative outside (.001,.999); upstream uses the
+    # boundary derivative at equality is also zero (torch.nn.Threshold).
+    raw = logits.sigmoid()
+    q = bounded(strategy, p)
+    derivative = raw*(1-raw)*((raw > strategy.epsilon) & (raw < 1-strategy.epsilon))
+    return q, hidden, derivative
+
+
+@torch.no_grad()
+def reference_gradient(hidden, q, derivative, X, fitness):
+    centered = fitness-fitness.mean(1, keepdim=True)
+    observed = torch.where(X == 1, q, 1-q)
+    coefficient = centered[:, :, None]*(2*X-1)*derivative/observed
+    batch = X.shape[1]
+    return ((coefficient[:, :, :, None]*hidden).sum(1)/batch,
+            coefficient.sum(1)/batch)
+
+
+@torch.no_grad()
+def alignment_cost(hidden, q, derivative, X, old_probs, old_actions, ranks, beta, reference):
+    coefficient = (ranks[None, :, None]*(2*X-1)/old_actions
+                   - beta*(q-old_probs)/(q*(1-q))) * derivative / X.shape[-1]
+    ref_weight, ref_bias = reference
+    projections = (hidden*ref_weight[:, None]).sum(-1)+ref_bias[:, None]
+    return -(coefficient*projections).sum(-1)
+
+
+@torch.no_grad()
+def column_cost(name, generator, X, masks, strategy, context=None):
+    if name == 'nll':
+        q = bounded(strategy, generator(X, masks, strategy.mask_categorical))
+        return -torch.where(X == 1, q, 1-q).log().mean(-1)
+    if context is None:
+        raise ValueError('Reward/context data required for alignment or conditional KL')
+    if name == 'conditional-kl':
+        q = bounded(strategy, generator(X, masks, strategy.mask_categorical))
+        p = context['old_probs']
+        return (p*(p/q).log()+(1-p)*((1-p)/(1-q)).log()).mean(-1)
+    if name != 'alignment':
+        raise ValueError('Unknown pairing cost')
+    q, hidden, derivative = output_forward(generator, X, masks, strategy)
+    return alignment_cost(hidden, q, derivative, X, context['old_probs'], context['old_actions'],
+                          strategy.weights.to(X), strategy.beta, context['reference'])

@@ -20,7 +20,7 @@ def write_report(directory, name, value):
 class BaselineLogger:
     pairing_fields = ('train_pairing', 'pairing_seconds', 'pairing_marginal_error', 'pairing_iters',
                       'pairing_columns_valid', 'pairing_mean_cost', 'pairing_matched_cost',
-                      'pairing_refresh', 'pairing_refreshes')
+                      'pairing_refresh', 'pairing_refreshes', 'pairing_cost', 'pairing_refresh_every')
     fields = ("fe", "objective_evaluations", "total_objective_evaluations", "step", "best", "mean_reward",
               "policy_loss", "kl", "generator_updates", "elapsed")
     per_run_fields = ("fe", "instance", "restart", "seed", "best", "mean_reward")
@@ -47,6 +47,7 @@ class BaselineLogger:
                   "budget": config["budget"], "device": config["device"],
                   **({k: config[k] for k in ('train_pairing', 'ot_eps', 'ot_max_iters')} if self.bank_pairing else {}),
                   **({'pairing_refresh': config.get('pairing_refresh', 'population')} if self.bank_pairing else {}),
+                  **({'pairing_cost': config.get('pairing_cost', 'nll'), 'pairing_every': config.get('pairing_every', 1)} if self.bank_pairing else {}),
                   "out": str(self.out.resolve())})
 
     def line(self, prefix, values):
