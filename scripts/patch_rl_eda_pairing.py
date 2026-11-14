@@ -108,6 +108,15 @@ def pairing_edits(main, strategy):
         main = main.replace("args.pairing_cost == 'alignment'", "args.pairing_cost in ('alignment', 'upper-tail-alignment')")
         main = main.replace('args.pairing_cost, args.pairing_every)',
                             'args.pairing_cost, args.pairing_every, args.tail_window, args.tail_quantile, args.tail_temp_floor)')
+    # Upgrade both fresh and previously patched checkouts.
+    main = main.replace("['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment']",
+                        "['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment']")
+    main = main.replace("args.pairing_cost in ('alignment', 'upper-tail-alignment')",
+                        "args.pairing_cost in ('alignment', 'upper-tail-alignment', 'ei-alignment')")
+    main = main.replace("['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment']",
+                        "['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment']")
+    main = main.replace("args.pairing_cost in ('alignment', 'upper-tail-alignment', 'ei-alignment')",
+                        "args.pairing_cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment')")
     ast.parse(main)
     ast.parse(strategy)
     return main, strategy

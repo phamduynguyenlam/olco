@@ -10,9 +10,9 @@ from time import perf_counter
 import torch
 from collections import deque
 try:
-    from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores
+    from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores
 except ImportError:
-    from utils.cost import column_cost, output_forward, reference_gradient, upper_tail_scores
+    from utils.cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores
 
 
 @torch.no_grad()
@@ -44,7 +44,7 @@ class PopulationPairing:
         self.mode, self.seed, self.epsilon, self.max_iters = mode, seed, epsilon, max_iters
         self.refresh = refresh
         self.cost, self.refresh_every = cost, refresh_every
-        if cost not in ('nll', 'alignment', 'conditional-kl', 'upper-tail-alignment') or refresh_every < 1:
+        if cost not in ('nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment') or refresh_every < 1:
             raise ValueError('Invalid pairing cost/refresh interval')
         self.population = 0
         self.epoch_records = []
@@ -55,6 +55,8 @@ class PopulationPairing:
         self.tail_history = deque(maxlen=tail_window)
         self.tail_quantile, self.tail_temp_floor = tail_quantile, tail_temp_floor
         self.tail_metrics = {}
+        self.ei_zero_counts = None
+        self.ei_populations = 0
 
     def rng(self, stream, epoch=None):
         seed = (int(self.seed)+104729*self.population+1000000007*stream
@@ -72,18 +74,39 @@ class PopulationPairing:
             if X is None or old_probs is None or old_actions is None:
                 raise ValueError('Missing sorted generation-context pairing data')
             self.context = {'old_probs': old_probs.detach(), 'old_actions': old_actions.detach()}
-            if self.cost in ('alignment', 'upper-tail-alignment'):
+            if self.cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment'):
                 signal = fitness
-                if self.cost == 'upper-tail-alignment':
-                    signal, self.tail_metrics = upper_tail_scores(fitness, self.tail_history,
-                                                                 self.tail_quantile, self.tail_temp_floor)
+                if self.cost == 'best-of-two-alignment':
+                    signal = best_of_two_scores(fitness)
+                    self.tail_metrics = {
+                        'best_of_two_score_mean': signal.mean(1).cpu().tolist(),
+                        'best_of_two_positive_fraction': (signal > 0).float().mean(1).cpu().tolist(),
+                        'best_of_two_all_zero': (~(signal > 0).any(1)).cpu().tolist(),
+                    }
+                if self.cost in ('upper-tail-alignment', 'ei-alignment'):
+                    if self.cost == 'ei-alignment':
+                        signal, self.tail_metrics = expected_improvement_scores(fitness, self.tail_history, self.tail_quantile)
+                        zeros = torch.tensor(self.tail_metrics['ei_all_zero'], dtype=torch.long)
+                        if self.ei_zero_counts is None:
+                            self.ei_zero_counts = torch.zeros_like(zeros)
+                        self.ei_zero_counts += zeros
+                        self.ei_populations += 1
+                        self.tail_metrics['ei_all_zero_rate'] = (self.ei_zero_counts.double()/self.ei_populations).tolist()
+                        self.tail_metrics['ei_populations'] = self.ei_populations
+                    else:
+                        signal, self.tail_metrics = upper_tail_scores(fitness, self.tail_history,
+                                                                     self.tail_quantile, self.tail_temp_floor)
                     # Append AFTER freezing the thresholds and signal, never within epochs.
                     self.tail_history.append(fitness.detach().cpu().clone())
                 generator = self.cost_generator if self.cost_generator is not None else strategy.generator
                 q, hidden, derivative = output_forward(generator, X, generation_masks, strategy)
                 self.context['reference'] = reference_gradient(hidden, q, derivative, X, signal,
-                    stable_center=self.cost == 'upper-tail-alignment')
-                if self.cost == 'upper-tail-alignment':
+                    stable_center=self.cost in ('upper-tail-alignment', 'ei-alignment'),
+                    center=self.cost != 'best-of-two-alignment')
+                if self.cost == 'best-of-two-alignment':
+                    w, b = self.context['reference']
+                    self.tail_metrics['best_of_two_reference_norm'] = (w.square().sum((1,2))+b.square().sum(1)).sqrt().cpu().tolist()
+                if self.cost in ('upper-tail-alignment', 'ei-alignment'):
                     w, b = self.context['reference']
                     self.tail_metrics['tail_reference_norm'] = (w.square().sum((1,2))+b.square().sum(1)).sqrt().cpu().tolist()
 

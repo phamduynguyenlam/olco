@@ -9,7 +9,7 @@
 +    parser.add_argument('--ot-eps', type=float, default=0.1, help='Sinkhorn temperature for mean NLL cost')
 +    parser.add_argument('--ot-max-iters', type=int, default=200)
 +    parser.add_argument('--pairing-refresh', choices=['population', 'epoch'], default='population')
-+    parser.add_argument('--pairing-cost', choices=['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment'], default='nll')
++    parser.add_argument('--pairing-cost', choices=['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment'], default='nll')
 +    parser.add_argument('--pairing-every', type=int, default=1)
 +    parser.add_argument('--tail-window', type=int, default=10)
 +    parser.add_argument('--tail-quantile', type=float, default=0.8)
@@ -20,7 +20,7 @@
 +        parser.error('Invalid upper-tail window, quantile or positive temperature floor')
 +    if args.pairing_every < 1 or (args.pairing_every != 1 and args.pairing_refresh != 'epoch'):
 +        parser.error('--pairing-every must be positive; values >1 require --pairing-refresh epoch')
-+    if args.pairing_cost in ('alignment', 'upper-tail-alignment') and args.train_pairing != 'independent' and args.typeModel != 'NeuralNet':
++    if args.pairing_cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment') and args.train_pairing != 'independent' and args.typeModel != 'NeuralNet':
 +        parser.error('Alignment cost requires vanilla NeuralNet output layer')
 +    import math
 +    if not math.isfinite(args.ot_eps) or args.ot_eps <= 0 or args.ot_max_iters < 1:
@@ -91,7 +91,7 @@
          self.last_update_metrics = {'policy_loss': global_loss.detach().item(), 'kl': d_kl.detach().item()}
 --- /dev/null
 +++ b/utils/ot_pairing.py
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,201 @@
 +"""Standalone population pairing helper copied to upstream utils/ot_pairing.py.
 +
 +No dependence on the parent OLCO package. Bank and matching use distinct local
@@ -104,9 +104,9 @@
 +import torch
 +from collections import deque
 +try:
-+    from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores
++    from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores
 +except ImportError:
-+    from utils.cost import column_cost, output_forward, reference_gradient, upper_tail_scores
++    from utils.cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores
 +
 +
 +@torch.no_grad()
@@ -138,7 +138,7 @@
 +        self.mode, self.seed, self.epsilon, self.max_iters = mode, seed, epsilon, max_iters
 +        self.refresh = refresh
 +        self.cost, self.refresh_every = cost, refresh_every
-+        if cost not in ('nll', 'alignment', 'conditional-kl', 'upper-tail-alignment') or refresh_every < 1:
++        if cost not in ('nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment') or refresh_every < 1:
 +            raise ValueError('Invalid pairing cost/refresh interval')
 +        self.population = 0
 +        self.epoch_records = []
@@ -149,6 +149,8 @@
 +        self.tail_history = deque(maxlen=tail_window)
 +        self.tail_quantile, self.tail_temp_floor = tail_quantile, tail_temp_floor
 +        self.tail_metrics = {}
++        self.ei_zero_counts = None
++        self.ei_populations = 0
 +
 +    def rng(self, stream, epoch=None):
 +        seed = (int(self.seed)+104729*self.population+1000000007*stream
@@ -166,18 +168,39 @@
 +            if X is None or old_probs is None or old_actions is None:
 +                raise ValueError('Missing sorted generation-context pairing data')
 +            self.context = {'old_probs': old_probs.detach(), 'old_actions': old_actions.detach()}
-+            if self.cost in ('alignment', 'upper-tail-alignment'):
++            if self.cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment'):
 +                signal = fitness
-+                if self.cost == 'upper-tail-alignment':
-+                    signal, self.tail_metrics = upper_tail_scores(fitness, self.tail_history,
-+                                                                 self.tail_quantile, self.tail_temp_floor)
++                if self.cost == 'best-of-two-alignment':
++                    signal = best_of_two_scores(fitness)
++                    self.tail_metrics = {
++                        'best_of_two_score_mean': signal.mean(1).cpu().tolist(),
++                        'best_of_two_positive_fraction': (signal > 0).float().mean(1).cpu().tolist(),
++                        'best_of_two_all_zero': (~(signal > 0).any(1)).cpu().tolist(),
++                    }
++                if self.cost in ('upper-tail-alignment', 'ei-alignment'):
++                    if self.cost == 'ei-alignment':
++                        signal, self.tail_metrics = expected_improvement_scores(fitness, self.tail_history, self.tail_quantile)
++                        zeros = torch.tensor(self.tail_metrics['ei_all_zero'], dtype=torch.long)
++                        if self.ei_zero_counts is None:
++                            self.ei_zero_counts = torch.zeros_like(zeros)
++                        self.ei_zero_counts += zeros
++                        self.ei_populations += 1
++                        self.tail_metrics['ei_all_zero_rate'] = (self.ei_zero_counts.double()/self.ei_populations).tolist()
++                        self.tail_metrics['ei_populations'] = self.ei_populations
++                    else:
++                        signal, self.tail_metrics = upper_tail_scores(fitness, self.tail_history,
++                                                                     self.tail_quantile, self.tail_temp_floor)
 +                    # Append AFTER freezing the thresholds and signal, never within epochs.
 +                    self.tail_history.append(fitness.detach().cpu().clone())
 +                generator = self.cost_generator if self.cost_generator is not None else strategy.generator
 +                q, hidden, derivative = output_forward(generator, X, generation_masks, strategy)
 +                self.context['reference'] = reference_gradient(hidden, q, derivative, X, signal,
-+                    stable_center=self.cost == 'upper-tail-alignment')
-+                if self.cost == 'upper-tail-alignment':
++                    stable_center=self.cost in ('upper-tail-alignment', 'ei-alignment'),
++                    center=self.cost != 'best-of-two-alignment')
++                if self.cost == 'best-of-two-alignment':
++                    w, b = self.context['reference']
++                    self.tail_metrics['best_of_two_reference_norm'] = (w.square().sum((1,2))+b.square().sum(1)).sqrt().cpu().tolist()
++                if self.cost in ('upper-tail-alignment', 'ei-alignment'):
 +                    w, b = self.context['reference']
 +                    self.tail_metrics['tail_reference_norm'] = (w.square().sum((1,2))+b.square().sum(1)).sqrt().cpu().tolist()
 +
@@ -272,11 +295,11 @@
 +        return matched, info
 --- /dev/null
 +++ b/utils/cost.py
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,135 @@
 +"""Detached pairing costs; deployed as upstream utils/cost.py.
 +
-+Alignment uses only per-variable output weights/bias. G_ref is the centered
-+fitness score-function direction in generation contexts, estimated in-batch.
++Alignment uses only per-variable output weights/bias. Reference signals use
++generation contexts; best-of-two uses uncentered pairwise improvement scores.
 +g_im maximizes rank*observed_probability/generation_denominator - beta*KL,
 +averaged over bits. This is not an unbiased out-of-batch fitness predictor.
 +"""
@@ -301,6 +324,40 @@
 +                    'tail_threshold': threshold.tolist(), 'tail_temperature': temperature.tolist(),
 +                    'tail_score_mean': scores.mean(1).cpu().tolist(),
 +                    'tail_batch_exceedance': (fitness.detach().cpu()>threshold[:,None]).float().mean(1).tolist()}
++
++
++@torch.no_grad()
++def expected_improvement_scores(fitness, history, quantile=.8):
++    """Positive improvement over a per-run threshold from prior populations only."""
++    if not history:
++        scores = torch.zeros_like(fitness)
++        threshold = None
++    else:
++        past = torch.stack(list(history), 1).double().reshape(fitness.shape[0], -1)
++        threshold = torch.quantile(past, quantile, dim=1)
++        scores = (fitness.detach().double().cpu()-threshold[:, None]).clamp_min(0).to(fitness)
++    all_zero = ~(scores > 0).any(1)
++    return scores, {
++        'tail_warmup': not bool(history), 'tail_history_populations': len(history),
++        'tail_threshold': None if threshold is None else threshold.tolist(),
++        'ei_score_mean': scores.mean(1).cpu().tolist(),
++        'ei_positive_fraction': (scores > 0).float().mean(1).cpu().tolist(),
++        'ei_all_zero': all_zero.cpu().tolist(),
++    }
++
++
++@torch.no_grad()
++def best_of_two_scores(fitness):
++    """Mean positive margin against other batch members, separately per run.
++
++    No sample-mean baseline: the opponent already supplies the baseline.
++    A singleton has no opponent and therefore receives zero signal.
++    """
++    batch = fitness.shape[1]
++    if batch < 2:
++        return torch.zeros_like(fitness)
++    margins = (fitness.detach()[:, :, None]-fitness.detach()[:, None, :]).clamp_min(0)
++    return margins.sum(-1)/(batch-1)
 +
 +
 +def bounded(strategy, p):
@@ -334,8 +391,10 @@
 +
 +
 +@torch.no_grad()
-+def reference_gradient(hidden, q, derivative, X, fitness, stable_center=False):
-+    if stable_center:
++def reference_gradient(hidden, q, derivative, X, fitness, stable_center=False, center=True):
++    if not center:
++        centered = fitness
++    elif stable_center:
 +        shifted = fitness-fitness[:, :1]
 +        centered = shifted-shifted.mean(1, keepdim=True)
 +    else:
@@ -367,7 +426,7 @@
 +        q = bounded(strategy, generator(X, masks, strategy.mask_categorical))
 +        p = context['old_probs']
 +        return (p*(p/q).log()+(1-p)*((1-p)/(1-q)).log()).mean(-1)
-+    if name not in ('alignment', 'upper-tail-alignment'):
++    if name not in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment'):
 +        raise ValueError('Unknown pairing cost')
 +    q, hidden, derivative = output_forward(generator, X, masks, strategy)
 +    return alignment_cost(hidden, q, derivative, X, context['old_probs'], context['old_actions'],

@@ -93,6 +93,8 @@ if __name__ == '__main__':
 '''
     a, b = pairing_edits(main, code)
     assert pairing_edits(a, b) == (a, b)
+    assert "'ei-alignment'" in a
+    assert "'best-of-two-alignment'" in a
     assert b.index('pairing.match(self, input_pop)') < b.index('for epoch in pbar')
     assert 'ratio = -generated_probas_action / proba_action_init.data' in b
     assert 'd_kl = kl_divergence(init_distributions.data, generated_probas)' in b
@@ -143,3 +145,26 @@ def test_epoch_refresh_common_banks_and_frozen_cost_model():
     assert summary['pairing_refreshes'] == len(summary['pairing_epochs']) == 3
     assert summary['pairing_seconds'] == sum(r['pairing_seconds'] for r in summary['pairing_epochs'])
     assert ot_pair.population == 1 and ot_pair.cost_generator is None
+
+
+def test_best_of_two_population_uses_uncentered_reference_without_history(monkeypatch):
+    from scripts import rl_eda_pairing as module
+    from scripts.rl_eda_cost import best_of_two_scores, reference_gradient
+    X = torch.tensor([[[0.,1.],[1.,0.],[1.,1.]]])
+    q = torch.full_like(X,.5)
+    hidden = torch.arange(12).reshape(1,3,2,2).float()
+    monkeypatch.setattr(module,'output_forward',lambda *args: (q,hidden,q*(1-q)))
+    pairing = PopulationPairing('hungarian',cost='best-of-two-alignment')
+    fitness = torch.tensor([[930.,940.,948.]])
+    pairing.begin_population(strategy(),X,fitness,None,q,q)
+    signal = best_of_two_scores(fitness)
+    expected = reference_gradient(hidden,q,q*(1-q),X,signal,center=False)
+    centered = reference_gradient(hidden,q,q*(1-q),X,signal)
+    for a,b in zip(pairing.context['reference'],expected):
+        torch.testing.assert_close(a,b)
+    assert not torch.equal(expected[1],centered[1])
+    assert not pairing.tail_history
+    assert 'tail_threshold' not in pairing.tail_metrics
+    pairing.begin_population(strategy(),X,torch.ones_like(fitness),None,q,q)
+    assert pairing.tail_metrics['best_of_two_all_zero']==[True]
+    assert pairing.tail_metrics['best_of_two_reference_norm']==[0.]

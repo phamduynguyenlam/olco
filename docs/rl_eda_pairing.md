@@ -271,3 +271,66 @@ schedule, budget and 50 epochs. Shared seed/population/epoch still yields the
 same banks. Tests cover past-only/per-run quantiles, floor, warm-up, zero-tie
 reference and agreement with autograd; CUDA smoke checks rolling window counts,
 fixed thresholds across epochs and unchanged FE.
+
+
+## Expected-improvement alignment
+
+Use `--pairing-cost ei-alignment` for `a_i=max(f_i-tau,0)` with the same
+past-only per-run threshold (`--tail-window 10 --tail-quantile 0.8`). Only
+reference scores change relative to upper-tail alignment: candidate gradients,
+generation contexts, frozen population snapshot, bank RNG and matching schedule
+stay the same. This cost has no temperature; `--tail-temp-floor` is unused.
+The first population uses zero scores because no history exists. All-zero or
+constant-score batches have zero centered reference and tied costs; there is
+no fallback signal. Centered scores remain an in-batch gradient estimate.
+
+`pairing.jsonl` records `ei_score_mean`, `ei_positive_fraction`, `ei_all_zero`
+and cumulative `ei_all_zero_rate`, independently per instance/restart.
+`ei_populations` is the denominator of the cumulative rate, including warm-up.
+Counters advance once per evaluated population, never once per epoch refresh.
+The existing `tail_threshold`, `tail_history_populations`, `tail_warmup` and
+`tail_reference_norm` fields also apply. No additional oracle calls are made.
+
+From root, apply `python scripts/patch_rl_eda_io.py`, enter
+`baseline/RL-EDA/source_code`, then run the 50-epoch comparison configuration:
+
+```powershell
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing hungarian --pairing-refresh epoch --pairing-every 5 --pairing-cost ei-alignment --tail-window 10 --tail-quantile 0.8
+```
+
+Compare with `--pairing-cost upper-tail-alignment --tail-temp-floor 1` using
+the same remaining arguments. Evaluate best-so-far and first FE reaching each
+incumbent across seeds; the new cost does not guarantee improved search.
+
+
+## Best-of-two alignment
+
+Use `--pairing-cost best-of-two-alignment` for
+`a_i=sum_{j != i} max(f_i-f_j,0)/(B-1)`. Compute `G_ref` using these scores
+DIRECTLY, without subtracting their batch mean. Opponent fitness already
+provides the baseline in the score-function derivation of expected best-of-two.
+Under independent identically distributed rollouts from the generation policy,
+`2*G_ref` estimates its output-layer gradient. The factor 2 is omitted for hard
+Hungarian matching. No quantile, history, temperature or extra FE is required.
+The `--tail-*` settings are unused by this cost. Fitness ties contribute zero
+pairwise margin; a fully tied batch or singleton has zero reference and tied
+costs, without fallback. Generation contexts, candidate ratio/KL/rank gradients,
+frozen snapshot, bank RNG and refresh schedule remain unchanged.
+
+`pairing.jsonl` records per-run `best_of_two_score_mean`,
+`best_of_two_positive_fraction`, `best_of_two_all_zero` and
+`best_of_two_reference_norm`, including each refresh. Scores/reference are fixed
+once per population. These are in-batch diagnostics, not held-out improvement
+measurements, and do not guarantee plateau escape.
+
+From root, apply `python scripts/patch_rl_eda_io.py`, enter
+`baseline/RL-EDA/source_code`, then run QUBO128/type5/instance1/seed0 with 50 epochs:
+
+```powershell
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing hungarian --pairing-refresh epoch --pairing-every 5 --pairing-cost best-of-two-alignment
+```
+
+Compare against EI and sigmoid alignment with the same remaining settings.
+Tests check the numerical example, ties/singletons, row permutation invariance,
+uncentered generation reference, candidate gradients against autograd and the
+exact expected-best-of-two gradient on an enumerated Bernoulli problem.
