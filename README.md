@@ -209,6 +209,10 @@ Plotting supports all three architectures and historical shared-v1 logs.
 
 ## RL-EDA baseline
 
+Population order-bank ablations (`independent`, `random-bank`, `sinkhorn`) are
+documented in [RL-EDA pairing](docs/rl_eda_pairing.md). The IO adapter also installs
+the tracked pairing patch into the ignored upstream checkout.
+
 The independent upstream clone remains in `baseline/RL-EDA`. Its algorithms and
 historical results are untouched by this policy refactor. Reapply the standalone
 output/logging adapter after a fresh clone with:

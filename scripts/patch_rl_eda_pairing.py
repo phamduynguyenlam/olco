@@ -1,0 +1,102 @@
+"""Reapply the tracked RL-EDA population-pairing prototype after the IO adapter."""
+import ast
+from pathlib import Path
+
+
+MARKER = '# OLCO population pairing v1'
+
+
+def pairing_edits(main, strategy):
+    if MARKER not in main:
+        anchor = '    args = parser.parse_args()'
+        flags = '''    # OLCO population pairing v1
+    parser.add_argument('--train-pairing', choices=['independent', 'random-bank', 'sinkhorn'], default='independent')
+    parser.add_argument('--ot-eps', type=float, default=0.1, help='Sinkhorn temperature for mean NLL cost')
+    parser.add_argument('--ot-max-iters', type=int, default=200)
+'''
+        validation = '''
+    import math
+    if not math.isfinite(args.ot_eps) or args.ot_eps <= 0 or args.ot_max_iters < 1:
+        parser.error('--ot-eps must be finite and positive; --ot-max-iters must be positive')
+    if args.train_pairing != 'independent':
+        if (args.type_problem not in ('QUBO', 'NK') or args.type_strategy != 'RL_EDA' or args.isUnivariate != 0
+            or args.knownIG or args.fixSamplingOrder or args.fixUpdateOrder or args.learnOrder
+            or args.dropoutGen != 0 or args.dropoutTrain != 0 or args.coeff_dropout != 1
+            or args.withoutCausalMaskTraining or args.modeCritic or args.shareParameters
+            or args.mode_gibbs_sampling):
+            parser.error('Bank pairing prototype requires vanilla (sigma,sigma) RL-EDA on binary QUBO/NK')
+'''
+        if main.count(anchor) != 1:
+            raise ValueError('Unrecognized upstream parser')
+        main = main.replace(anchor, flags+anchor+validation)
+        start = main.index('    strategy = factory.createStrategyEA(')
+        end = main.index('\n', start)
+        main = main[:end]+'''
+    from utils.ot_pairing import PopulationPairing
+    strategy.population_pairing = PopulationPairing(args.train_pairing, args.seed, args.ot_eps, args.ot_max_iters)
+'''+main[end:]
+    if MARKER not in strategy:
+        start = strategy.index('    def updateDistribution(')
+        index = strategy.index('        for epoch in pbar:', strategy.index('        proba_action_init =', start))
+        strategy = strategy[:index]+'''        # OLCO population pairing v1
+        pairing = getattr(self, 'population_pairing', None)
+        matched_masks, pairing_metrics = (pairing.match(self, input_pop) if pairing is not None else (None, {}))
+        self.last_pairing_metrics = pairing_metrics
+
+'''+strategy[index:]
+        anchor = '            if(self.sameDagTraining):'
+        if strategy.count(anchor) != 1:
+            raise ValueError('Unrecognized upstream training mask block')
+        strategy = strategy.replace(anchor, '''            if matched_masks is not None:
+                dag = matched_masks
+            elif(self.sameDagTraining):''')
+    # Upgrade the existing population-bank patch without duplicating CLI/hooks.
+    if '--pairing-refresh' not in main:
+        main = main.replace("    args = parser.parse_args()", "    parser.add_argument('--pairing-refresh', choices=['population', 'epoch'], default='population')\n    args = parser.parse_args()")
+        main = main.replace('PopulationPairing(args.train_pairing, args.seed, args.ot_eps, args.ot_max_iters)',
+                            'PopulationPairing(args.train_pairing, args.seed, args.ot_eps, args.ot_max_iters, args.pairing_refresh)')
+    if '# OLCO epoch pairing v2' not in strategy:
+        anchor = "        matched_masks, pairing_metrics = (pairing.match(self, input_pop) if pairing is not None else (None, {}))"
+        if strategy.count(anchor) != 1:
+            raise ValueError('Unrecognized population pairing block')
+        strategy = strategy.replace(anchor, '''        # OLCO epoch pairing v2
+        if pairing is not None:
+            pairing.begin_population(self)
+        matched_masks, pairing_metrics = (pairing.match(self, input_pop)
+            if pairing is not None and pairing.refresh == 'population' else (None, {}))''')
+        anchor = '            if matched_masks is not None:'
+        strategy = strategy.replace(anchor, '''            if pairing is not None and pairing.mode != 'independent' and pairing.refresh == 'epoch':
+                matched_masks, pairing_metrics = pairing.match(self, input_pop, epoch=epoch,
+                                                               cost_generator=pairing.cost_generator)
+                self.last_pairing_metrics = pairing_metrics
+            if matched_masks is not None:''')
+        anchor = '        # OLCO structured logging v1'
+        if strategy.count(anchor) != 1:
+            raise ValueError('Expected IO adapter before pairing patch')
+        strategy = strategy.replace(anchor, '''        if pairing is not None and pairing.mode != 'independent' and pairing.refresh == 'epoch':
+            self.last_pairing_metrics = pairing.finish_epochs()
+
+'''+anchor)
+    # Upgrade existing installations, preserving the NK3 exclusion (binary cost).
+    main = main.replace("args.type_problem != 'QUBO'", "args.type_problem not in ('QUBO', 'NK')")
+    main = main.replace('RL-EDA on QUBO', 'RL-EDA on binary QUBO/NK')
+    ast.parse(main)
+    ast.parse(strategy)
+    return main, strategy
+
+
+def patch_pairing(source_dir):
+    source_dir = Path(source_dir)
+    main, strategy = source_dir/'main_rl_eda.py', source_dir/'eda_strategies/RL_EDA.py'
+    updated_main, updated_strategy = pairing_edits(main.read_text(encoding='utf-8-sig'), strategy.read_text(encoding='utf-8-sig'))
+    main.write_text(updated_main, encoding='utf-8', newline='\n')
+    strategy.write_text(updated_strategy, encoding='utf-8', newline='\n')
+    (source_dir/'utils/ot_pairing.py').write_bytes(Path(__file__).with_name('rl_eda_pairing.py').read_bytes())
+    print(f'PAIRING_PATCHED directory={source_dir}')
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source-dir', type=Path, default=Path(__file__).resolve().parents[1]/'baseline/RL-EDA/source_code')
+    patch_pairing(parser.parse_args().source_dir)

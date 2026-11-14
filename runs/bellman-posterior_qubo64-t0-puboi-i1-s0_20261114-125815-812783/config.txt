@@ -1,0 +1,60 @@
+problem: "qubo"
+n: 64
+epistasis: 0
+instance: "1"
+instance_source: "rl-eda"
+instance_path: null
+instance_seed: 123
+budget: 10000
+batch_size: 10
+gamma: 0.0
+teacher_samples: 2
+teacher_every: 20
+hidden: 20
+embedding: 32
+lr: 0.001
+uniform_prob: 0.1
+proposal_limit: 100
+posterior_atol: 0.01
+posterior_rtol: 2e-05
+seed: 0
+device: "auto"
+threads: 1
+log_every: 1
+save_every: 10
+out: "runs\\bellman-posterior_qubo64-t0-puboi-i1-s0_20261114-125815-812783"
+algorithm: "bellman-posterior"
+checkpoint_version: 1
+started_at: "2026-11-14T12:58:15.812783+07:00"
+time_zone: "Asia/Saigon"
+instance_id: "puboi_evo_n_64_t_0_i_1"
+instance_metadata:
+  convention: "-(2x-1)^T Q (2x-1)"
+  puboi_metadata:
+    type: "puboi"
+    date: "18:11:57 01/10/24 CET"
+    generator: "a"
+    author: "a"
+    seed: 0
+    n: 64
+    size: [16, 48]
+    degree: [1.0, 1.0]
+    m: 101
+    factor: 1.0
+    p_function: [0.25, 0.25, 0.25, 0.25]
+    typeWeight: 0
+    shift: true
+    objective: "min"
+    bound: -362
+  source_url: "https://github.com/GoudetOlivier/RL-EDA/blob/eabe59991cc974290e03cbdbcb69e6f4a17ba2f0/source_code/instances/QUBO/puboi_evo_n_64_t_0_i_1.json"
+  upstream_commit: "eabe59991cc974290e03cbdbcb69e6f4a17ba2f0"
+  source_sha256: "0b8433deec50b3fa48f07d39487cba01285ae09754ced0ace3d9419d9a42236e"
+  source_git_blob_sha1: "a0c7747de7ece0024ab1141fa4e0f32fe34d611d"
+  source: "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\instances\\QUBO\\puboi_evo_n_64_t_0_i_1.txt"
+  sha256: "d8c773567a47d306ad6298ed5279e60b6d845d2d63ee7604ad48be3115a92baa"
+tie_break: "maximum fitness, lexicographically smallest bitstring"
+continuation: "uniform unseen batch without replacement"
+real_policy: "filtered student proposal with uniform branch and bounded attempts"
+boundary: "full domain only; real FE exhaustion is not a Bellman boundary"
+encoder: "whole distinct archive mean/max neural embedding (approximation)"
+posterior_prior: "eta ~ N(0,I); sqrt(n) constant, sqrt(2) pairwise spins"

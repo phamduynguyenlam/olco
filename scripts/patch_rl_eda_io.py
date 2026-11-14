@@ -148,6 +148,11 @@ def main():
     patch(args.file)
     patch_logging(args.file.resolve().parent)
     patch_naming(args.file.resolve().parent)
+    if __package__:
+        from .patch_rl_eda_pairing import patch_pairing
+    else:
+        from patch_rl_eda_pairing import patch_pairing
+    patch_pairing(args.file.resolve().parent)
 
 
 if __name__ == "__main__":

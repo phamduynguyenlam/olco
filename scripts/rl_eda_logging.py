@@ -18,6 +18,9 @@ def write_report(directory, name, value):
 
 
 class BaselineLogger:
+    pairing_fields = ('train_pairing', 'pairing_seconds', 'pairing_marginal_error', 'pairing_iters',
+                      'pairing_columns_valid', 'pairing_mean_cost', 'pairing_matched_cost',
+                      'pairing_refresh', 'pairing_refreshes')
     fields = ("fe", "objective_evaluations", "total_objective_evaluations", "step", "best", "mean_reward",
               "policy_loss", "kl", "generator_updates", "elapsed")
     per_run_fields = ("fe", "instance", "restart", "seed", "best", "mean_reward")
@@ -27,6 +30,9 @@ class BaselineLogger:
         self.out.mkdir(parents=True, exist_ok=False)
         config = {**config, "started_at": config.get("started_at", run_start_time().isoformat()), "time_zone": "Asia/Saigon"}
         self.config, self.started = dict(config), perf_counter()
+        self.bank_pairing = config.get('train_pairing', 'independent') != 'independent'
+        if self.bank_pairing:
+            self.fields = (*self.fields, *self.pairing_fields)
         self.first_instance = 1 if config["type_problem"] == "QUBO" else 0
         self.count = config["nb_instances_test"] * config["nb_restarts"]
         self.last = None
@@ -38,7 +44,10 @@ class BaselineLogger:
         self.line("CONFIG", {"problem": config["type_problem"].lower(), "n": config["dim"],
                   "type": config["type_instance"], "seed": config["seed"], "instances": config["nb_instances_test"],
                   "restarts": config["nb_restarts"], "batch_size": config["lambda_"], "nb_train": config["nb_train"],
-                  "budget": config["budget"], "device": config["device"], "out": str(self.out.resolve())})
+                  "budget": config["budget"], "device": config["device"],
+                  **({k: config[k] for k in ('train_pairing', 'ot_eps', 'ot_max_iters')} if self.bank_pairing else {}),
+                  **({'pairing_refresh': config.get('pairing_refresh', 'population')} if self.bank_pairing else {}),
+                  "out": str(self.out.resolve())})
 
     def line(self, prefix, values):
         message = format_line(prefix, values)
@@ -58,6 +67,11 @@ class BaselineLogger:
                    step=step, best=sum(scores)/len(scores), mean_reward=sum(means)/len(means),
                    policy_loss=update.get("policy_loss"), kl=update.get("kl"),
                    generator_updates=step*self.config["nb_train"], elapsed=perf_counter()-self.started)
+        pairing = getattr(strategy, 'last_pairing_metrics', {})
+        if self.bank_pairing:
+            row.update({key: pairing[key] for key in self.pairing_fields})
+            with (self.out/'pairing.jsonl').open('a', encoding='utf-8') as stream:
+                stream.write(json.dumps({'fe': fe, **pairing}, allow_nan=False)+'\n')
         with (self.out / "metrics.csv").open("a", newline="", encoding="utf-8") as stream:
             csv.DictWriter(stream, self.fields).writerow(row)
         per_run = []

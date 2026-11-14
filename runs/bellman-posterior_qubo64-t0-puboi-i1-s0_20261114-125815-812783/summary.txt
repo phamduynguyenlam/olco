@@ -1,0 +1,26 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 10000
+unique_solutions: 10000
+duplicates: 0
+duplicate_rate: 0.0
+step: 999
+phase: "real+virtual"
+best: 206.0
+mean_reward: 50.20000076293945
+proposal_filtered: 71
+proposal_attempts: 81
+fallback_samples: 0
+virtual_batches: 1998
+posterior_rank: 2017
+loss: 0.3281184732913971
+anchor_nll: 0.3281184732913971
+teacher_nll: 0.0
+gamma: 0.0
+optimizer_steps: 999
+teacher_copies: 49
+trajectory_restarts: 999
+elapsed: 7552.674117399991
+best_solution: [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 1, 0]
+reason: "budget_exhausted"
+out: "runs\\bellman-posterior_qubo64-t0-puboi-i1-s0_20261114-125815-812783"

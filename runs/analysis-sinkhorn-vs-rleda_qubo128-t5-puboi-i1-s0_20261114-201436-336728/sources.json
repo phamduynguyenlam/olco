@@ -1,0 +1,9 @@
+{
+  "paths": [
+    "baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to1-s0-r1_20261114-195615-292888",
+    "baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to1-s0-r1_20261114-172649-259148",
+    "baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to3-s0-r1_20261111-112633-571072"
+  ],
+  "baseline50_source": "runs/rl-eda-qubo128-t5-3x3-20261110/results.json",
+  "note": "Baseline50 final score only; 3 batched instances changes rollout RNG and timing workload."
+}

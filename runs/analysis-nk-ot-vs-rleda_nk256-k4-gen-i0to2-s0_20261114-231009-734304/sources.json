@@ -1,0 +1,8 @@
+{
+  "paths": [
+    "baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\NK\\256\\4\\rl-eda_nk256-k4-rleda-i0to2-s0-r1_20261114-202840-177903",
+    "baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\NK\\256\\4\\rl-eda_nk256-k4-rleda-i0to2-s0-r1_20261114-210659-642337"
+  ],
+  "cap_fe_per_instance": 8000,
+  "note": "3 generated NK instances, seed0; historical QUBO timing uses n128 not n256."
+}
