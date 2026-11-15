@@ -211,11 +211,12 @@ Plotting supports all three architectures and historical shared-v1 logs.
 
 Population order-bank ablations (`independent`, `random-bank`, `sinkhorn`) are
 documented in [RL-EDA pairing](docs/rl_eda_pairing.md). The IO adapter also installs
-the tracked pairing patch into the ignored upstream checkout.
+the reproducible pairing changes into the baseline source tree.
 
-The independent upstream clone remains in `baseline/RL-EDA`. Its algorithms and
-historical results are untouched by this policy refactor. Reapply the standalone
-output/logging adapter after a fresh clone with:
+The upstream baseline source and research logs live in `baseline/RL-EDA` as
+ordinary files in this repository, without a nested Git repository. Upstream
+provenance is recorded in `baseline/RL-EDA/UPSTREAM.md`. Reapply the standalone
+output/logging adapter when needed with:
 
 ```text
 python scripts/patch_rl_eda_io.py
@@ -225,7 +226,8 @@ The adapter provides CONFIG/TRAIN/DONE logs, per-generation metrics and
 `per_run_metrics.csv` for every instance/restart. Legacy 100-FE TXT keeps its
 original sign convention; new metrics maximize fitness. Baseline `fe` is per
 instance/restart, and `total_objective_evaluations` includes all batched runs.
-The clone is ignored by the parent repo; its reproducible patch is tracked.
+The baseline directory is not ignored; code, instances and research logs can be
+committed with the parent repository. Reproducible adapter patches are retained.
 
 Validation/smoke outputs are temporary and cleaned after verification. Research
 runs, instances and checkpoints are retained. See [usage](docs/usage.md),

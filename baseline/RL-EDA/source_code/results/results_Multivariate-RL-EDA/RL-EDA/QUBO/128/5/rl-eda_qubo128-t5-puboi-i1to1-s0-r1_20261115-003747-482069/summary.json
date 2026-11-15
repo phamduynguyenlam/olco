@@ -1,0 +1,36 @@
+{
+  "fe": 10000,
+  "objective_evaluations": 10000,
+  "total_objective_evaluations": 10000,
+  "step": 1000,
+  "best": 910.0,
+  "mean_reward": 907.0,
+  "policy_loss": -0.00045137103556444006,
+  "kl": 0.00017944627325050533,
+  "generator_updates": 50000,
+  "elapsed": 845.530482400005,
+  "train_pairing": "hungarian",
+  "pairing_seconds": 0.3720667999587022,
+  "pairing_marginal_error": 0.0,
+  "pairing_iters": 0,
+  "pairing_columns_valid": true,
+  "pairing_mean_cost": -0.0007207385380752385,
+  "pairing_matched_cost": -0.001289752748562023,
+  "pairing_refresh": "epoch",
+  "pairing_refreshes": 10,
+  "pairing_cost": "alignment",
+  "pairing_refresh_every": 5,
+  "per_run": [
+    {
+      "fe": 10000,
+      "instance": 1,
+      "restart": 0,
+      "seed": 0,
+      "best": 910.0,
+      "mean_reward": 907.0
+    }
+  ],
+  "out": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to1-s0-r1_20261115-003747-482069",
+  "requested_budget": 10000,
+  "budget_exhausted": true
+}

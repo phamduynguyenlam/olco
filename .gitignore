@@ -7,6 +7,3 @@ dist/
 .venv/
 venv/
 figures/
-
-# Independent upstream baseline repository.
-/baseline/RL-EDA/

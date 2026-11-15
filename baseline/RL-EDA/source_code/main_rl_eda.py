@@ -1,0 +1,276 @@
+from utils.run_naming import experiment_name, problem_label, run_start_time
+from utils.olco_logging import BaselineLogger
+import json
+import numpy as np
+import argparse
+import datetime
+import torch
+import os
+import random
+from random import sample
+from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
+from eda_strategies.PBIL import PBIL
+from eda_strategies.UMDA import UMDA
+from time import time
+from utils.walsh_expansion import WalshExpansion
+from tqdm import tqdm
+from environment.qubo import getTensorInstances_QUBO, get_Score_trajectoriesQUBO_cuda
+from environment.nk import getTensorInstances_NK, get_Score_trajectoriesNK_cuda
+
+
+
+import warnings
+warnings.filterwarnings("ignore")
+
+
+# Replication code for the article "Black-Box Combinatorial Optimization with Order-Invariant Reinforcement Learning"
+
+
+if __name__ == '__main__':
+
+
+    parser = argparse.ArgumentParser(description='Black-Box Combinatorial Optimization with Order-Invariant Reinforcement Learning')
+
+    #General arguments
+    parser.add_argument('type_problem', type=str, help='type_problem : QUBO, NK or NK3')
+    parser.add_argument('dim', type=int, help='Instance size')
+    parser.add_argument('type_instance', type=int,  help='Type instance. Corresponding to K for NK landscape, or to the type of PUBOi distribution for QUBO instances')
+    
+    # General options
+    parser.add_argument('--type_strategy', type=str, default="RL_EDA", help='type_strategy : RL-EDA, UMDA, PBIL, ')
+    parser.add_argument('--seed', type=int, default=0, help='random seed')
+    parser.add_argument('--verbose', action='store_true')
+    parser.add_argument('--device', type=str, default="cuda:0", help='device')
+    parser.add_argument('--nb_instances_test', type=int, default=10, help="Number of different instances for the test")
+    parser.add_argument('--nb_restarts', type=int, default=10, help="Nb restarts")
+    parser.add_argument('--budget', type=int, default=10000, help='number of calls to the objective function')
+    
+    # Multivariate EDA variants
+    parser.add_argument('--lambda_', type=int, default=10, help='lambda : size pop EDA')
+    parser.add_argument('--typeModel', type=str, default="NeuralNet", help='typeModel')
+    parser.add_argument('--isUnivariate', type=int, default=0, help='isUnivariate')
+    parser.add_argument('--numberHiddenLayersG', type=int, default=1, help='numberHiddenLayersG')
+    parser.add_argument('--nh', type=int, default=20, help='nh')
+    
+    #RL options
+    parser.add_argument('--beta', type=float, default=1, help='beta : KL coefficient')
+    parser.add_argument('--alpha', type=float, default=1, help='alpha : avantage coefficient')
+    parser.add_argument('--nb_train', type=int, default=50, help='nb_train')
+
+    # RL variants
+    parser.add_argument('--knownIG', action='store_true')
+    parser.add_argument('--fixSamplingOrder', action='store_true')
+    parser.add_argument('--fixUpdateOrder', action='store_true')
+    parser.add_argument('--learnOrder', action='store_true')
+    parser.add_argument('--dropoutGen', type=float, default=0.0, help='additive structural dropout during generation')
+    parser.add_argument('--dropoutTrain', type=float, default=0.0, help='additive structural dropout during learning')
+
+    parser.add_argument('--coeff_dropout', type=float, default=1, help='additive structural dropout during learning')
+
+
+    parser.add_argument('--withoutCausalMaskTraining', action='store_true')
+    parser.add_argument('--modeCritic', action='store_true')
+
+    parser.add_argument('--shareParameters', action='store_true')
+
+    parser.add_argument('--mode_gibbs_sampling', action='store_true')
+    parser.add_argument('--nb_sampling_gibbs', type=int, default=10, help='nb_train')
+
+    parser.add_argument('--log-every', type=int, default=1, help='Terminal interval in generations; CSV records every generation')
+    # OLCO population pairing v1
+    parser.add_argument('--train-pairing', choices=['independent', 'random-bank', 'sinkhorn', 'hungarian'], default='independent')
+    parser.add_argument('--ot-eps', type=float, default=0.1, help='Sinkhorn temperature for mean NLL cost')
+    parser.add_argument('--ot-max-iters', type=int, default=200)
+    parser.add_argument('--pairing-refresh', choices=['population', 'epoch'], default='population')
+    parser.add_argument('--pairing-cost', choices=['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment'], default='nll')
+    parser.add_argument('--pairing-every', type=int, default=1)
+    parser.add_argument('--tail-window', type=int, default=10)
+    parser.add_argument('--tail-quantile', type=float, default=0.8)
+    parser.add_argument('--tail-temp-floor', type=float, default=1.0)
+    args = parser.parse_args()
+    import math
+    if args.tail_window < 1 or not 0 < args.tail_quantile < 1 or not math.isfinite(args.tail_temp_floor) or args.tail_temp_floor <= 0:
+        parser.error('Invalid upper-tail window, quantile or positive temperature floor')
+    if args.pairing_every < 1 or (args.pairing_every != 1 and args.pairing_refresh != 'epoch'):
+        parser.error('--pairing-every must be positive; values >1 require --pairing-refresh epoch')
+    if args.pairing_cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment') and args.train_pairing != 'independent' and args.typeModel != 'NeuralNet':
+        parser.error('Alignment cost requires vanilla NeuralNet output layer')
+    import math
+    if not math.isfinite(args.ot_eps) or args.ot_eps <= 0 or args.ot_max_iters < 1:
+        parser.error('--ot-eps must be finite and positive; --ot-max-iters must be positive')
+    if args.train_pairing != 'independent':
+        if (args.type_problem not in ('QUBO', 'NK') or args.type_strategy != 'RL_EDA' or args.isUnivariate != 0
+            or args.knownIG or args.fixSamplingOrder or args.fixUpdateOrder or args.learnOrder
+            or args.dropoutGen != 0 or args.dropoutTrain != 0 or args.coeff_dropout != 1
+            or args.withoutCausalMaskTraining or args.modeCritic or args.shareParameters
+            or args.mode_gibbs_sampling):
+            parser.error('Bank pairing prototype requires vanilla (sigma,sigma) RL-EDA on binary QUBO/NK')
+
+    if args.log_every < 1:
+        parser.error('--log-every must be positive')
+
+    device = args.device
+    type_strategy = args.type_strategy
+    dim = args.dim
+    type_instance = args.type_instance
+    type_problem = args.type_problem
+    nb_restarts = args.nb_restarts
+    nb_instances_test = args.nb_instances_test
+    seed = args.seed
+    lambda_ = args.lambda_
+    verbose = args.verbose
+    budget = args.budget
+    typeModel = args.typeModel
+    isUnivariate = args.isUnivariate
+    knownIG = args.knownIG
+    fixSamplingOrder = args.fixSamplingOrder
+    fixUpdateOrder = args.fixUpdateOrder
+    numberHiddenLayersG = args.numberHiddenLayersG
+    nh = args.nh
+    beta = args.beta
+    dropoutGen = args.dropoutGen
+    dropoutTrain = args.dropoutTrain
+    withoutCausalMaskTraining = args.withoutCausalMaskTraining
+
+    coeff_dropout = args.coeff_dropout
+
+    nb_train = args.nb_train
+    
+    learnOrder = args.learnOrder
+
+    modeCritic = args.modeCritic
+
+    alpha = args.alpha
+
+    shareParameters = args.shareParameters
+
+    mode_gibbs_sampling = args.mode_gibbs_sampling
+    nb_sampling_gibbs = args.nb_sampling_gibbs
+
+
+    typeStrategy = "RL-EDA"
+
+
+
+
+    
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    random.seed(seed)
+
+    N = dim
+
+    # OLCO: portable output paths; algorithm and RNG behavior unchanged.
+    pathResult = os.path.join("results", "results_Multivariate-RL-EDA", typeStrategy,
+                              type_problem, str(dim), str(type_instance)) + os.sep
+    os.makedirs(pathResult, exist_ok=True)
+    # OLCO run naming v1
+    started_at = run_start_time()
+    first_instance = 1 if type_problem == "QUBO" else 0
+    instance_range = f"{first_instance}to{first_instance + nb_instances_test - 1}"
+    problem_tag = problem_label(type_problem.lower(), N, type_instance, "rl-eda", instance_range, seed)
+    result_stem = experiment_name("rl-eda", problem_tag + f"-r{nb_restarts}", started_at)
+    name_file_result = result_stem + ".txt"
+    # Preserve every original CLI setting in a short sidecar instead of the filename.
+    with open(os.path.join(pathResult, result_stem + ".config.json"), "x", encoding="utf-8") as config_file:
+        json.dump(vars(args), config_file, indent=2)
+    print("RESULT_FILE=" + os.path.abspath(pathResult + name_file_result), flush=True)
+
+    if (type_problem == "QUBO"):
+
+        instance_path = "instances/QUBO/"
+        tensor_Q_test = getTensorInstances_QUBO(instance_path, nb_instances_test, nb_restarts, N, type_instance, device,
+                                                "test")
+    elif(type_problem == "NK"):
+
+        D = 2
+        vectorIndex = np.zeros((type_instance + 1))
+        for i in range(type_instance + 1):
+            vectorIndex[i] = D ** (type_instance - i)
+        vectorIndex_th = torch.tensor(vectorIndex, dtype=torch.float32).to(device)
+
+
+        tensor_matrix_locus, tensor_matrix_contrib, tensor_Q_test = getTensorInstances_NK("instances/nk/" + str(dim) + "/" + str(type_instance) + "/", nb_instances_test, nb_restarts, lambda_, dim, D, type_instance, device)
+
+    elif(type_problem == "NK3"):
+
+        D = 3
+        vectorIndex = np.zeros((type_instance + 1))
+        for i in range(type_instance + 1):
+            vectorIndex[i] = D ** (type_instance - i)
+        vectorIndex_th = torch.tensor(vectorIndex, dtype=torch.float32).to(device)
+
+
+        tensor_matrix_locus, tensor_matrix_contrib, tensor_Q_test = getTensorInstances_NK("instances/nk3/" + str(dim) + "/" + str(type_instance) + "/", nb_instances_test, nb_restarts, lambda_, dim, D, type_instance, device)
+
+    elif (type_problem == "nasbench_full"):
+
+        from bbdob import NasBench101
+        from environment.nasbench import get_Score_trajectories_nasbench_cuda
+
+
+        objective = NasBench101(filename="instances/nasbench/nasbench_full.tfrecord")
+        N = 26
+        
+        
+
+    factory = FactoryStrategyEA()
+
+
+    if (type_problem == "NK3"):
+        dim_variables = [3 for i in range(N)]
+    elif (type_problem == "nasbench" or type_problem == "nasbench_full"):
+        dim_variables = [2 for i in range(21)]
+        dim_variables.extend([3 for i in range(5)])
+        
+    else:
+        dim_variables = None
+
+
+    strategy = factory.createStrategyEA(typeStrategy, dim, lambda_, alpha, beta, device,  typeModel, numberHiddenLayersG, nh, isUnivariate, dropoutGen, dropoutTrain, withoutCausalMaskTraining, dim_variables, learnOrder, 1, modeCritic, shareParameters, nb_train, coeff_dropout, mode_gibbs_sampling, nb_sampling_gibbs)
+    from utils.ot_pairing import PopulationPairing
+    strategy.population_pairing = PopulationPairing(args.train_pairing, args.seed, args.ot_eps, args.ot_max_iters, args.pairing_refresh, args.pairing_cost, args.pairing_every, args.tail_window, args.tail_quantile, args.tail_temp_floor)
+
+        
+        
+    # OLCO structured logging v1
+    run_logger = BaselineLogger(pathResult + name_file_result, {**vars(args), "started_at": started_at.isoformat(), "time_zone": "Asia/Saigon"})
+    strategy.run_logger = run_logger
+
+    if(knownIG):
+        
+        if(type_problem == "QUBO" or type_problem == "NK" or type_problem == "NK3"):
+            DAG = tensor_Q_test.unsqueeze(1).repeat(1, lambda_, 1, 1).to(device)
+            DAG = torch.where(DAG != 0, 1, 0)
+        else:
+            print("IG unknown")
+            
+        strategy.setKnownDAG(DAG)
+    
+    if(fixSamplingOrder):
+        
+        order = torch.tensor(np.arange(dim)).to(device)
+        
+        order = order.unsqueeze(0).unsqueeze(1)
+        order = order.repeat(nb_instances_test*nb_restarts, lambda_, 1)
+        strategy.setKnownOrder(order)
+    
+    if(fixUpdateOrder):
+        strategy.setSameDagTraining()
+
+    
+
+    if (type_problem == "QUBO"):
+        list_scores = get_Score_trajectoriesQUBO_cuda(strategy, N, nb_instances_test, nb_restarts, budget, lambda_, tensor_Q_test, device, verbose, pathResult + name_file_result)
+    
+    elif (type_problem == "NK" or type_problem == "NK3"):
+        list_scores = get_Score_trajectoriesNK_cuda(strategy, N,  type_instance, D, nb_instances_test, nb_restarts, 
+                                                    budget, lambda_,
+                                                    vectorIndex_th, tensor_matrix_locus,
+                                                    tensor_matrix_contrib, device, verbose, pathResult + name_file_result)
+    elif (type_problem == "nasbench" or type_problem=="nasbench_full"):
+        list_scores = get_Score_trajectories_nasbench_cuda(objective, strategy,  nb_instances_test, budget, lambda_,  device, verbose, pathResult + name_file_result )            
+                
+
+
+    run_logger.finish()

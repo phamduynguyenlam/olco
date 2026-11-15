@@ -1,6 +1,7 @@
 # RL-EDA population-to-order pairing prototype
 
-The ignored checkout `baseline/RL-EDA/source_code` is edited directly. The parent
+The source tree `baseline/RL-EDA/source_code` is edited directly and belongs to
+the parent repository (no nested `.git`). The parent
 repository tracks the reproducible adapter in `scripts/patch_rl_eda_pairing.py`,
 standalone helper `scripts/rl_eda_pairing.py`, and unified patch
 `scripts/patches/rl_eda_pairing.patch`. The existing IO adapter automatically

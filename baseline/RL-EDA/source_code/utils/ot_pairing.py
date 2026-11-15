@@ -1,0 +1,201 @@
+"""Standalone population pairing helper copied to upstream utils/ot_pairing.py.
+
+No dependence on the parent OLCO package. Bank and matching use distinct local
+CPU generators, so they neither consume rollout RNG nor affect each other's bank.
+"""
+import hashlib
+import copy
+import math
+from time import perf_counter
+import torch
+from collections import deque
+try:
+    from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores
+except ImportError:
+    from utils.cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores
+
+
+@torch.no_grad()
+def sinkhorn(cost, epsilon=.1, max_iters=200, tol=1e-6):
+    if cost.ndim != 2 or cost.shape[0] != cost.shape[1] or not torch.isfinite(cost).all():
+        raise ValueError('Sinkhorn expects a finite square cost matrix')
+    if not math.isfinite(epsilon) or epsilon <= 0 or max_iters < 1:
+        raise ValueError('Invalid Sinkhorn epsilon/iteration limit')
+    n = len(cost)
+    kernel = -cost.double()/epsilon
+    log_r = torch.zeros(n, device=cost.device, dtype=torch.double)
+    log_s = torch.zeros_like(log_r)
+    log_mass = -math.log(n)
+    for iteration in range(1, max_iters+1):
+        log_r = log_mass-torch.logsumexp(kernel+log_s[None, :], dim=1)
+        log_s = log_mass-torch.logsumexp(kernel+log_r[:, None], dim=0)
+        plan = (kernel+log_r[:, None]+log_s[None, :]).exp()
+        error = max((plan.sum(0)-1/n).abs().max().item(), (plan.sum(1)-1/n).abs().max().item())
+        if error <= tol:
+            break
+    return plan, error, iteration
+
+
+class PopulationPairing:
+    def __init__(self, mode='independent', seed=0, epsilon=.1, max_iters=200, refresh='population', cost='nll', refresh_every=1,
+                 tail_window=10, tail_quantile=.8, tail_temp_floor=1.):
+        if refresh not in ('population', 'epoch'):
+            raise ValueError('Unknown pairing refresh interval')
+        self.mode, self.seed, self.epsilon, self.max_iters = mode, seed, epsilon, max_iters
+        self.refresh = refresh
+        self.cost, self.refresh_every = cost, refresh_every
+        if cost not in ('nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment') or refresh_every < 1:
+            raise ValueError('Invalid pairing cost/refresh interval')
+        self.population = 0
+        self.epoch_records = []
+        self.cost_generator = None
+        self.context = None
+        if tail_window < 1 or not 0 < tail_quantile < 1 or not math.isfinite(tail_temp_floor) or tail_temp_floor <= 0:
+            raise ValueError('Invalid upper-tail window/quantile/temperature floor')
+        self.tail_history = deque(maxlen=tail_window)
+        self.tail_quantile, self.tail_temp_floor = tail_quantile, tail_temp_floor
+        self.tail_metrics = {}
+        self.ei_zero_counts = None
+        self.ei_populations = 0
+
+    def rng(self, stream, epoch=None):
+        seed = (int(self.seed)+104729*self.population+1000000007*stream
+                + (0 if epoch is None else 1000000000039*(epoch+1))) % (2**63-1)
+        return torch.Generator(device='cpu').manual_seed(seed)
+
+    @torch.no_grad()
+    def begin_population(self, strategy, X=None, fitness=None, generation_masks=None, old_probs=None, old_actions=None):
+        self.epoch_records = []
+        self.cost_generator = (copy.deepcopy(strategy.generator).eval().requires_grad_(False)
+                               if self.mode != 'independent' and self.refresh == 'epoch' else None)
+        self.context = None
+        self.tail_metrics = {}
+        if self.mode != 'independent' and self.cost != 'nll':
+            if X is None or old_probs is None or old_actions is None:
+                raise ValueError('Missing sorted generation-context pairing data')
+            self.context = {'old_probs': old_probs.detach(), 'old_actions': old_actions.detach()}
+            if self.cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment'):
+                signal = fitness
+                if self.cost == 'best-of-two-alignment':
+                    signal = best_of_two_scores(fitness)
+                    self.tail_metrics = {
+                        'best_of_two_score_mean': signal.mean(1).cpu().tolist(),
+                        'best_of_two_positive_fraction': (signal > 0).float().mean(1).cpu().tolist(),
+                        'best_of_two_all_zero': (~(signal > 0).any(1)).cpu().tolist(),
+                    }
+                if self.cost in ('upper-tail-alignment', 'ei-alignment'):
+                    if self.cost == 'ei-alignment':
+                        signal, self.tail_metrics = expected_improvement_scores(fitness, self.tail_history, self.tail_quantile)
+                        zeros = torch.tensor(self.tail_metrics['ei_all_zero'], dtype=torch.long)
+                        if self.ei_zero_counts is None:
+                            self.ei_zero_counts = torch.zeros_like(zeros)
+                        self.ei_zero_counts += zeros
+                        self.ei_populations += 1
+                        self.tail_metrics['ei_all_zero_rate'] = (self.ei_zero_counts.double()/self.ei_populations).tolist()
+                        self.tail_metrics['ei_populations'] = self.ei_populations
+                    else:
+                        signal, self.tail_metrics = upper_tail_scores(fitness, self.tail_history,
+                                                                     self.tail_quantile, self.tail_temp_floor)
+                    # Append AFTER freezing the thresholds and signal, never within epochs.
+                    self.tail_history.append(fitness.detach().cpu().clone())
+                generator = self.cost_generator if self.cost_generator is not None else strategy.generator
+                q, hidden, derivative = output_forward(generator, X, generation_masks, strategy)
+                self.context['reference'] = reference_gradient(hidden, q, derivative, X, signal,
+                    stable_center=self.cost in ('upper-tail-alignment', 'ei-alignment'),
+                    center=self.cost != 'best-of-two-alignment')
+                if self.cost == 'best-of-two-alignment':
+                    w, b = self.context['reference']
+                    self.tail_metrics['best_of_two_reference_norm'] = (w.square().sum((1,2))+b.square().sum(1)).sqrt().cpu().tolist()
+                if self.cost in ('upper-tail-alignment', 'ei-alignment'):
+                    w, b = self.context['reference']
+                    self.tail_metrics['tail_reference_norm'] = (w.square().sum((1,2))+b.square().sum(1)).sqrt().cpu().tolist()
+
+    def finish_epochs(self):
+        records = self.epoch_records
+        if not records:
+            raise RuntimeError('No epoch pairing records')
+        result = {**records[-1], 'pairing_epochs': records.copy(), 'pairing_refreshes': len(records),
+                  'pairing_seconds': sum(r['pairing_seconds'] for r in records),
+                  'pairing_marginal_error': max(r['pairing_marginal_error'] for r in records),
+                  'pairing_iters': max(r['pairing_iters'] for r in records),
+                  'pairing_columns_valid': all(r['pairing_columns_valid'] for r in records),
+                  'pairing_mean_cost': sum(r['pairing_mean_cost'] for r in records)/len(records),
+                  'pairing_matched_cost': sum(r['pairing_matched_cost'] for r in records)/len(records)}
+        self.population += 1
+        self.cost_generator = None
+        self.context = None
+        self.epoch_records = []
+        return result
+
+    @torch.no_grad()
+    def match(self, strategy, sorted_population, epoch=None, cost_generator=None):
+        if self.mode == 'independent':
+            return None, {}
+        if self.mode not in ('random-bank', 'sinkhorn', 'hungarian'):
+            raise ValueError('Unknown pairing mode')
+        device = sorted_population.device
+        if device.type == 'cuda':
+            torch.cuda.synchronize(device)
+        started = perf_counter()
+        runs, batch, n = sorted_population.shape
+        orders = torch.rand(runs, batch, n, generator=self.rng(1, epoch)).argsort(-1)
+        P = torch.nn.functional.one_hot(orders.to(device), n).float()
+        A = torch.ones(n, n, device=device).triu(1)
+        bank = P.transpose(-1, -2) @ A @ P
+        # Rows remain exactly the fitness-sorted input_pop order.
+        costs = sorted_population.new_empty(runs, batch, batch)
+        for column in range(batch):
+            masks = bank[:, column:column+1].expand(-1, batch, -1, -1)
+            generator = strategy.generator if cost_generator is None else cost_generator
+            costs[:, :, column] = column_cost(self.cost, generator, sorted_population, masks, strategy, self.context)
+        if not torch.isfinite(costs).all():
+            raise FloatingPointError('Nonfinite pairing costs')
+        errors, iterations, assignment, selected_mass = [], [], [], []
+        random_rng = self.rng(2, epoch)
+        if self.mode in ('sinkhorn', 'hungarian'):
+            from scipy.optimize import linear_sum_assignment
+        for run in range(runs):
+            if self.mode == 'random-bank':
+                columns = torch.randperm(batch, generator=random_rng).to(device)
+                errors.append(0.)
+                iterations.append(0)
+                selected_mass.append(0.)
+            elif self.mode == 'sinkhorn':
+                plan, error, count = sinkhorn(costs[run], self.epsilon, self.max_iters)
+                rows, cols = linear_sum_assignment(-plan.cpu().numpy())
+                columns = torch.empty(batch, device=device, dtype=torch.long)
+                columns[torch.as_tensor(rows, device=device)] = torch.as_tensor(cols, device=device)
+                errors.append(error)
+                iterations.append(count)
+                selected_mass.append(plan[torch.arange(batch, device=device), columns].sum().item())
+            else:
+                rows, cols = linear_sum_assignment(costs[run].cpu().numpy())
+                columns = torch.empty(batch, device=device, dtype=torch.long)
+                columns[torch.as_tensor(rows, device=device)] = torch.as_tensor(cols, device=device)
+                errors.append(0.)
+                iterations.append(0)
+                selected_mass.append(0.)
+            if not torch.equal(columns.sort().values, torch.arange(batch, device=device)):
+                raise RuntimeError('Pairing must use every bank column exactly once per run')
+            assignment.append(columns)
+        columns = torch.stack(assignment)
+        matched = bank.gather(1, columns[:, :, None, None].expand(-1, -1, n, n)).detach()
+        if device.type == 'cuda':
+            torch.cuda.synchronize(device)
+        info = {'train_pairing': self.mode, 'pairing_seconds': perf_counter()-started,
+                'pairing_marginal_error': max(errors), 'pairing_iters': max(iterations),
+                'pairing_columns_valid': True, 'pairing_population': self.population,
+                'pairing_columns': columns.cpu().tolist(), 'pairing_errors_per_run': errors,
+                'pairing_iters_per_run': iterations, 'pairing_selected_mass': selected_mass,
+                'pairing_mean_cost': costs.mean().item(),
+                'pairing_matched_cost': costs.gather(2, columns[:, :, None]).mean().item(),
+                'pairing_bank_sha256': hashlib.sha256(orders.numpy().tobytes()).hexdigest()}
+        info.update(pairing_refresh=self.refresh, pairing_refreshes=1, pairing_epoch=epoch,
+                    pairing_cost=self.cost, pairing_refresh_every=self.refresh_every,
+                    pairing_cost_reference='population-snapshot' if epoch is not None else 'population-current')
+        info.update(self.tail_metrics)
+        if epoch is None:
+            self.population += 1
+        else:
+            self.epoch_records.append(info)
+        return matched, info

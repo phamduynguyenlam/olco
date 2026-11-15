@@ -1,0 +1,54 @@
+"""Portable experiment names shared by OLCO, sweeps, and the RL-EDA adapter."""
+from datetime import datetime, timedelta, timezone
+import hashlib
+import re
+
+
+RUN_TIMEZONE = timezone(timedelta(hours=7), "Asia/Saigon")
+
+
+def run_start_time():
+    return datetime.now(RUN_TIMEZONE)
+
+
+def slug(value, limit=48):
+    text = re.sub(r"[^a-zA-Z0-9.-]+", "-", str(value)).strip(".-").lower() or "run"
+    if len(text) > limit:
+        digest = hashlib.sha256(str(value).encode("utf-8")).hexdigest()[:6]
+        text = text[:limit-7] + "-" + digest
+    return text
+
+
+def experiment_name(algorithm, problem, started_at=None):
+    when = started_at or run_start_time()
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=RUN_TIMEZONE)
+    stamp = when.astimezone(RUN_TIMEZONE).strftime("%Y%m%d-%H%M%S-%f")
+    return f"{slug(algorithm)}_{slug(problem, 64)}_{stamp}"
+
+
+def problem_label(problem, n, epistasis, source, instance=None, seed=None):
+    kind = "t" if problem.lower() == "qubo" else "k"
+    source_tag = "puboi" if problem.lower() == "qubo" and source == "rl-eda" else {"generated": "gen", "rl-eda": "rleda"}.get(source, source)
+    label = f"{problem.lower()}{n}-{kind}{epistasis}-{source_tag}"
+    if instance is not None:
+        label += "-i" + slug(instance, 16)
+    if seed is not None:
+        label += "-s" + slug(seed, 16)
+    return label
+
+
+def run_directory_name(config, started_at=None):
+    algorithm = "olco-" + config.policy_arch
+    if getattr(config, "resolved_cross_training", "none") == "prior":
+        algorithm += "-prior"
+    if config.policy_mode != "hybrid":
+        algorithm += "-" + config.policy_mode
+    if config.graph_mode == "learned":
+        algorithm += "-glearned"
+    if config.optimizer != "ppo":
+        algorithm += "-" + config.optimizer
+    if getattr(config, "mode", "train") != "train":
+        algorithm += "-" + config.mode
+    problem = problem_label(config.problem, config.n, config.epistasis, config.instance_source, config.instance, config.seed)
+    return experiment_name(algorithm, problem, started_at)
