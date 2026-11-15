@@ -1,5 +1,9 @@
 # RL-EDA population-to-order pairing prototype
 
+The constrained exploration variant is documented under **Entropy LP pairing**
+below. It uses two score matrices and a fitness constraint, rather than a single
+cost passed to Hungarian or Sinkhorn.
+
 The source tree `baseline/RL-EDA/source_code` is edited directly and belongs to
 the parent repository (no nested `.git`). The parent
 repository tracks the reproducible adapter in `scripts/patch_rl_eda_pairing.py`,
@@ -335,3 +339,81 @@ Compare against EI and sigmoid alignment with the same remaining settings.
 Tests check the numerical example, ties/singletons, row permutation invariance,
 uncentered generation reference, candidate gradients against autograd and the
 exact expected-best-of-two gradient on an enumerated Bernoulli problem.
+
+
+## Entropy LP pairing
+
+Run `--train-pairing entropy-lp --pairing-cost entropy-fitness` (the mode also
+selects this cost automatically when `--pairing-cost` is omitted). This variant
+maximizes conditional-entropy progress with predicted best-of-two fitness
+progress at least that of uniform random coupling on the SAME bank.
+It uses the existing output-layer approximation and zero additional FE.
+
+At population start, use the frozen old policy and the sorted generation
+contexts to construct two uncentered score-function references:
+
+- Fitness: `a_i=mean_{j!=i} max(f_i-f_j,0)`, then `G_F=mean_i a_i grad log q_i`.
+  As in best-of-two alignment, this is HALF the best-of-two gradient estimator;
+  multiplying it by 2 leaves the feasible set and LP optimizer unchanged.
+- Entropy: `s_i=-mean_bits log p_generation(observed_bit)`, then
+  `G_H=mean_i s_i grad log q_i`. The joint log probability is used in the score
+  gradient, while `s_i` includes the required division by problem dimension.
+  Scores are detached; neither reference subtracts its batch mean.
+
+Each bank column uses one forward to obtain candidate output-layer gradients
+`g_im` of the original signed-rank ratio minus KL surrogate. Compute
+`A_im=<G_F,g_im>` and `E_im=<G_H,g_im>`, preserving generation denominators and
+KL references. Solve independently for every instance/restart using SciPy HiGHS:
+
+```text
+maximize sum Gamma_im E_im
+subject to Gamma >= 0,
+           Gamma 1 = Gamma.T 1 = 1/B,
+           sum Gamma_im A_im >= A.mean()
+```
+
+Rows follow fitness-sorted solutions; columns follow the private-RNG order
+bank. The uniform coupling `Gamma_0=1/B^2` is always feasible. Objective and
+fitness constraint are rescaled independently for numerical conditioning;
+there is no hand-chosen mixing coefficient or entropy regularization. The LP
+dual coefficient is logged in the original score units. `--ot-eps` and
+`--ot-max-iters` are unused by this solver, as are all `--tail-*` options.
+
+The soft solution is NOT rounded by Hungarian. Decompose `B*Gamma` into a
+Birkhoff mixture of whole permutations, validate reconstruction, and sample one
+whole bijection per refresh using a separate private RNG stream. Return its
+matched masks to the unchanged RL-EDA loss/update loop; hold it until the next
+refresh. The bank stream remains identical to other modes at the same
+seed/population/epoch. Constraints hold for the linear score IN EXPECTATION
+over this permutation sampling, within numerical tolerance. An individual
+sample can fall below the fitness baseline. No LP failure is silently replaced
+with an unrelated matcher. Equal fitness yields a vacuous fitness constraint,
+so entropy still determines the coupling; singletons remain supported.
+
+`pairing.jsonl` records `generation_surprisal_mean`, both reference norms and
+`entropy_lp_per_run` for each refresh. Each run record includes the uniform-bank
+fitness/entropy baselines, LP expected scores, fitness slack, dual lambda,
+marginal error, iteration count, soft plan, mixture weights/permutations,
+selected component, reconstruction error, mixture expected scores, and sampled
+fitness/entropy scores. Generic `pairing_mean_cost`/`pairing_matched_cost` are
+negative entropy projections in this mode, not NLL or realized entropy.
+The standard CONFIG/TRAIN/DONE format and per-population CSV schedule remain.
+
+From root, apply the adapter and run QUBO128/type5/instance1/seed0, 10,000 FE,
+50 epochs per population and refresh every 5 epochs:
+
+```powershell
+python scripts/patch_rl_eda_io.py
+cd baseline/RL-EDA/source_code
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing entropy-lp --pairing-cost entropy-fitness --pairing-refresh epoch --pairing-every 5
+```
+
+Compare with best-of-two Hungarian and random-bank at the same bank refresh,
+budget and 50 epochs. LP adds solver/decomposition time. All projections are
+fixed-snapshot, in-batch, output-layer first-order estimates. Adam updates are
+not linear in the coupling and these estimates do not guarantee realized
+fitness gains, higher marginal entropy, or plateau escape. No preconditioner
+or extra post-update oracle probes are introduced. Existing fitness logs and
+next-population generation surprisal permit observation, not a held-out causal
+validation of these predictions. Controlled post-update probes would require
+separate explicit FE accounting for fitness.

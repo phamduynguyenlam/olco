@@ -118,6 +118,16 @@ def alignment_cost(hidden, q, derivative, X, old_probs, old_actions, ranks, beta
 
 
 @torch.no_grad()
+def entropy_fitness_column(generator, X, masks, strategy, context):
+    """Two maximize-direction projections from ONE forward per bank column."""
+    q, hidden, derivative = output_forward(generator, X, masks, strategy)
+    args = (hidden, q, derivative, X, context['old_probs'], context['old_actions'],
+            strategy.weights.to(X), strategy.beta)
+    return (-alignment_cost(*args, context['reference']),
+            -alignment_cost(*args, context['entropy_reference']))
+
+
+@torch.no_grad()
 def column_cost(name, generator, X, masks, strategy, context=None):
     if name == 'nll':
         q = bounded(strategy, generator(X, masks, strategy.mask_categorical))

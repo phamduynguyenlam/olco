@@ -209,7 +209,8 @@ Plotting supports all three architectures and historical shared-v1 logs.
 
 ## RL-EDA baseline
 
-Population order-bank ablations (`independent`, `random-bank`, `sinkhorn`) are
+Population order-bank ablations (`independent`, `random-bank`, `sinkhorn`,
+`hungarian`, `entropy-lp`) are
 documented in [RL-EDA pairing](docs/rl_eda_pairing.md). The IO adapter also installs
 the reproducible pairing changes into the baseline source tree.
 

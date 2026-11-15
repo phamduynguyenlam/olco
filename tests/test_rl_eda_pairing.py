@@ -95,6 +95,7 @@ if __name__ == '__main__':
     assert pairing_edits(a, b) == (a, b)
     assert "'ei-alignment'" in a
     assert "'best-of-two-alignment'" in a
+    assert "'entropy-lp'" in a and "'entropy-fitness'" in a
     assert b.index('pairing.match(self, input_pop)') < b.index('for epoch in pbar')
     assert 'ratio = -generated_probas_action / proba_action_init.data' in b
     assert 'd_kl = kl_divergence(init_distributions.data, generated_probas)' in b

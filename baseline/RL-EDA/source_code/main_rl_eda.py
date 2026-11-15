@@ -78,22 +78,29 @@ if __name__ == '__main__':
 
     parser.add_argument('--log-every', type=int, default=1, help='Terminal interval in generations; CSV records every generation')
     # OLCO population pairing v1
-    parser.add_argument('--train-pairing', choices=['independent', 'random-bank', 'sinkhorn', 'hungarian'], default='independent')
+    parser.add_argument('--train-pairing', choices=['independent', 'random-bank', 'sinkhorn', 'hungarian', 'entropy-lp'], default='independent')
     parser.add_argument('--ot-eps', type=float, default=0.1, help='Sinkhorn temperature for mean NLL cost')
     parser.add_argument('--ot-max-iters', type=int, default=200)
     parser.add_argument('--pairing-refresh', choices=['population', 'epoch'], default='population')
-    parser.add_argument('--pairing-cost', choices=['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment'], default='nll')
+    parser.add_argument('--pairing-cost', choices=['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment', 'entropy-fitness'], default='nll')
     parser.add_argument('--pairing-every', type=int, default=1)
     parser.add_argument('--tail-window', type=int, default=10)
     parser.add_argument('--tail-quantile', type=float, default=0.8)
     parser.add_argument('--tail-temp-floor', type=float, default=1.0)
     args = parser.parse_args()
+    # OLCO entropy LP v1
+    if args.train_pairing == 'entropy-lp':
+        if args.pairing_cost not in ('nll', 'entropy-fitness'):
+            parser.error('entropy-lp requires --pairing-cost entropy-fitness (or default)')
+        args.pairing_cost = 'entropy-fitness'
+    elif args.pairing_cost == 'entropy-fitness':
+        parser.error('--pairing-cost entropy-fitness requires --train-pairing entropy-lp')
     import math
     if args.tail_window < 1 or not 0 < args.tail_quantile < 1 or not math.isfinite(args.tail_temp_floor) or args.tail_temp_floor <= 0:
         parser.error('Invalid upper-tail window, quantile or positive temperature floor')
     if args.pairing_every < 1 or (args.pairing_every != 1 and args.pairing_refresh != 'epoch'):
         parser.error('--pairing-every must be positive; values >1 require --pairing-refresh epoch')
-    if args.pairing_cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment') and args.train_pairing != 'independent' and args.typeModel != 'NeuralNet':
+    if args.pairing_cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment', 'entropy-fitness') and args.train_pairing != 'independent' and args.typeModel != 'NeuralNet':
         parser.error('Alignment cost requires vanilla NeuralNet output layer')
     import math
     if not math.isfinite(args.ot_eps) or args.ot_eps <= 0 or args.ot_max_iters < 1:

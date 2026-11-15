@@ -117,6 +117,19 @@ def pairing_edits(main, strategy):
                         "['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment']")
     main = main.replace("args.pairing_cost in ('alignment', 'upper-tail-alignment', 'ei-alignment')",
                         "args.pairing_cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment')")
+    if '# OLCO entropy LP v1' not in main:
+        main = main.replace("['independent', 'random-bank', 'sinkhorn', 'hungarian']",
+                            "['independent', 'random-bank', 'sinkhorn', 'hungarian', 'entropy-lp']")
+        main = main.replace("'best-of-two-alignment']", "'best-of-two-alignment', 'entropy-fitness']")
+        main = main.replace("'best-of-two-alignment')", "'best-of-two-alignment', 'entropy-fitness')")
+        main = main.replace('    args = parser.parse_args()', '''    args = parser.parse_args()
+    # OLCO entropy LP v1
+    if args.train_pairing == 'entropy-lp':
+        if args.pairing_cost not in ('nll', 'entropy-fitness'):
+            parser.error('entropy-lp requires --pairing-cost entropy-fitness (or default)')
+        args.pairing_cost = 'entropy-fitness'
+    elif args.pairing_cost == 'entropy-fitness':
+        parser.error('--pairing-cost entropy-fitness requires --train-pairing entropy-lp')''')
     ast.parse(main)
     ast.parse(strategy)
     return main, strategy

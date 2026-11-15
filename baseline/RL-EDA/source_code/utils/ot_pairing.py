@@ -10,9 +10,9 @@ from time import perf_counter
 import torch
 from collections import deque
 try:
-    from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores
+    from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores, entropy_fitness_column
 except ImportError:
-    from utils.cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores
+    from utils.cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores, entropy_fitness_column
 
 
 @torch.no_grad()
@@ -36,6 +36,94 @@ def sinkhorn(cost, epsilon=.1, max_iters=200, tol=1e-6):
     return plan, error, iteration
 
 
+def entropy_transport(fitness, entropy):
+    """Maximize entropy projection subject to uniform-bank fitness baseline.
+
+    Inputs are maximize-direction scores, not minimization costs. Return an
+    unregularized balanced coupling with mass 1, solved independently per run.
+    Rescaling improves numerical conditioning without changing the problem.
+    """
+    import numpy as np
+    from scipy.optimize import linprog
+    A = np.asarray(fitness, dtype=np.float64)
+    E = np.asarray(entropy, dtype=np.float64)
+    if A.ndim != 2 or A.shape[0] != A.shape[1] or E.shape != A.shape or not A.size:
+        raise ValueError('Entropy LP requires two equally sized square score matrices')
+    if not np.isfinite(A).all() or not np.isfinite(E).all():
+        raise ValueError('Entropy LP scores must be finite')
+    n = len(A)
+    centered = A-A.mean()
+    a_scale = np.abs(centered).max() or 1.
+    e_scale = np.abs(E).max() or 1.
+    rows = np.repeat(np.eye(n), n, axis=1)
+    cols = np.tile(np.eye(n), (1, n))
+    result = linprog(-E.ravel()/e_scale,
+                     A_ub=-centered.reshape(1,-1)/a_scale, b_ub=[0.],
+                     A_eq=np.concatenate((rows,cols)), b_eq=np.full(2*n,1/n),
+                     bounds=(0,None), method='highs',
+                     options={'primal_feasibility_tolerance': 1e-9,
+                              'dual_feasibility_tolerance': 1e-9})
+    if not result.success:
+        raise RuntimeError('Entropy LP failed: '+result.message)
+    plan = result.x.reshape(n,n).clip(min=0)
+    error = max(np.abs(plan.sum(0)-1/n).max(),np.abs(plan.sum(1)-1/n).max())
+    slack = float((plan*A).sum()-A.mean())
+    if error > 1e-7 or slack/a_scale < -1e-7:
+        raise RuntimeError('Entropy LP solution violates numerical feasibility checks')
+    return plan, {
+        'lp_fitness_baseline': float(A.mean()),
+        'lp_fitness_expected': float((plan*A).sum()),
+        'lp_fitness_slack': slack,
+        'lp_entropy_baseline': float(E.mean()),
+        'lp_entropy_expected': float((plan*E).sum()),
+        'lp_dual_lambda': float(-result.ineqlin.marginals[0]*e_scale/a_scale),
+        'lp_marginal_error': float(error), 'lp_iters': int(result.nit),
+    }
+
+
+def decompose_coupling(plan):
+    """Birkhoff decomposition of B*Gamma; no Hungarian rounding of the LP.
+
+    Return weights and entire bijections, checking reconstruction after dropping
+    at most numerical residual mass. Sampling these weights preserves the plan
+    in expectation up to the reported numerical tolerance.
+    """
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+    plan = np.asarray(plan,dtype=np.float64)
+    n = len(plan)
+    if plan.shape != (n,n) or not np.isfinite(plan).all() or (plan < 0).any():
+        raise ValueError('Invalid coupling for Birkhoff decomposition')
+    target = n*plan
+    if max(np.abs(target.sum(0)-1).max(),np.abs(target.sum(1)-1).max()) > 1e-7:
+        raise ValueError('Coupling must have uniform 1/B marginals')
+    residual = target.copy()
+    weights, permutations = [], []
+    for _ in range(n*n+1):
+        if residual.sum()/n <= 1e-10:
+            break
+        rows, cols = linear_sum_assignment(np.where(residual > 0,0.,1.))
+        weight = float(residual[rows,cols].min())
+        if weight <= 0:
+            break
+        permutation = np.empty(n,dtype=np.int64)
+        permutation[rows] = cols
+        weights.append(weight)
+        permutations.append(permutation)
+        residual[rows,cols] -= weight
+    if not weights:
+        raise RuntimeError('Could not decompose entropy coupling')
+    weights = np.asarray(weights)
+    weights /= weights.sum()
+    reconstructed = np.zeros_like(target)
+    for weight, cols in zip(weights,permutations):
+        reconstructed[np.arange(n),cols] += weight
+    error = float(np.abs(reconstructed-target).max())
+    if error > 1e-7:
+        raise RuntimeError('Birkhoff decomposition reconstruction failed')
+    return weights, permutations, error
+
+
 class PopulationPairing:
     def __init__(self, mode='independent', seed=0, epsilon=.1, max_iters=200, refresh='population', cost='nll', refresh_every=1,
                  tail_window=10, tail_quantile=.8, tail_temp_floor=1.):
@@ -43,8 +131,12 @@ class PopulationPairing:
             raise ValueError('Unknown pairing refresh interval')
         self.mode, self.seed, self.epsilon, self.max_iters = mode, seed, epsilon, max_iters
         self.refresh = refresh
+        if mode == 'entropy-lp' and cost == 'nll':
+            cost = 'entropy-fitness'
+        if (mode == 'entropy-lp') != (cost == 'entropy-fitness'):
+            raise ValueError('entropy-lp requires entropy-fitness scores and vice versa')
         self.cost, self.refresh_every = cost, refresh_every
-        if cost not in ('nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment') or refresh_every < 1:
+        if cost not in ('nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment', 'entropy-fitness') or refresh_every < 1:
             raise ValueError('Invalid pairing cost/refresh interval')
         self.population = 0
         self.epoch_records = []
@@ -74,9 +166,9 @@ class PopulationPairing:
             if X is None or old_probs is None or old_actions is None:
                 raise ValueError('Missing sorted generation-context pairing data')
             self.context = {'old_probs': old_probs.detach(), 'old_actions': old_actions.detach()}
-            if self.cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment'):
+            if self.cost in ('alignment', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment', 'entropy-fitness'):
                 signal = fitness
-                if self.cost == 'best-of-two-alignment':
+                if self.cost in ('best-of-two-alignment', 'entropy-fitness'):
                     signal = best_of_two_scores(fitness)
                     self.tail_metrics = {
                         'best_of_two_score_mean': signal.mean(1).cpu().tolist(),
@@ -102,7 +194,17 @@ class PopulationPairing:
                 q, hidden, derivative = output_forward(generator, X, generation_masks, strategy)
                 self.context['reference'] = reference_gradient(hidden, q, derivative, X, signal,
                     stable_center=self.cost in ('upper-tail-alignment', 'ei-alignment'),
-                    center=self.cost != 'best-of-two-alignment')
+                    center=self.cost not in ('best-of-two-alignment', 'entropy-fitness'))
+                if self.cost == 'entropy-fitness':
+                    fw, fb = self.context['reference']
+                    self.tail_metrics['fitness_reference_norm'] = (fw.square().sum((1,2))+fb.square().sum(1)).sqrt().cpu().tolist()
+                    observed = torch.where(X == 1,q,1-q)
+                    surprisal = -observed.log().mean(-1)
+                    self.context['entropy_reference'] = reference_gradient(
+                        hidden,q,derivative,X,surprisal,center=False)
+                    w, b = self.context['entropy_reference']
+                    self.tail_metrics['entropy_reference_norm'] = (w.square().sum((1,2))+b.square().sum(1)).sqrt().cpu().tolist()
+                    self.tail_metrics['generation_surprisal_mean'] = surprisal.mean(1).cpu().tolist()
                 if self.cost == 'best-of-two-alignment':
                     w, b = self.context['reference']
                     self.tail_metrics['best_of_two_reference_norm'] = (w.square().sum((1,2))+b.square().sum(1)).sqrt().cpu().tolist()
@@ -131,7 +233,7 @@ class PopulationPairing:
     def match(self, strategy, sorted_population, epoch=None, cost_generator=None):
         if self.mode == 'independent':
             return None, {}
-        if self.mode not in ('random-bank', 'sinkhorn', 'hungarian'):
+        if self.mode not in ('random-bank', 'sinkhorn', 'hungarian', 'entropy-lp'):
             raise ValueError('Unknown pairing mode')
         device = sorted_population.device
         if device.type == 'cuda':
@@ -144,14 +246,22 @@ class PopulationPairing:
         bank = P.transpose(-1, -2) @ A @ P
         # Rows remain exactly the fitness-sorted input_pop order.
         costs = sorted_population.new_empty(runs, batch, batch)
+        fitness_scores = torch.empty_like(costs) if self.mode == 'entropy-lp' else None
         for column in range(batch):
             masks = bank[:, column:column+1].expand(-1, batch, -1, -1)
             generator = strategy.generator if cost_generator is None else cost_generator
-            costs[:, :, column] = column_cost(self.cost, generator, sorted_population, masks, strategy, self.context)
+            if self.mode == 'entropy-lp':
+                a, e = entropy_fitness_column(generator,sorted_population,masks,strategy,self.context)
+                fitness_scores[:,:,column] = a
+                costs[:,:,column] = -e
+            else:
+                costs[:, :, column] = column_cost(self.cost, generator, sorted_population, masks, strategy, self.context)
         if not torch.isfinite(costs).all():
             raise FloatingPointError('Nonfinite pairing costs')
         errors, iterations, assignment, selected_mass = [], [], [], []
         random_rng = self.rng(2, epoch)
+        coupling_rng = self.rng(3, epoch)
+        lp_records = []
         if self.mode in ('sinkhorn', 'hungarian'):
             from scipy.optimize import linear_sum_assignment
         for run in range(runs):
@@ -160,6 +270,28 @@ class PopulationPairing:
                 errors.append(0.)
                 iterations.append(0)
                 selected_mass.append(0.)
+            elif self.mode == 'entropy-lp':
+                a = fitness_scores[run].double().cpu().numpy()
+                e = -costs[run].double().cpu().numpy()
+                plan, record = entropy_transport(a,e)
+                weights, permutations, reconstruction_error = decompose_coupling(plan)
+                selected = int(torch.multinomial(torch.from_numpy(weights),1,generator=coupling_rng).item())
+                cols = permutations[selected]
+                columns = torch.as_tensor(cols,device=device)
+                record.update(lp_plan=plan.tolist(), lp_mixture_weights=weights.tolist(),
+                              lp_mixture_columns=[p.tolist() for p in permutations],
+                              lp_mixture_selected=selected, lp_reconstruction_error=reconstruction_error,
+                              lp_fitness_sampled=float(a[list(range(batch)),cols].mean()),
+                              lp_entropy_sampled=float(e[list(range(batch)),cols].mean()),
+                              lp_constraint_scope='expectation-over-sampled-permutations')
+                record['lp_fitness_mixture_expected'] = float(sum(
+                    w*a[list(range(batch)),p].mean() for w,p in zip(weights,permutations)))
+                record['lp_entropy_mixture_expected'] = float(sum(
+                    w*e[list(range(batch)),p].mean() for w,p in zip(weights,permutations)))
+                lp_records.append(record)
+                errors.append(record['lp_marginal_error'])
+                iterations.append(record['lp_iters'])
+                selected_mass.append(float(plan[list(range(batch)),cols].sum()))
             elif self.mode == 'sinkhorn':
                 plan, error, count = sinkhorn(costs[run], self.epsilon, self.max_iters)
                 rows, cols = linear_sum_assignment(-plan.cpu().numpy())
@@ -194,6 +326,8 @@ class PopulationPairing:
                     pairing_cost=self.cost, pairing_refresh_every=self.refresh_every,
                     pairing_cost_reference='population-snapshot' if epoch is not None else 'population-current')
         info.update(self.tail_metrics)
+        if lp_records:
+            info['entropy_lp_per_run'] = lp_records
         if epoch is None:
             self.population += 1
         else:
