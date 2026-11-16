@@ -130,6 +130,20 @@ def pairing_edits(main, strategy):
         args.pairing_cost = 'entropy-fitness'
     elif args.pairing_cost == 'entropy-fitness':
         parser.error('--pairing-cost entropy-fitness requires --train-pairing entropy-lp')''')
+    main = main.replace('Sinkhorn temperature for mean NLL cost',
+                        'Sinkhorn temperature for sign-flipped NLL (mean log probability)')
+    if '--pairing-bank-filter' not in main:
+        main = main.replace('    args = parser.parse_args()', '''    parser.add_argument('--pairing-bank-filter', choices=['none', 'low-pop-likelihood'], default='none')
+    parser.add_argument('--pairing-candidates', type=int, default=None, help='Number of candidate orders (default: lambda_)')
+    args = parser.parse_args()
+    # OLCO bank filter v1
+    candidate_count = args.lambda_ if args.pairing_candidates is None else args.pairing_candidates
+    if candidate_count < args.lambda_ or (args.pairing_bank_filter != 'none' and candidate_count <= args.lambda_):
+        parser.error('--pairing-candidates must be >= lambda_; filtering requires strictly more candidates')
+    if args.train_pairing == 'independent' and (args.pairing_bank_filter != 'none' or args.pairing_candidates is not None):
+        parser.error('Bank filtering/candidates require a bank pairing mode')''')
+        main = main.replace('args.tail_window, args.tail_quantile, args.tail_temp_floor)',
+                            'args.tail_window, args.tail_quantile, args.tail_temp_floor, args.pairing_bank_filter, args.pairing_candidates)')
     ast.parse(main)
     ast.parse(strategy)
     return main, strategy

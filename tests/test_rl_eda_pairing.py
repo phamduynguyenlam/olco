@@ -50,7 +50,7 @@ def test_independent_no_work_or_rng_consumption():
     assert torch.equal(rng, torch.get_rng_state())
 
 
-def test_cost_rows_follow_sorted_input_and_use_mean_nll():
+def test_cost_rows_follow_sorted_input_and_use_sign_flipped_nll():
     captured = []
     base = strategy()
     original = base.generator
@@ -65,7 +65,7 @@ def test_cost_rows_follow_sorted_input_and_use_mean_nll():
         assert torch.equal(population, X)
         assert torch.equal(column[:, 0], column[:, 1])
     p = original(X, masks, None).clamp(.001, .999)
-    expected = -torch.where(X == 1, p, 1-p).log().mean()
+    expected = torch.where(X == 1, p, 1-p).log().mean()
     assert info['pairing_matched_cost'] == pytest.approx(expected.item())
 
 
@@ -96,6 +96,7 @@ if __name__ == '__main__':
     assert "'ei-alignment'" in a
     assert "'best-of-two-alignment'" in a
     assert "'entropy-lp'" in a and "'entropy-fitness'" in a
+    assert '--pairing-bank-filter' in a and '--pairing-candidates' in a
     assert b.index('pairing.match(self, input_pop)') < b.index('for epoch in pbar')
     assert 'ratio = -generated_probas_action / proba_action_init.data' in b
     assert 'd_kl = kl_divergence(init_distributions.data, generated_probas)' in b

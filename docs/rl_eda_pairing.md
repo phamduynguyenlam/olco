@@ -37,7 +37,12 @@ Random matching from a fixed-per-population order bank:
 python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 20 --train-pairing random-bank
 ```
 
-Sinkhorn matching, epsilon=0.1 in **mean NLL** units:
+Sinkhorn matching, epsilon=0.1 for the **sign-flipped NLL** cost:
+
+As of 2026-11-16, `--pairing-cost nll` uses `mean(log(p_observed))`, the
+negative of its previous value. Minimizing this cost favors lower likelihood
+contexts; Hungarian/Sinkhorn solver directions remain unchanged. Earlier run
+logs retain their original sign convention. Independent sampling is unaffected.
 
 ```powershell
 python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 20 --train-pairing sinkhorn --ot-eps 0.1 --ot-max-iters 200
@@ -417,3 +422,74 @@ or extra post-update oracle probes are introduced. Existing fitness logs and
 next-population generation surprisal permit observation, not a held-out causal
 validation of these predictions. Controlled post-update probes would require
 separate explicit FE accounting for fitness.
+
+
+## Population-likelihood bank filter
+
+Bank selection and matching are independent options:
+`--pairing-bank-filter {none,low-pop-likelihood}` (default `none`) and
+`--pairing-candidates M` (default the population size B). Filtering requires
+M>B; all modes require M>=B. These options apply to bank pairing modes, not
+`independent`. Use M=40 and B=10 for the initial comparison.
+
+At each refresh, draw M orders with the existing private bank RNG. Evaluate
+the CURRENT fitness-sorted population under those orders using the frozen
+population-start policy. Define positive mean-bit NLL, then compute
+
+```text
+log_q = -n * nll.double()
+log_q_ref = logsumexp(log_q, dim=2, keepdim=True) - log(M)
+R = (log_q-log_q_ref).amax(dim=1)
+```
+
+The multiplication by n occurs BEFORE logsumexp: the reference is the mixture
+of whole-solution probabilities. The public matching cost named `nll` currently
+has REVERSED sign (mean log probability), so candidate scoring explicitly
+negates it to obtain positive NLL before this calculation. It does not change
+the matching cost sign or any fitness objective.
+
+`low-pop-likelihood` stably sorts R independently per instance/restart and
+keeps exactly the B smallest columns. It minimizes the worst retained R among
+candidate subsets of size B. Positive scores are valid: if all scores are
+positive, still retain exactly B orders and log the positive maximum. No
+population is skipped. `none` retains the first B candidate columns from the
+same M-order draw. The uniform mixture baseline uses ALL M candidates in both
+modes, before selection. Selected columns are gathered before the chosen
+random/Hungarian/Sinkhorn/LP matcher runs. Random matching is a private-RNG
+bijection of the B retained columns, each used once. NLL matching reuses the
+candidate likelihood forwards. Filtering adds model scoring time, zero FE.
+Generation orders, ratio/KL loss and Adam update count remain unchanged.
+Old commands with none/M=B retain their original bank draws and assignments.
+
+Each refresh in `pairing.jsonl` records:
+
+- `pairing_candidate_bank_sha256`: hash of the full M-order candidate bank.
+- `pairing_bank_selected_columns`: B retained candidate indices per run.
+- `pairing_bank_max_score`: largest retained R per run, including positive values.
+- `pairing_candidates_negative_score`: number of the M candidates with R<0.
+- `pairing_candidate_scores`: all R values for auditing the selection.
+- `pairing_bank_sha256`: hash of the retained training bank.
+
+Candidate scores are also computed for an explicit M with filter none, making
+the control directly comparable. Old non-NLL commands with implicit M=B and
+filter none avoid extra likelihood forwards and use null R diagnostics.
+CONFIG logs show the filter and effective M. CSV/log intervals are unchanged.
+
+From root, apply `python scripts/patch_rl_eda_io.py` and enter
+`baseline/RL-EDA/source_code`. First compare these two random matching cells
+with 50 epochs and refresh every 5 epochs:
+
+```powershell
+# Top-B filtered bank, random matching
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing random-bank --pairing-refresh epoch --pairing-every 5 --pairing-cost nll --pairing-candidates 40 --pairing-bank-filter low-pop-likelihood
+
+# First B random candidates, same random matching
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing random-bank --pairing-refresh epoch --pairing-every 5 --pairing-cost nll --pairing-candidates 40 --pairing-bank-filter none
+```
+
+For the two Hungarian cells change only `--train-pairing random-bank` to
+`--train-pairing hungarian` in both commands. Keep the same reverse-NLL cost
+and schedule. R diagnoses the old policy's contexts on the current population;
+it is not a guarantee about next-population duplication or improved fitness.
+The existing logger does not measure solution duplication; that needs a
+separate diagnostic before making duplicate-rate comparisons.

@@ -5,6 +5,7 @@ generation contexts; best-of-two uses uncentered pairwise improvement scores.
 g_im maximizes rank*observed_probability/generation_denominator - beta*KL,
 averaged over bits. This is not an unbiased out-of-batch fitness predictor.
 """
+import math
 import torch
 
 
@@ -64,6 +65,18 @@ def best_of_two_scores(fitness):
 
 def bounded(strategy, p):
     return -strategy.second_threshold(-strategy.first_threshold(p))
+
+
+@torch.no_grad()
+def population_bank_scores(nll, dimension):
+    """Worst log-likelihood ratio to whole-solution candidate mixture.
+
+    nll must be POSITIVE mean negative log probability, independently of the
+    reversed-sign `nll` pairing cost. Axes: [runs, evaluated solutions, orders].
+    """
+    log_q = -dimension*nll.double()
+    log_q_ref = torch.logsumexp(log_q, dim=2, keepdim=True)-math.log(nll.shape[2])
+    return (log_q-log_q_ref).amax(dim=1)
 
 
 @torch.no_grad()
@@ -131,7 +144,7 @@ def entropy_fitness_column(generator, X, masks, strategy, context):
 def column_cost(name, generator, X, masks, strategy, context=None):
     if name == 'nll':
         q = bounded(strategy, generator(X, masks, strategy.mask_categorical))
-        return -torch.where(X == 1, q, 1-q).log().mean(-1)
+        return torch.where(X == 1, q, 1-q).log().mean(-1)
     if context is None:
         raise ValueError('Reward/context data required for alignment or conditional KL')
     if name == 'conditional-kl':

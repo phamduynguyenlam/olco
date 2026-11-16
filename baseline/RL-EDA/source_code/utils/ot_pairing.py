@@ -10,9 +10,9 @@ from time import perf_counter
 import torch
 from collections import deque
 try:
-    from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores, entropy_fitness_column
+    from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores, entropy_fitness_column, population_bank_scores
 except ImportError:
-    from utils.cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores, entropy_fitness_column
+    from utils.cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores, entropy_fitness_column, population_bank_scores
 
 
 @torch.no_grad()
@@ -126,7 +126,7 @@ def decompose_coupling(plan):
 
 class PopulationPairing:
     def __init__(self, mode='independent', seed=0, epsilon=.1, max_iters=200, refresh='population', cost='nll', refresh_every=1,
-                 tail_window=10, tail_quantile=.8, tail_temp_floor=1.):
+                 tail_window=10, tail_quantile=.8, tail_temp_floor=1., bank_filter='none', candidates=None):
         if refresh not in ('population', 'epoch'):
             raise ValueError('Unknown pairing refresh interval')
         self.mode, self.seed, self.epsilon, self.max_iters = mode, seed, epsilon, max_iters
@@ -149,6 +149,11 @@ class PopulationPairing:
         self.tail_metrics = {}
         self.ei_zero_counts = None
         self.ei_populations = 0
+        if bank_filter not in ('none', 'low-pop-likelihood') or (candidates is not None and candidates < 1):
+            raise ValueError('Invalid bank filter/candidate count')
+        if mode == 'independent' and (bank_filter != 'none' or candidates is not None):
+            raise ValueError('Bank filtering/candidates require a bank pairing mode')
+        self.bank_filter, self.candidates = bank_filter, candidates
 
     def rng(self, stream, epoch=None):
         seed = (int(self.seed)+104729*self.population+1000000007*stream
@@ -240,20 +245,42 @@ class PopulationPairing:
             torch.cuda.synchronize(device)
         started = perf_counter()
         runs, batch, n = sorted_population.shape
-        orders = torch.rand(runs, batch, n, generator=self.rng(1, epoch)).argsort(-1)
+        candidate_count = batch if self.candidates is None else self.candidates
+        if candidate_count < batch or (self.bank_filter != 'none' and candidate_count <= batch):
+            raise ValueError('Candidate count must be >= B; low-pop-likelihood requires M > B')
+        orders = torch.rand(runs, candidate_count, n, generator=self.rng(1, epoch)).argsort(-1)
+        candidate_hash = hashlib.sha256(orders.numpy().tobytes()).hexdigest()
         P = torch.nn.functional.one_hot(orders.to(device), n).float()
         A = torch.ones(n, n, device=device).triu(1)
         bank = P.transpose(-1, -2) @ A @ P
+        generator = (cost_generator if cost_generator is not None else
+                     self.cost_generator if self.cost_generator is not None else strategy.generator)
+        candidate_log_probs, scores = None, None
+        # Cache reverse-NLL scores: filtering and NLL matching share forwards.
+        # Old default non-NLL modes do not incur extra likelihood forwards.
+        if self.cost == 'nll' or self.candidates is not None or self.bank_filter != 'none':
+            candidate_log_probs = sorted_population.new_empty(runs,batch,candidate_count)
+            for column in range(candidate_count):
+                masks = bank[:,column:column+1].expand(-1,batch,-1,-1)
+                candidate_log_probs[:,:,column] = column_cost('nll',generator,sorted_population,masks,strategy)
+            if not torch.isfinite(candidate_log_probs).all():
+                raise FloatingPointError('Nonfinite candidate likelihoods')
+            scores = population_bank_scores(-candidate_log_probs,n)
+        selected = (scores.argsort(dim=1,stable=True)[:,:batch] if self.bank_filter != 'none' else
+                    torch.arange(batch,device=device).expand(runs,-1))
+        bank = bank.gather(1,selected[:,:,None,None].expand(-1,-1,n,n))
+        selected_orders = orders.gather(1,selected.cpu()[:,:,None].expand(-1,-1,n))
         # Rows remain exactly the fitness-sorted input_pop order.
         costs = sorted_population.new_empty(runs, batch, batch)
         fitness_scores = torch.empty_like(costs) if self.mode == 'entropy-lp' else None
         for column in range(batch):
             masks = bank[:, column:column+1].expand(-1, batch, -1, -1)
-            generator = strategy.generator if cost_generator is None else cost_generator
             if self.mode == 'entropy-lp':
                 a, e = entropy_fitness_column(generator,sorted_population,masks,strategy,self.context)
                 fitness_scores[:,:,column] = a
                 costs[:,:,column] = -e
+            elif self.cost == 'nll':
+                costs[:,:,column] = candidate_log_probs.gather(2,selected[:,None,:].expand(-1,batch,-1))[:,:,column]
             else:
                 costs[:, :, column] = column_cost(self.cost, generator, sorted_population, masks, strategy, self.context)
         if not torch.isfinite(costs).all():
@@ -275,12 +302,12 @@ class PopulationPairing:
                 e = -costs[run].double().cpu().numpy()
                 plan, record = entropy_transport(a,e)
                 weights, permutations, reconstruction_error = decompose_coupling(plan)
-                selected = int(torch.multinomial(torch.from_numpy(weights),1,generator=coupling_rng).item())
-                cols = permutations[selected]
+                selected_component = int(torch.multinomial(torch.from_numpy(weights),1,generator=coupling_rng).item())
+                cols = permutations[selected_component]
                 columns = torch.as_tensor(cols,device=device)
                 record.update(lp_plan=plan.tolist(), lp_mixture_weights=weights.tolist(),
                               lp_mixture_columns=[p.tolist() for p in permutations],
-                              lp_mixture_selected=selected, lp_reconstruction_error=reconstruction_error,
+                              lp_mixture_selected=selected_component, lp_reconstruction_error=reconstruction_error,
                               lp_fitness_sampled=float(a[list(range(batch)),cols].mean()),
                               lp_entropy_sampled=float(e[list(range(batch)),cols].mean()),
                               lp_constraint_scope='expectation-over-sampled-permutations')
@@ -321,7 +348,13 @@ class PopulationPairing:
                 'pairing_iters_per_run': iterations, 'pairing_selected_mass': selected_mass,
                 'pairing_mean_cost': costs.mean().item(),
                 'pairing_matched_cost': costs.gather(2, columns[:, :, None]).mean().item(),
-                'pairing_bank_sha256': hashlib.sha256(orders.numpy().tobytes()).hexdigest()}
+                'pairing_bank_sha256': hashlib.sha256(selected_orders.numpy().tobytes()).hexdigest(),
+                'pairing_candidate_bank_sha256': candidate_hash,
+                'pairing_bank_filter': self.bank_filter, 'pairing_candidates': candidate_count,
+                'pairing_bank_selected_columns': selected.cpu().tolist(),
+                'pairing_candidate_scores': None if scores is None else scores.cpu().tolist(),
+                'pairing_bank_max_score': None if scores is None else scores.gather(1,selected).amax(1).cpu().tolist(),
+                'pairing_candidates_negative_score': None if scores is None else (scores < 0).sum(1).cpu().tolist()}
         info.update(pairing_refresh=self.refresh, pairing_refreshes=1, pairing_epoch=epoch,
                     pairing_cost=self.cost, pairing_refresh_every=self.refresh_every,
                     pairing_cost_reference='population-snapshot' if epoch is not None else 'population-current')

@@ -79,7 +79,7 @@ if __name__ == '__main__':
     parser.add_argument('--log-every', type=int, default=1, help='Terminal interval in generations; CSV records every generation')
     # OLCO population pairing v1
     parser.add_argument('--train-pairing', choices=['independent', 'random-bank', 'sinkhorn', 'hungarian', 'entropy-lp'], default='independent')
-    parser.add_argument('--ot-eps', type=float, default=0.1, help='Sinkhorn temperature for mean NLL cost')
+    parser.add_argument('--ot-eps', type=float, default=0.1, help='Sinkhorn temperature for sign-flipped NLL (mean log probability)')
     parser.add_argument('--ot-max-iters', type=int, default=200)
     parser.add_argument('--pairing-refresh', choices=['population', 'epoch'], default='population')
     parser.add_argument('--pairing-cost', choices=['nll', 'alignment', 'conditional-kl', 'upper-tail-alignment', 'ei-alignment', 'best-of-two-alignment', 'entropy-fitness'], default='nll')
@@ -87,7 +87,15 @@ if __name__ == '__main__':
     parser.add_argument('--tail-window', type=int, default=10)
     parser.add_argument('--tail-quantile', type=float, default=0.8)
     parser.add_argument('--tail-temp-floor', type=float, default=1.0)
+    parser.add_argument('--pairing-bank-filter', choices=['none', 'low-pop-likelihood'], default='none')
+    parser.add_argument('--pairing-candidates', type=int, default=None, help='Number of candidate orders (default: lambda_)')
     args = parser.parse_args()
+    # OLCO bank filter v1
+    candidate_count = args.lambda_ if args.pairing_candidates is None else args.pairing_candidates
+    if candidate_count < args.lambda_ or (args.pairing_bank_filter != 'none' and candidate_count <= args.lambda_):
+        parser.error('--pairing-candidates must be >= lambda_; filtering requires strictly more candidates')
+    if args.train_pairing == 'independent' and (args.pairing_bank_filter != 'none' or args.pairing_candidates is not None):
+        parser.error('Bank filtering/candidates require a bank pairing mode')
     # OLCO entropy LP v1
     if args.train_pairing == 'entropy-lp':
         if args.pairing_cost not in ('nll', 'entropy-fitness'):
@@ -236,7 +244,7 @@ if __name__ == '__main__':
 
     strategy = factory.createStrategyEA(typeStrategy, dim, lambda_, alpha, beta, device,  typeModel, numberHiddenLayersG, nh, isUnivariate, dropoutGen, dropoutTrain, withoutCausalMaskTraining, dim_variables, learnOrder, 1, modeCritic, shareParameters, nb_train, coeff_dropout, mode_gibbs_sampling, nb_sampling_gibbs)
     from utils.ot_pairing import PopulationPairing
-    strategy.population_pairing = PopulationPairing(args.train_pairing, args.seed, args.ot_eps, args.ot_max_iters, args.pairing_refresh, args.pairing_cost, args.pairing_every, args.tail_window, args.tail_quantile, args.tail_temp_floor)
+    strategy.population_pairing = PopulationPairing(args.train_pairing, args.seed, args.ot_eps, args.ot_max_iters, args.pairing_refresh, args.pairing_cost, args.pairing_every, args.tail_window, args.tail_quantile, args.tail_temp_floor, args.pairing_bank_filter, args.pairing_candidates)
 
         
         

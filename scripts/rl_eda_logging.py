@@ -48,6 +48,8 @@ class BaselineLogger:
                   **({k: config[k] for k in ('train_pairing', 'ot_eps', 'ot_max_iters')} if self.bank_pairing else {}),
                   **({'pairing_refresh': config.get('pairing_refresh', 'population')} if self.bank_pairing else {}),
                   **({'pairing_cost': config.get('pairing_cost', 'nll'), 'pairing_every': config.get('pairing_every', 1)} if self.bank_pairing else {}),
+                  **({'pairing_bank_filter': config.get('pairing_bank_filter', 'none'),
+                      'pairing_candidates': config.get('pairing_candidates') or config['lambda_']} if self.bank_pairing else {}),
                   "out": str(self.out.resolve())})
 
     def line(self, prefix, values):
