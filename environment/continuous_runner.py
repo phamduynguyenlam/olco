@@ -1,0 +1,72 @@
+"""Budgeted continuous latent pilot; no graph-specific state or metrics."""
+import json
+import torch
+from environment import make_benchmark
+from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
+from utils.olco_utils import policy_metadata
+from utils.run_naming import run_start_time
+from utils.console_logging import config_log_values,train_log_values,done_log_values
+from utils.logging_utils import (EvaluationCounter,CSVLogger,output_directory,seed_all,
+    resolve_device,write_json,line,save_checkpoint,rng_state,perf_counter)
+
+
+def train_continuous(config):
+    started_at = run_start_time()
+    device = resolve_device(config.device)
+    torch.set_num_threads(config.threads)
+    seed_all(config.seed)
+    benchmark = make_benchmark(config)
+    strategy = FactoryStrategyEA().createStrategyEA('OLCO',config,benchmark.alphabet_size,device)
+    policy = strategy.policy
+    counter = EvaluationCounter(benchmark,config.budget,cache=False)
+    out = output_directory(config,started_at)
+    metadata = {**policy_metadata(policy,config),'started_at':started_at.isoformat(),'time_zone':'Asia/Saigon'}
+    architecture = metadata['architecture_id']
+    run_config = {**config.to_dict(),**metadata,'architecture':architecture,'reward':'rank',
+        'parameters':policy.parameter_counts(),'resolved_device':str(device),'out':str(out),
+        'instance_id':benchmark.instance_id,'instance_metadata':benchmark.instance_metadata,
+        'full_batch_updates':True,'adam_reset':'once per population','effective_baseline':'none',
+        'budget_convention':'one evaluation per attempted solution; no objective calls for bank scoring'}
+    write_json(out/'config.json',run_config,text_copy=True)
+    fields = [*counter.state(),'policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalty',
+              'grad_norm','generator_updates','population_unique_fraction','elapsed']
+    logger = CSVLogger(out/'metrics.csv',fields)
+    terminal = out/'metrics.txt'
+    line('CONFIG',config_log_values(run_config,out),path=terminal)
+    best,best_solution,step = -float('inf'),None,0
+    start = perf_counter()
+
+    def checkpoint():
+        save_checkpoint(out/'checkpoint.pt',{'architecture':architecture,**metadata,'config':config.to_dict(),
+            'policy':policy.state_dict(),'generator_optimizer':strategy.optimizer.state_dict(),
+            'benchmark':benchmark,'instance_id':benchmark.instance_id,'instance_metadata':benchmark.instance_metadata,
+            'counter':counter,'step':step,'generator_updates':strategy.generator_updates,
+            'baseline':strategy.processor.value,'best':best,'best_solution':best_solution,**rng_state()})
+    try:
+        while counter.remaining:
+            step += 1
+            X = strategy.sample_solutions(min(config.batch_size,counter.remaining))
+            rewards = counter.evaluate(X)
+            index = rewards.argmax().item()
+            if rewards[index].item()>best:
+                best,best_solution = rewards[index].item(),X[index].cpu().tolist()
+            update = strategy.updateDistribution(X,rewards)
+            row = {**counter.state(),'policy_arch':'continuous-ar','step':step,'best':best,
+                   'mean_reward':rewards.mean().item(),**update,'elapsed':perf_counter()-start}
+            logger.write(row)
+            if strategy.latent_records:
+                with (out/'latents.jsonl').open('a',encoding='utf-8') as stream:
+                    for record in strategy.latent_records:
+                        stream.write(json.dumps({'fe':counter.queries,**record},allow_nan=False)+'\n')
+            if step%config.log_every==0 or not counter.remaining:
+                line('TRAIN',train_log_values(row),path=terminal)
+            if step%config.save_every==0:
+                checkpoint()
+        checkpoint()
+        summary = {**row,**metadata,'architecture':architecture,'out':str(out),'best_solution':best_solution,
+                   'native_objective_score':best,'instance_id':benchmark.instance_id,'elapsed':perf_counter()-start}
+        write_json(out/'summary.json',summary,text_copy=True)
+        line('DONE',done_log_values(summary),path=terminal)
+        return summary
+    finally:
+        logger.close()

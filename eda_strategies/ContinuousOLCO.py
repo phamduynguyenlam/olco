@@ -1,0 +1,90 @@
+"""Continuous latent pilot: fixed Gaussian generation, population-dependent training banks."""
+import copy
+import hashlib
+import math
+import torch
+from utils.olco_utils import make_policy
+from utils.rewards import RewardProcessor
+from utils.estimators import ContinuousRLEDAEstimator
+
+
+def select_latents(ell, batch_size, mode):
+    if ell.ndim != 2 or ell.shape[0] != batch_size or ell.shape[1] < batch_size or batch_size < 1:
+        raise ValueError('Latent score matrix must have B rows and M >= B columns')
+    if not torch.isfinite(ell).all():
+        raise FloatingPointError('Nonfinite latent log likelihoods')
+    ref = torch.logsumexp(ell.double(),dim=1,keepdim=True)-math.log(ell.shape[1])
+    scores = (ell.double()-ref).amax(0)
+    selected = (scores.argsort(stable=True)[:batch_size] if mode=='low-pop-likelihood'
+                else torch.arange(batch_size,device=ell.device))
+    return selected,scores
+
+
+class ContinuousOLCO:
+    def __init__(self, config, alphabet_size, device):
+        self.config,self.device = config,device
+        self.policy = make_policy(config,alphabet_size,device)
+        self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
+        self.processor = RewardProcessor(reward='rank')
+        self.estimator = ContinuousRLEDAEstimator()
+        self.generator_updates = self.population = 0
+        self._rollout = self._behavior = None
+        self.latent_records = []
+
+    def rng(self, stream, epoch):
+        seed = (self.config.seed+104729*self.population+1000000007*stream+1000000000039*(epoch+1))%(2**63-1)
+        return torch.Generator(device='cpu').manual_seed(seed)
+
+    def sample_solutions(self, batch_size=None):
+        B = self.config.batch_size if batch_size is None else batch_size
+        self._behavior = copy.deepcopy(self.policy).eval().requires_grad_(False)
+        U = torch.randn(B,self.config.latent_dim,device=self.device)
+        X,rollout_logs = self._behavior.sample(U,return_action_log_probs=True)
+        with torch.no_grad():
+            old_all = self._behavior.action_logits(X,U).log_softmax(-1).detach()
+            old_actions = old_all.gather(-1,X.unsqueeze(-1)).squeeze(-1).detach()
+        self._rollout = (X,U,old_actions,old_all,rollout_logs)
+        return X
+
+    @torch.no_grad()
+    def training_latents(self, X, epoch):
+        config = self.config
+        bank = torch.randn(config.latent_candidates,config.latent_dim,generator=self.rng(1,epoch))
+        bank_hash = hashlib.sha256(bank.numpy().tobytes()).hexdigest()
+        bank = bank.to(self.device)
+        ell = self._behavior.log_prob_matrix(X,bank)
+        selected,scores = select_latents(ell,len(X),config.resolved_cross_training)
+        assignment = torch.randperm(len(X),generator=self.rng(2,epoch)).to(self.device)
+        self.latent_records.append({'population':self.population,'epoch':epoch,'batch_size':len(X),
+            'candidate_bank_sha256':bank_hash,'selected_columns':selected.cpu().tolist(),
+            'assignment':assignment.cpu().tolist(),'max_retained_R':scores[selected].max().item(),
+            'min_candidate_R':scores.min().item(),'max_candidate_R':scores.max().item(),
+            'negative_candidates':int((scores<0).sum().item())})
+        return bank[selected][assignment]
+
+    def updateDistribution(self, X, rewards):
+        if self._rollout is None or X is not self._rollout[0]:
+            raise ValueError('Update requires the freshly sampled population')
+        try:
+            _,U_gen,old_actions,old_all,_ = self._rollout
+            weights = self.processor.advantages(rewards).detach()
+            self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
+            self.latent_records = []
+            U_train = U_gen
+            for epoch in range(self.config.ppo_epochs):
+                if self.config.resolved_cross_training!='none' and epoch%self.config.latent_refresh_every==0:
+                    U_train = self.training_latents(X,epoch)
+                result = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,old_all,self.config)
+                self.optimizer.zero_grad(set_to_none=True)
+                result.loss.backward()
+                norm = torch.nn.utils.clip_grad_norm_(self.policy.parameters(),self.config.grad_clip or float('inf'),error_if_nonfinite=True)
+                self.optimizer.step()
+                self.generator_updates += 1
+            with torch.no_grad():
+                final = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,old_all,self.config)
+            self.population += 1
+            return {'policy_loss':final.loss.item(),**final.diagnostics,'grad_norm':norm.item(),
+                    'generator_updates':self.generator_updates,
+                    'population_unique_fraction':len(torch.unique(X,dim=0))/len(X)}
+        finally:
+            self._rollout = self._behavior = None

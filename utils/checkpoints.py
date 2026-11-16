@@ -30,8 +30,12 @@ def load_checkpoint(path, device="cpu"):
     config = Config(**saved)
     config.validate()
     policy = make_policy(config, payload["benchmark"].alphabet_size, device)
-    distribution = make_structural_distribution(config, device)
     policy.load_state_dict(payload["policy"], strict=True)
+    if config.policy_arch == 'continuous-ar':
+        payload['structural_distribution'],payload['resolved_config'] = None,config
+        payload['policy_metadata'] = policy_metadata(policy,config)
+        return policy,payload
+    distribution = make_structural_distribution(config, device)
     distribution.load_state_dict(payload["graph_prior"], strict=True)
     payload["structural_distribution"], payload["resolved_config"] = distribution, config
     # Historical prior experiments used training-context denominators too.

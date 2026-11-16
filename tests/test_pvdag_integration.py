@@ -15,7 +15,7 @@ from environment.runner import train
 from main_olco import Config, parser
 from utils.checkpoints import load_checkpoint
 from utils.diagnostics import diagnose_checkpoint
-from utils.olco_utils import ARCHITECTURES
+from utils.olco_utils import DAG_ARCHITECTURES as ARCHITECTURES
 
 
 VALID_MODES = [("hybrid", "fixed"), ("hybrid", "learned"),

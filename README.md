@@ -209,6 +209,10 @@ Plotting supports all three architectures and historical shared-v1 logs.
 
 ## RL-EDA baseline
 
+The separate [continuous latent AR pilot](docs/continuous_pilot.md) runs through
+`python run.py --policy-arch continuous-ar --optimizer rl-eda` and compares
+generation-latent training with prior and population-likelihood-filtered banks.
+
 Population order-bank ablations (`independent`, `random-bank`, `sinkhorn`,
 `hungarian`, `entropy-lp`) are
 documented in [RL-EDA pairing](docs/rl_eda_pairing.md). The IO adapter also installs

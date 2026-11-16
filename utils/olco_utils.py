@@ -3,14 +3,22 @@ from .shared_dag_policy import SparseConditionalNetwork, DenseResidualNetwork, D
 from .per_variable_policy import PerVariableMLP, PerVariableDAGPolicy
 
 ARCHITECTURES = {
+    "continuous-ar": "continuous-ar-v1",
     "shared-v1": "dag-residual-v1",
     "pervar-legacy": "dag-pervar-legacy-v2",
     "pervar-dag": "dag-pervar-dense-v2",
 }
+DAG_ARCHITECTURES = {key:value for key,value in ARCHITECTURES.items() if key != 'continuous-ar'}
 
 
 def make_policy(config, alphabet_size, device="cpu"):
     architecture = getattr(config, "policy_arch", "pervar-dag")
+    if architecture == 'continuous-ar':
+        if alphabet_size != 2:
+            raise ValueError('continuous-ar supports binary problems only')
+        from .continuous_policy import ContinuousARPolicy
+        return ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
+                                  config.embedding_dim,config.likelihood_chunk_size).to(device)
     if architecture == "shared-v1":
         return DAGResidualPolicy(config.n, alphabet_size, config.hidden, config.layers, config.embedding_dim,
             config.policy_mode, config.beta_mode, config.beta_init, config.beta_fixed,
@@ -27,6 +35,16 @@ def make_policy(config, alphabet_size, device="cpu"):
 
 
 def policy_metadata(policy, config):
+    if policy.policy_arch == 'continuous-ar':
+        return {'architecture_id':ARCHITECTURES['continuous-ar'], 'policy_arch':'continuous-ar',
+                'parameter_counts':policy.parameter_counts(), 'parameter_count':policy.parameter_counts()['total'],
+                'latent_dim':config.latent_dim, 'latent_prior':'N(0,I)', 'order':'fixed-natural',
+                'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
+                'probability_convention':'categorical softmax; no probability floor',
+                'surrogate':'unclipped per-bit RL-EDA ratio + old-generation||live-training Bernoulli KL',
+                'ppo_ratio_reference':'generation', 'ppo_kl_reference':'generation',
+                'effective_reward':'rank', 'effective_baseline':'none',
+                'cross_training_unbiased_importance_sampling':False}
     groups = policy.parameter_groups()
     counts = {name: sum(p.numel() for p in groups[name]) for name in ("dense", "sparse")}
     counts["gate"] = sum(p.numel() for p in groups[policy.gate_name])

@@ -18,6 +18,9 @@ class Config:
     optimizer: str = "ppo"
     adam_state: str = "reset"
     cross_training: str = "auto"
+    latent_dim: int = 4
+    latent_candidates: int = 40
+    latent_refresh_every: int = 5
     posterior_perm_moves: int = 4
     posterior_dag_moves: int = 2
     posterior_dag_block_size: int = 64
@@ -73,10 +76,10 @@ class Config:
 
     def validate(self):
         choices = {"mode": ("train", "diagnose-structure"), "problem": ("qubo", "nk", "nk3"),
-            "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce"),
+            "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce", "rl-eda"),
             "adam_state": ("reset", "persistent"),
-            "cross_training": ("auto", "none", "posterior", "prior"),
-            "policy_arch": ("shared-v1", "pervar-legacy", "pervar-dag"),
+            "cross_training": ("auto", "none", "posterior", "prior", "low-pop-likelihood"),
+            "policy_arch": ("shared-v1", "pervar-legacy", "pervar-dag", "continuous-ar"),
             "gamma_mode": ("learned", "fixed", "zero"), "legacy_encoding": ("matched-v1", "masked"),
             "policy_mode": ("hybrid", "sparse-only", "dense-only"), "graph_mode": ("fixed", "learned"),
             "order_mode": ("random", "fixed"), "beta_mode": ("learned", "fixed", "zero"),
@@ -88,7 +91,18 @@ class Config:
             raise ValueError("--reward rank requires --utility raw; rank weights already replace the reward utility")
         if self.resolved_cross_training == "posterior" and self.optimizer != "ppo":
             raise ValueError("Posterior cross-training requires --optimizer ppo; use --cross-training none for REINFORCE")
-        if self.resolved_cross_training == "prior":
+        if self.policy_arch == 'continuous-ar':
+            if self.optimizer != 'rl-eda' or self.resolved_cross_training not in ('none','prior','low-pop-likelihood'):
+                raise ValueError('continuous-ar requires optimizer rl-eda and cross-training none/prior/low-pop-likelihood')
+            if self.problem == 'nk3' or self.adam_state != 'reset' or self.cache or self.diag_every or self.mode != 'train' or self.graph_mode != 'fixed':
+                raise ValueError('continuous-ar pilot requires binary train mode, reset Adam, no cache/graph learning/structural diagnostics')
+            if self.ppo_reduction != 'mean' or self.graph_sparsity_coef or self.graph_entropy_coef or self.gamma_penalty or self.beta_penalty:
+                raise ValueError('continuous-ar uses mean bit surrogate and no graph/gate penalties')
+            if self.resolved_cross_training != 'none' and self.latent_candidates < min(self.batch_size,self.budget):
+                raise ValueError('latent-candidates must be >= the largest actual population for bank modes')
+        elif self.optimizer == 'rl-eda' or self.resolved_cross_training == 'low-pop-likelihood':
+            raise ValueError('rl-eda optimizer and low-pop-likelihood require continuous-ar')
+        if self.resolved_cross_training == "prior" and self.policy_arch != 'continuous-ar':
             if self.optimizer != "ppo":
                 raise ValueError("Prior cross-training requires --optimizer ppo")
             if self.order_mode != "random":
@@ -97,6 +111,7 @@ class Config:
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must be nonnegative")
         for name in ("n", "hidden", "layers", "embedding_dim", "likelihood_chunk_size", "budget", "batch_size",
+                     "latent_dim", "latent_candidates", "latent_refresh_every",
                      "dense_hidden", "sparse_hidden", "pervar_layers", "ppo_epochs", "ppo_minibatch_size", "posterior_dag_block_size", "diag_samples", "diag_structures", "log_every", "save_every", "threads"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be positive")
@@ -145,14 +160,17 @@ class Config:
 
 
 HELP = {
-    "cross_training": "auto: posterior for pervar-dag PPO, none for legacy architectures/REINFORCE; or explicit none/posterior/prior (prior is a heuristic ablation)",
+    "latent_dim": "continuous-ar Gaussian latent dimension",
+    "latent_candidates": "continuous-ar training bank candidates (>= batch-size for bank modes)",
+    "latent_refresh_every": "continuous-ar training latent refresh interval in Adam epochs",
+    "cross_training": "auto: posterior for pervar-dag PPO, otherwise none; continuous-ar: none/prior/low-pop-likelihood",
     "posterior_perm_moves": "Adjacent permutation-swap MH proposals per solution per PPO epoch",
     "posterior_dag_moves": "Prior-refresh DAG block MH proposals per solution per PPO epoch",
     "posterior_dag_block_size": "Eligible edges refreshed in each DAG block (capped at n*(n-1)/2)",
     "posterior_global_moves": "Joint structural-prior MH proposals per solution per PPO epoch",
     "reward": "raw (existing utility/baseline pipeline) or RL-EDA rank weights in [-1,1] without EMA",
     "adam_state": "Generator Adam state: reset per population (default), or persistent across populations",
-    "policy_arch": "pervar-dag (PV-DAG v2 default), pervar-legacy, or shared-v1",
+    "policy_arch": "pervar-dag (default), pervar-legacy, shared-v1, or binary continuous-ar pilot",
     "dense_hidden": "PV-DAG dense hidden width (legacy uses --hidden)",
     "sparse_hidden": "PV-DAG sparse hidden width (legacy uses --hidden)",
     "pervar_layers": "PV-DAG hidden-layer count (legacy uses --layers)",
@@ -167,14 +185,14 @@ HELP = {
     "problem": "qubo, nk, or nk3", "n": "Number of variables", "epistasis": "NK epistasis K; RL-EDA QUBO type t",
     "instance": "Generated instance label; RL-EDA QUBO IDs 1..10", "instance_source": "generated, file, or rl-eda",
     "instance_path": "Local instance file/directory; rl-eda QUBO defaults to instances/QUBO",
-    "instance_seed": "Benchmark seed independent of training seed", "optimizer": "ppo (per-variable surrogate) or reinforce (joint PG)",
+    "instance_seed": "Benchmark seed independent of training seed", "optimizer": "ppo, reinforce, or rl-eda (continuous-ar: unclipped per-bit ratio + generation KL)",
     "policy_mode": "hybrid, sparse-only, or dense-only", "graph_mode": "fixed or learned Bernoulli DAG prior",
     "graph_edge_prob": "Initial/fixed probability for each eligible directed edge", "graph_lr": "Separate graph Adam learning rate",
     "graph_sparsity_coef": "Penalty on exact expected graph edge count", "graph_entropy_coef": "Bonus on expected conditional graph entropy",
     "order_mode": "random per-candidate permutation, or fixed natural-order ablation", "beta_mode": "Legacy-combiner beta gate: learned, fixed, or zero (hybrid only)",
     "beta_init": "Initial per-variable sigmoid gate in learned mode", "beta_fixed": "Per-variable constant gate for fixed-beta ablation",
     "beta_penalty": "Penalty coefficient on sum of effective beta gates", "residual_bound": "Dense logits bounded by c*tanh(.)",
-    "ppo_clip": "Per-decision ratio clipping epsilon", "ppo_epochs": "Generator epochs per fresh population (PPO only)",
+    "ppo_clip": "Per-decision PPO clipping epsilon (unused by rl-eda)", "ppo_epochs": "Generator epochs per fresh population for PPO or continuous rl-eda",
     "ppo_kl_coef": "Exact old||new categorical KL penalty averaged over rollout decisions; 0 disables (default 1.0)",
     "ppo_minibatch_size": "Generator minibatch size; keeps old rollout structures/contexts", "ppo_reduction": "mean over decisions or sum then population mean",
     "hidden": "Legacy-combiner branch MLP hidden width", "layers": "Legacy-combiner MLP hidden layer count", "embedding_dim": "Legacy target embedding width in each branch",

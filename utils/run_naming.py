@@ -39,6 +39,10 @@ def problem_label(problem, n, epistasis, source, instance=None, seed=None):
 
 
 def run_directory_name(config, started_at=None):
+    if config.policy_arch == 'continuous-ar':
+        algorithm = f'olco-continuous-ar-d{config.latent_dim}-{config.resolved_cross_training}-{config.optimizer}'
+        return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
+            config.instance_source,config.instance,config.seed),started_at)
     algorithm = "olco-" + config.policy_arch
     if getattr(config, "resolved_cross_training", "none") == "prior":
         algorithm += "-prior"

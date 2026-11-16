@@ -35,6 +35,19 @@ class ReinforceEstimator:
         return GradientResult(-objective + beta_penalty(policy, config), {"ppo_kl": 0.0, "ppo_clip_fraction": 0.0})
 
 
+class ContinuousRLEDAEstimator:
+    """Unclipped per-bit ratios; denominator and KL use frozen GENERATION context."""
+    def estimate(self, policy, X, U_train, weights, old_actions, old_all, config):
+        current_all = policy.action_logits(X,U_train).log_softmax(-1)
+        current = current_all.gather(-1,X.long().unsqueeze(-1)).squeeze(-1)
+        ratio = (current-old_actions.detach()).exp()
+        if not torch.isfinite(ratio).all():
+            raise FloatingPointError('Nonfinite RL-EDA bit ratios')
+        kl = (old_all.detach().exp()*(old_all.detach()-current_all)).sum(-1).mean()
+        loss = -(weights.detach()[:,None]*ratio).mean()+config.ppo_kl_coef*kl
+        return GradientResult(loss,{'kl':kl.item(), 'kl_penalty':config.ppo_kl_coef*kl.item()})
+
+
 def clipped_ppo_objective(current, old, advantages, epsilon):
     ratios = (current - old.detach()).exp()
     if not torch.isfinite(ratios).all():

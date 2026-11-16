@@ -21,6 +21,9 @@ METRICS = ["policy_arch", "mean_gamma", "min_gamma", "max_gamma", "gamma_values"
 
 def train(config):
     config.validate()
+    if config.policy_arch == 'continuous-ar':
+        from .continuous_runner import train_continuous
+        return train_continuous(config)
     if config.mode != "train":
         raise ValueError("train() requires mode=train")
     started_at = run_start_time()
