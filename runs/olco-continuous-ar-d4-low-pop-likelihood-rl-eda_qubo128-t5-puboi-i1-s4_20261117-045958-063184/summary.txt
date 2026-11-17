@@ -1,0 +1,42 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 10000
+unique_solutions: 2694
+duplicates: 7306
+duplicate_rate: 0.7306
+policy_arch: "continuous-ar"
+step: 1000
+best: 822.0
+mean_reward: 822.0
+policy_loss: 2.109759655866128e-08
+kl: 2.202891913327676e-08
+kl_penalty: 2.202891913327676e-08
+grad_norm: 2.1440320097099175e-07
+generator_updates: 50000
+population_unique_fraction: 0.1
+elapsed: 1186.6151708000107
+architecture_id: "continuous-ar-v1"
+parameter_counts:
+  backbone: 32002
+  latent: 512
+  total: 32514
+parameter_count: 32514
+latent_dim: 4
+latent_prior: "N(0,I)"
+order: "fixed-natural"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "shared-prefix-mlp+variable-linear-latent"
+probability_convention: "categorical softmax; no probability floor"
+surrogate: "unclipped per-bit RL-EDA ratio + old-generation||live-training Bernoulli KL"
+ppo_ratio_reference: "generation"
+ppo_kl_reference: "generation"
+effective_reward: "rank"
+effective_baseline: "none"
+cross_training_unbiased_importance_sampling: false
+started_at: "2026-11-17T04:59:58.063184+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+out: "runs\\olco-continuous-ar-d4-low-pop-likelihood-rl-eda_qubo128-t5-puboi-i1-s4_20261117-045958-063184"
+best_solution: [0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]
+native_objective_score: 822.0
+instance_id: "puboi_evo_n_128_t_5_i_1"
