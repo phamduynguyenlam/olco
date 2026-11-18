@@ -21,6 +21,7 @@ class Config:
     latent_dim: int = 4
     latent_candidates: int = 40
     latent_refresh_every: int = 5
+    latent_pairing: str = "random"
     kl_reference: str = "generation"
     probability_floor: float = 0.0
     posterior_perm_moves: int = 4
@@ -79,6 +80,7 @@ class Config:
     def validate(self):
         choices = {"mode": ("train", "diagnose-structure"), "problem": ("qubo", "nk", "nk3"),
             "kl_reference": ("generation", "training"),
+            "latent_pairing": ("random", "hungarian"),
             "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce", "rl-eda"),
             "adam_state": ("reset", "persistent"),
             "cross_training": ("auto", "none", "posterior", "prior", "low-pop-likelihood"),
@@ -95,6 +97,8 @@ class Config:
         if self.resolved_cross_training == "posterior" and self.optimizer != "ppo":
             raise ValueError("Posterior cross-training requires --optimizer ppo; use --cross-training none for REINFORCE")
         if self.policy_arch == 'continuous-ar':
+            if self.latent_pairing == 'hungarian' and self.resolved_cross_training == 'none':
+                raise ValueError('Hungarian latent pairing requires prior or low-pop-likelihood; none retains generation pairs')
             if self.optimizer != 'rl-eda' or self.resolved_cross_training not in ('none','prior','low-pop-likelihood'):
                 raise ValueError('continuous-ar requires optimizer rl-eda and cross-training none/prior/low-pop-likelihood')
             if self.problem == 'nk3' or self.adam_state != 'reset' or self.cache or self.diag_every or self.mode != 'train' or self.graph_mode != 'fixed':
@@ -105,6 +109,8 @@ class Config:
                 raise ValueError('latent-candidates must be >= the largest actual population for bank modes')
         elif self.optimizer == 'rl-eda' or self.resolved_cross_training == 'low-pop-likelihood':
             raise ValueError('rl-eda optimizer and low-pop-likelihood require continuous-ar')
+        if self.policy_arch != 'continuous-ar' and self.latent_pairing != 'random':
+            raise ValueError('--latent-pairing hungarian applies only to continuous-ar')
         if self.policy_arch != 'continuous-ar' and self.kl_reference != 'generation':
             raise ValueError('--kl-reference training applies only to continuous-ar; DAG PPO semantics are unchanged')
         if not math.isfinite(self.probability_floor) or not 0 <= self.probability_floor < .5:
@@ -169,6 +175,7 @@ class Config:
 
 
 HELP = {
+    "latent_pairing": "continuous-ar training bank assignment: random (historical default) or Hungarian minimizing old joint log probability/n; requires prior/filter for Hungarian",
     "probability_floor": "continuous-ar hard clamp p(bit=1) to [epsilon,1-epsilon] in sampling/scoring/training; 0 disables; RL-EDA-style experiment: 0.001",
     "kl_reference": "continuous-ar KL reference: frozen generation latent (default) or frozen policy at the current training latent; ratio denominator always generation",
     "latent_dim": "continuous-ar Gaussian latent dimension",

@@ -6,6 +6,7 @@ import torch
 from utils.olco_utils import make_policy
 from utils.rewards import RewardProcessor
 from utils.estimators import ContinuousRLEDAEstimator
+from utils.continuous_pairing import hungarian_assignment,pairing_diagnostics
 
 
 def select_latents(ell, batch_size, mode):
@@ -54,13 +55,22 @@ class ContinuousOLCO:
         bank = bank.to(self.device)
         ell = self._behavior.log_prob_matrix(X,bank)
         selected,scores = select_latents(ell,len(X),config.resolved_cross_training)
-        assignment = torch.randperm(len(X),generator=self.rng(2,epoch)).to(self.device)
+        selected_bank = bank[selected]
+        selected_ell = ell[:,selected]
+        if config.latent_pairing == 'random':
+            assignment = torch.randperm(len(X),generator=self.rng(2,epoch)).to(self.device)
+        else:
+            assignment = hungarian_assignment(selected_ell,config.n)
+        diagnostics = pairing_diagnostics(selected_ell,config.n,assignment)
         self.latent_records.append({'population':self.population,'epoch':epoch,'batch_size':len(X),
             'candidate_bank_sha256':bank_hash,'selected_columns':selected.cpu().tolist(),
             'assignment':assignment.cpu().tolist(),'max_retained_R':scores[selected].max().item(),
             'min_candidate_R':scores.min().item(),'max_candidate_R':scores.max().item(),
-            'negative_candidates':int((scores<0).sum().item())})
-        return bank[selected][assignment]
+            'negative_candidates':int((scores<0).sum().item()),
+            'latent_pairing':config.latent_pairing,
+            'assignment_indexing':'positions within selected_columns; indexed by unchanged solution row',
+            **diagnostics})
+        return selected_bank[assignment]
 
     def updateDistribution(self, X, rewards):
         if self._rollout is None or X is not self._rollout[0]:

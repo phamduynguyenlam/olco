@@ -13,6 +13,7 @@ dependencies = ["torch>=2.1", "numpy", "pandas", "matplotlib"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+ot = ["scipy"]
 
 [tool.setuptools]
 py-modules = ["main_olco", "run", "trainer", "policy", "latents", "estimators", "rewards", "diagnostics", "plot"]

@@ -43,6 +43,9 @@ def policy_metadata(policy, config):
                 'probability_convention':('hard Bernoulli probability clamp; RL-EDA Threshold gradient semantics'
                                           if policy.probability_floor else 'categorical softmax; no probability floor'),
                 'probability_floor':policy.probability_floor,
+                'latent_pairing':config.latent_pairing,
+                'pairing_cost':'logprob' if config.resolved_cross_training != 'none' else None,
+                'pairing_cost_reference':'population-snapshot' if config.resolved_cross_training != 'none' else None,
                 'surrogate':f'unclipped per-bit RL-EDA ratio + old-{config.kl_reference}||live-training Bernoulli KL',
                 'ppo_ratio_reference':'generation', 'ppo_kl_reference':config.kl_reference,
                 'effective_reward':'rank', 'effective_baseline':'none',

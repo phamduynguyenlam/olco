@@ -70,7 +70,8 @@ cache full old-policy Bernoulli distributions at the assigned TRAINING latent
 on each latent refresh, retaining that cache between refreshes. The old policy
 is still the population-start snapshot. The live numerator and KL comparison
 use the assigned TRAINING latent in either case.
-No PPO clipping, posterior MH, graph update or OT solver is used.
+No PPO clipping, posterior MH or graph update is used. Training-bank matching
+defaults to random; optional hard OT matching is described below.
 
 `--ppo-epochs` specifies full-batch Adam steps per population; pilot commands
 set it to 50. `--ppo-kl-coef` specifies beta. Adam is reset once at population
@@ -220,3 +221,85 @@ Validation checks saturated probabilities and gradients, joint normalization,
 recorded rollout/teacher-forcing agreement, exact disabled-floor behavior,
 legacy/new checkpoint reconstruction and CPU smoke for all three modes with
 50 updates/population and a final singleton. Temporary outputs are cleaned.
+
+
+## Continuous hard OT matching
+
+`--latent-pairing random|hungarian` controls assignment AFTER bank selection.
+The default `random` preserves historical bank hashes, private randperm draws,
+assignments and automatic run names. The flag applies to continuous-ar;
+Hungarian requires cross-training prior or low-pop-likelihood. With none,
+generation pairs are retained and Hungarian is rejected.
+
+Candidate generation, frozen scoring and top-B/first-B selection are unchanged.
+For the selected B columns, reuse the already computed JOINT log probabilities:
+
+```text
+selected_bank = candidate_bank[selected_columns]
+selected_ell  = ell[:, selected_columns]
+C = selected_ell / n
+assignment = argmin_permutation sum_i C[i, assignment[i]]
+U_train = selected_bank[assignment]
+```
+
+This is reverse NLL: minimizing log probability selects harder-to-regenerate
+pairs, the opposite of minimizing positive NLL. SciPy's linear_sum_assignment
+solves the hard B-by-B assignment directly, with no Sinkhorn temperature or
+latent-dimension-specific tuning. No extra model forward or objective query is
+needed. Install the optional solver dependency with
+`python -m pip install -e ".[ot]"` if SciPy is unavailable. Singleton assignments
+are handled directly. Invalid shapes and nonfinite scores raise explicit errors.
+The helper is `utils/continuous_pairing.py`, independent of permutation hooks.
+
+Solution rows are NOT sorted. Rewards, rank weights, generation denominators
+and old rollout caches keep their existing row indices. The continuous
+estimator is unchanged. When KL reference is training, freeze its target AFTER
+the final assignment using exactly U_train; cache lifetime, snapshot, Adam reset,
+gradient clipping and refresh schedule remain unchanged. Hungarian does not
+consume bank RNG or rollout RNG. Bank selection and matching remain separate,
+allowing the full 2x2 comparison of prior/filter and random/Hungarian.
+
+Config, checkpoint metadata, terminal CONFIG and every latent refresh record
+include `latent_pairing`. Hungarian automatic names include `hung`; historical
+random names are unchanged. Existing refresh fields remain, with the explicit
+convention: `assignment[i]` indexes a POSITION in `selected_columns`, not an
+original candidate ID. The assigned candidate for row i is therefore
+`selected_columns[assignment[i]]`.
+
+Additional refresh diagnostics:
+
+- `pairing_cost="logprob"`, `pairing_cost_reference="population-snapshot"`.
+- `random_expected_cost=C.mean()`: expected MEAN matched cost under uniform
+  random one-to-one assignment on the selected bank.
+- `matched_cost=mean_i C[i,assignment[i]]`.
+- `pairing_gain=random_expected_cost-matched_cost`: nonnegative within numerical
+  tolerance for Hungarian. A random realization may have negative gain.
+- `pairing_interaction_rms`: root mean square of
+  `C-row_mean-column_mean+grand_mean`. Row/column offsets cannot change the
+  optimal assignment; this diagnostic isolates pair-specific structure.
+
+The first research comparison holds KL=training and probability_floor=0,
+changing only matching within the PRIOR bank. From root:
+
+```powershell
+foreach ($runSeed in 0..5) {
+    foreach ($pairing in 'random', 'hungarian') {
+        python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training prior --latent-pairing $pairing --kl-reference training --probability-floor 0 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed $runSeed
+        if ($LASTEXITCODE -ne 0) { throw "Failed: seed=$runSeed pairing=$pairing" }
+    }
+}
+```
+
+This schedules 12 runs; validation does not launch them. To start with seed 0
+alone, replace `0..5` with `0`. The next stage changes only cross-training prior
+to low-pop-likelihood, yielding the other two cells of the 2x2 design.
+Lower matched cost is not itself evidence of improved search: the cost contains
+no fitness signal. Compare best-so-far and anytime performance across paired
+seeds, using gain/interaction RMS to diagnose when assignment has signal.
+
+Validation covers known optimum and sign, bijections, B=1, nonfinite errors,
+private random behavior, frozen scoring with a changed live policy, scoring
+forward reuse, post-assignment training-KL targets and old checkpoints. Temporary
+CPU integration smoke exercises both bank selections and both matchers, with a
+partial final batch, 50 updates per population, FE/update counts, checkpoint
+round-trip, diagnostics and exact terminal/text log mirrors; outputs are cleaned.

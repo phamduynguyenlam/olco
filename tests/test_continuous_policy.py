@@ -116,9 +116,10 @@ def test_reject_unsupported_continuous_settings(changes):
 
 @pytest.mark.parametrize('mode',['prior','low-pop-likelihood'])
 @pytest.mark.parametrize('kl_reference',['generation','training'])
-def test_kl_reference_cached_at_refresh_and_ratio_stays_generation(mode,kl_reference):
+@pytest.mark.parametrize('pairing',['random','hungarian'])
+def test_kl_reference_cached_at_refresh_and_ratio_stays_generation(mode,kl_reference,pairing):
     torch.manual_seed(39)
-    s = ContinuousOLCO(config(cross_training=mode,kl_reference=kl_reference),2,'cpu')
+    s = ContinuousOLCO(config(cross_training=mode,kl_reference=kl_reference,latent_pairing=pairing),2,'cpu')
     with torch.no_grad():s.policy.latent_weight.fill_(.5)
     X = s.sample_solutions()
     old_actions,old_all = s._rollout[2:4]
@@ -165,10 +166,12 @@ def test_none_equivalent_for_both_kl_references_and_old_continuous_checkpoint(tm
     payload=load_checkpoint_data(tmp_path/'generation/checkpoint.pt')
     payload['config'].pop('kl_reference')
     payload['config'].pop('probability_floor')
+    payload['config'].pop('latent_pairing')
     torch.save(payload,tmp_path/'old.pt')
     _,loaded=load_checkpoint(tmp_path/'old.pt')
     assert loaded['resolved_config'].kl_reference=='generation'
     assert loaded['resolved_config'].probability_floor==0.
+    assert loaded['resolved_config'].latent_pairing=='random'
 
 
 def test_probability_floor_saturation_teacher_forcing_normalization_and_gradient():

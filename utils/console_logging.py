@@ -31,6 +31,7 @@ def config_log_values(config, out):
         values.update(latent_dim=config['latent_dim'],latent_candidates=config['latent_candidates'],
                       latent_refresh_every=config['latent_refresh_every'],ppo_epochs=config['ppo_epochs'],
                       kl_coef=config['ppo_kl_coef'],probability_floor=config.get('probability_floor',0.))
+        values['latent_pairing'] = config.get('latent_pairing','random')
     elif "policy_mode" in config:
         values.update(policy=config["policy_mode"], graph=config["graph_mode"])
         gate = "gamma" if config.get("policy_arch") == "pervar-dag" else "beta"
