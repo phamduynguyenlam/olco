@@ -17,8 +17,9 @@ blocks the current bit and all future bits. `W` is trainable, initialized with
 Gaussian standard deviation .01. Default latent dimension is 4.
 
 Sampling, teacher-forced scoring and training all use the same categorical
-softmax representation of a Bernoulli distribution. There is no probability
-floor. `sample(U)` returns binary solutions; `action_logits(X,U)` returns
+softmax representation of a Bernoulli distribution. The default probability
+floor is zero; `--probability-floor 0.001` enables the hard clamp described below.
+`sample(U)` returns binary solutions; `action_logits(X,U)` returns
 `[B,n,2]`; `log_prob_matrix(X,U_bank)` returns `[B,M]` JOINT log likelihood,
 summing bit log probabilities. The latter chunks solution-latent pairs using
 `--likelihood-chunk-size`.
@@ -173,3 +174,49 @@ checks both KL choices for prior/filter, including a final singleton, fixed FE
 and 50 updates/population. Unit tests check refreshed frozen KL targets, an
 unchanged generation denominator, initial zero training KL, exact equivalence
 for none, and loading an older continuous checkpoint without the new field.
+
+
+## Probability-floor ablation
+
+`--probability-floor 0.001` clamps the final Bernoulli probability to
+`[0.001,0.999]`. It is a hard clamp using the same two Threshold operations as
+RL-EDA (including zero gradient at/beyond the clamp boundaries). It is not a
+smooth mixture with a uniform policy or a straight-through estimator. The
+operation is applied after the backbone plus latent logit, in their shared
+probability path. Sampling, recorded rollout probabilities, old-policy caches,
+teacher-forced scoring, joint likelihood for R, live ratios and KL therefore
+all use the floored distribution. No objective calls are added.
+
+The default is `--probability-floor 0`: the previous logit path and policy state
+keys are preserved exactly. Historical continuous checkpoints missing the flag
+load with zero floor; new checkpoints reconstruct the floor from config. The
+flag is continuous-only, finite and in [0,0.5). Config/checkpoint metadata and
+CONFIG terminal/text logs record it. Automatic floor run names include `pf0.001`
+and `klg`/`klt`, with `lowpop` as the compact filtered-mode label.
+
+For the first comparison, keep training-reference KL as in the latest ablation
+and change only the probability floor. All three modes, seed0/instance1, 50
+Adam steps per population and the existing Gaussian/bank configuration:
+
+```powershell
+foreach ($latentMode in 'none', 'prior', 'low-pop-likelihood') {
+    python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training $latentMode --kl-reference training --probability-floor 0.001 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed 0
+}
+```
+
+Compare these against the same modes with `--probability-floor 0` and the SAME
+KL reference. To ablate against the original generation-KL experiments, set
+`--kl-reference generation` in both floor and no-floor configurations. Do not
+attribute simultaneous floor and KL changes to the floor alone.
+
+The clamp prevents individual conditional probabilities from approaching 0/1
+beyond the chosen bounds; it does not guarantee basin escape, latent sensitivity
+or large within-population diversity. Hard-clipped coordinates can have zero
+gradient. Assess best-so-far, distinct-bitstring fraction, duplicate rate and
+wall-clock across matched seeds rather than treating the floor as a solution
+to collapse in advance.
+
+Validation checks saturated probabilities and gradients, joint normalization,
+recorded rollout/teacher-forcing agreement, exact disabled-floor behavior,
+legacy/new checkpoint reconstruction and CPU smoke for all three modes with
+50 updates/population and a final singleton. Temporary outputs are cleaned.

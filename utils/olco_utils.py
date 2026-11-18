@@ -18,7 +18,7 @@ def make_policy(config, alphabet_size, device="cpu"):
             raise ValueError('continuous-ar supports binary problems only')
         from .continuous_policy import ContinuousARPolicy
         return ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
-                                  config.embedding_dim,config.likelihood_chunk_size).to(device)
+                                  config.embedding_dim,config.likelihood_chunk_size,config.probability_floor).to(device)
     if architecture == "shared-v1":
         return DAGResidualPolicy(config.n, alphabet_size, config.hidden, config.layers, config.embedding_dim,
             config.policy_mode, config.beta_mode, config.beta_init, config.beta_fixed,
@@ -40,7 +40,9 @@ def policy_metadata(policy, config):
                 'parameter_counts':policy.parameter_counts(), 'parameter_count':policy.parameter_counts()['total'],
                 'latent_dim':config.latent_dim, 'latent_prior':'N(0,I)', 'order':'fixed-natural',
                 'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
-                'probability_convention':'categorical softmax; no probability floor',
+                'probability_convention':('hard Bernoulli probability clamp; RL-EDA Threshold gradient semantics'
+                                          if policy.probability_floor else 'categorical softmax; no probability floor'),
+                'probability_floor':policy.probability_floor,
                 'surrogate':f'unclipped per-bit RL-EDA ratio + old-{config.kl_reference}||live-training Bernoulli KL',
                 'ppo_ratio_reference':'generation', 'ppo_kl_reference':config.kl_reference,
                 'effective_reward':'rank', 'effective_baseline':'none',

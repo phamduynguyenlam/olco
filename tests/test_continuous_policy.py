@@ -164,6 +164,46 @@ def test_none_equivalent_for_both_kl_references_and_old_continuous_checkpoint(tm
     assert summaries[0]['best']==summaries[1]['best']
     payload=load_checkpoint_data(tmp_path/'generation/checkpoint.pt')
     payload['config'].pop('kl_reference')
+    payload['config'].pop('probability_floor')
     torch.save(payload,tmp_path/'old.pt')
     _,loaded=load_checkpoint(tmp_path/'old.pt')
     assert loaded['resolved_config'].kl_reference=='generation'
+    assert loaded['resolved_config'].probability_floor==0.
+
+
+def test_probability_floor_saturation_teacher_forcing_normalization_and_gradient():
+    p = ContinuousARPolicy(3,1,hidden=4,layers=1,embedding_dim=2,probability_floor=.001).double()
+    with torch.no_grad():
+        for param in p.backbone.parameters():param.zero_()
+        p.latent_weight.copy_(torch.tensor([[20.],[-20.],[0.]]))
+    U = torch.ones(16,1,dtype=torch.double)
+    X,recorded = p.sample(U,return_action_log_probs=True)
+    logs = p.action_logits(X,U).log_softmax(-1)
+    expected_p = torch.tensor([.999,.001,.5],dtype=torch.double).expand(16,-1)
+    torch.testing.assert_close(logs.exp()[...,1],expected_p,atol=1e-12,rtol=1e-12)
+    torch.testing.assert_close(recorded,logs.gather(-1,X.unsqueeze(-1)).squeeze(-1),atol=1e-12,rtol=1e-12)
+    space = torch.tensor(list(itertools.product([0,1],repeat=3)))
+    joint = p.log_prob_matrix(space,U[:2])
+    torch.testing.assert_close(joint.exp().sum(0),torch.ones(2,dtype=torch.double))
+    assert torch.isfinite(joint).all()
+    loss = -p.action_logits(torch.zeros(4,3,dtype=torch.long),U[:4]).log_softmax(-1)[...,0].sum()
+    loss.backward()
+    assert not p.latent_weight.grad[:2].any()  # no straight-through gradient
+    assert p.latent_weight.grad[2].abs().sum()>0
+
+
+def test_probability_floor_zero_preserves_original_policy_exactly():
+    torch.manual_seed(15)
+    original = ContinuousARPolicy(4,2,hidden=5,layers=1,embedding_dim=2)
+    torch.manual_seed(15)
+    disabled = ContinuousARPolicy(4,2,hidden=5,layers=1,embedding_dim=2,probability_floor=0.)
+    assert original.state_dict().keys()==disabled.state_dict().keys()
+    U = torch.randn(12,2)
+    torch.manual_seed(16); a,la = original.sample(U,True)
+    torch.manual_seed(16); b,lb = disabled.sample(U,True)
+    assert torch.equal(a,b) and torch.equal(la,lb)
+
+
+@pytest.mark.parametrize('floor',[-.001,.5,float('nan'),float('inf')])
+def test_probability_floor_validation(floor):
+    with pytest.raises(ValueError):config(probability_floor=floor)

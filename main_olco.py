@@ -22,6 +22,7 @@ class Config:
     latent_candidates: int = 40
     latent_refresh_every: int = 5
     kl_reference: str = "generation"
+    probability_floor: float = 0.0
     posterior_perm_moves: int = 4
     posterior_dag_moves: int = 2
     posterior_dag_block_size: int = 64
@@ -106,6 +107,10 @@ class Config:
             raise ValueError('rl-eda optimizer and low-pop-likelihood require continuous-ar')
         if self.policy_arch != 'continuous-ar' and self.kl_reference != 'generation':
             raise ValueError('--kl-reference training applies only to continuous-ar; DAG PPO semantics are unchanged')
+        if not math.isfinite(self.probability_floor) or not 0 <= self.probability_floor < .5:
+            raise ValueError('probability-floor must be finite and in [0,0.5)')
+        if self.policy_arch != 'continuous-ar' and self.probability_floor:
+            raise ValueError('--probability-floor applies only to continuous-ar')
         if self.resolved_cross_training == "prior" and self.policy_arch != 'continuous-ar':
             if self.optimizer != "ppo":
                 raise ValueError("Prior cross-training requires --optimizer ppo")
@@ -164,6 +169,7 @@ class Config:
 
 
 HELP = {
+    "probability_floor": "continuous-ar hard clamp p(bit=1) to [epsilon,1-epsilon] in sampling/scoring/training; 0 disables; RL-EDA-style experiment: 0.001",
     "kl_reference": "continuous-ar KL reference: frozen generation latent (default) or frozen policy at the current training latent; ratio denominator always generation",
     "latent_dim": "continuous-ar Gaussian latent dimension",
     "latent_candidates": "continuous-ar training bank candidates (>= batch-size for bank modes)",
