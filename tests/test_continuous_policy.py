@@ -112,3 +112,58 @@ def test_full_batch_adam_resets_once_and_exact_updates(mode):
     {'cross_training':'prior','latent_candidates':2}])
 def test_reject_unsupported_continuous_settings(changes):
     with pytest.raises(ValueError):config(**changes)
+
+
+@pytest.mark.parametrize('mode',['prior','low-pop-likelihood'])
+@pytest.mark.parametrize('kl_reference',['generation','training'])
+def test_kl_reference_cached_at_refresh_and_ratio_stays_generation(mode,kl_reference):
+    torch.manual_seed(39)
+    s = ContinuousOLCO(config(cross_training=mode,kl_reference=kl_reference),2,'cpu')
+    with torch.no_grad():s.policy.latent_weight.fill_(.5)
+    X = s.sample_solutions()
+    old_actions,old_all = s._rollout[2:4]
+    frozen = s._behavior
+    original = s.estimator.estimate
+    records = []
+    def capture(policy,X,U,weights,actions,reference,c):
+        torch.testing.assert_close(actions,old_actions)
+        expected = (frozen.action_logits(X,U).log_softmax(-1) if kl_reference=='training' else old_all)
+        torch.testing.assert_close(reference,expected)
+        assert not reference.requires_grad and not actions.requires_grad
+        result = original(policy,X,U,weights,actions,reference,c)
+        records.append((reference, U.clone(),result.diagnostics['kl']))
+        return result
+    s.estimator.estimate = capture
+    s.updateDistribution(X,torch.tensor([1.,3.,2.]))
+    assert len(records)==7  # six updates, one final measurement
+    assert all(records[i][0] is records[0][0] for i in range(5))
+    assert records[5][0] is records[6][0]
+    if kl_reference=='training':
+        assert records[5][0] is not records[0][0]
+        assert records[0][2]==pytest.approx(0.,abs=1e-7)
+    else:
+        assert records[0][2]>1e-6
+    assert not torch.equal(records[0][1],records[5][1])
+
+
+def test_none_equivalent_for_both_kl_references_and_old_continuous_checkpoint(tmp_path):
+    from environment.runner import train
+    from utils.checkpoints import load_checkpoint
+    from utils.logging_utils import load_checkpoint_data
+    summaries=[]
+    states=[]
+    for reference in ['generation','training']:
+        out=tmp_path/reference
+        summaries.append(train(config(cross_training='none',kl_reference=reference,budget=4,
+                                      batch_size=3,out=str(out))))
+        policy,payload=load_checkpoint(out/'checkpoint.pt')
+        states.append(policy.state_dict())
+        assert payload['ppo_ratio_reference']=='generation'
+        assert payload['ppo_kl_reference']==reference
+    for key in states[0]:torch.testing.assert_close(states[0][key],states[1][key],rtol=0,atol=0)
+    assert summaries[0]['best']==summaries[1]['best']
+    payload=load_checkpoint_data(tmp_path/'generation/checkpoint.pt')
+    payload['config'].pop('kl_reference')
+    torch.save(payload,tmp_path/'old.pt')
+    _,loaded=load_checkpoint(tmp_path/'old.pt')
+    assert loaded['resolved_config'].kl_reference=='generation'

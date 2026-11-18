@@ -71,17 +71,22 @@ class ContinuousOLCO:
             self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
             self.latent_records = []
             U_train = U_gen
+            kl_all = old_all
             for epoch in range(self.config.ppo_epochs):
                 if self.config.resolved_cross_training!='none' and epoch%self.config.latent_refresh_every==0:
                     U_train = self.training_latents(X,epoch)
-                result = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,old_all,self.config)
+                    if self.config.kl_reference == 'training':
+                        with torch.no_grad():
+                            kl_all = self._behavior.action_logits(X,U_train).log_softmax(-1).detach()
+                    self.latent_records[-1]['kl_reference'] = self.config.kl_reference
+                result = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config)
                 self.optimizer.zero_grad(set_to_none=True)
                 result.loss.backward()
                 norm = torch.nn.utils.clip_grad_norm_(self.policy.parameters(),self.config.grad_clip or float('inf'),error_if_nonfinite=True)
                 self.optimizer.step()
                 self.generator_updates += 1
             with torch.no_grad():
-                final = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,old_all,self.config)
+                final = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config)
             self.population += 1
             return {'policy_loss':final.loss.item(),**final.diagnostics,'grad_norm':norm.item(),
                     'generator_updates':self.generator_updates,

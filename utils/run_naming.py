@@ -41,6 +41,8 @@ def problem_label(problem, n, epistasis, source, instance=None, seed=None):
 def run_directory_name(config, started_at=None):
     if config.policy_arch == 'continuous-ar':
         algorithm = f'olco-continuous-ar-d{config.latent_dim}-{config.resolved_cross_training}-{config.optimizer}'
+        if config.kl_reference != 'generation':
+            algorithm = f'olco-continuous-ar-d{config.latent_dim}-{config.resolved_cross_training}-klt'
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     algorithm = "olco-" + config.policy_arch

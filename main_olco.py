@@ -21,6 +21,7 @@ class Config:
     latent_dim: int = 4
     latent_candidates: int = 40
     latent_refresh_every: int = 5
+    kl_reference: str = "generation"
     posterior_perm_moves: int = 4
     posterior_dag_moves: int = 2
     posterior_dag_block_size: int = 64
@@ -76,6 +77,7 @@ class Config:
 
     def validate(self):
         choices = {"mode": ("train", "diagnose-structure"), "problem": ("qubo", "nk", "nk3"),
+            "kl_reference": ("generation", "training"),
             "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce", "rl-eda"),
             "adam_state": ("reset", "persistent"),
             "cross_training": ("auto", "none", "posterior", "prior", "low-pop-likelihood"),
@@ -102,6 +104,8 @@ class Config:
                 raise ValueError('latent-candidates must be >= the largest actual population for bank modes')
         elif self.optimizer == 'rl-eda' or self.resolved_cross_training == 'low-pop-likelihood':
             raise ValueError('rl-eda optimizer and low-pop-likelihood require continuous-ar')
+        if self.policy_arch != 'continuous-ar' and self.kl_reference != 'generation':
+            raise ValueError('--kl-reference training applies only to continuous-ar; DAG PPO semantics are unchanged')
         if self.resolved_cross_training == "prior" and self.policy_arch != 'continuous-ar':
             if self.optimizer != "ppo":
                 raise ValueError("Prior cross-training requires --optimizer ppo")
@@ -160,6 +164,7 @@ class Config:
 
 
 HELP = {
+    "kl_reference": "continuous-ar KL reference: frozen generation latent (default) or frozen policy at the current training latent; ratio denominator always generation",
     "latent_dim": "continuous-ar Gaussian latent dimension",
     "latent_candidates": "continuous-ar training bank candidates (>= batch-size for bank modes)",
     "latent_refresh_every": "continuous-ar training latent refresh interval in Adam epochs",

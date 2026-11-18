@@ -63,8 +63,12 @@ loss = -mean_ij(w_i * exp(log_ratio_ij))
 `w_i` comes from the existing RewardProcessor's RL-EDA rank branch, detached;
 the effective reward is always rank and no EMA baseline is used. Ties and
 singleton weights follow that processor (the singleton weight is -1).
-Both denominator and KL reference remain cached GENERATION quantities in all
-epochs. The live numerator and KL comparison use the assigned TRAINING latent.
+The denominator always remains the cached GENERATION quantity in all epochs.
+By default the KL reference is also generation. With `--kl-reference training`,
+cache full old-policy Bernoulli distributions at the assigned TRAINING latent
+on each latent refresh, retaining that cache between refreshes. The old policy
+is still the population-start snapshot. The live numerator and KL comparison
+use the assigned TRAINING latent in either case.
 No PPO clipping, posterior MH, graph update or OT solver is used.
 
 `--ppo-epochs` specifies full-batch Adam steps per population; pilot commands
@@ -125,3 +129,47 @@ CPU smoke through `python run.py` uses n=6, budget=31, batch_size=10, M=40 and
 evaluations and performs 200 generator updates. It verifies checkpoint strict
 round-trip, terminal/text mirrors, log interval and all 40 shared bank hashes.
 Smoke artifacts are inspected and then removed under AGENTS.md.
+
+## KL-reference ablation
+
+`--kl-reference generation|training` defaults to `generation`, preserving old
+continuous runs and checkpoints missing this config field. It applies only to
+continuous-ar; DAG PPO retains its existing KL semantics. `training` changes
+only the full-distribution KL target:
+
+```text
+generation: KL(q_old(. | x_<j,u_G) || q_live(. | x_<j,u_T))
+training:   KL(q_old(. | x_<j,u_T) || q_live(. | x_<j,u_T))
+ratio:      q_live(x_j | x_<j,u_T) / q_old(x_j | x_<j,u_G)   # both modes
+```
+
+Training KL uses the old snapshot, not the live network or a refreshed snapshot.
+Cache it after selecting and assigning u_T at epochs 0,5,...; keep it fixed
+between refreshes. With cross-training none, u_T=u_G and both choices coincide.
+Training-reference KL is zero at the initial snapshot, but can be nonzero at a
+later refresh because the live policy has already changed. The flag does not
+alter rank weights, bank/filter/assignment RNG, FE, Adam reset or update count.
+It adds one old-policy full-batch forward per refresh for bank modes, zero FE.
+
+`config.json`, checkpoints and CONFIG logs identify both ratio and KL reference.
+Every latent refresh record also includes `kl_reference`. New automatic run
+names use `klt` for training KL; generation names remain compatible. No claim
+is made that this ablation prevents collapse or creates unbiased importance
+sampling.
+
+From root, rerun only prior/filter for paired seeds 0 through 5:
+
+```powershell
+foreach ($runSeed in 0..5) {
+    foreach ($latentMode in 'prior', 'low-pop-likelihood') {
+        python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training $latentMode --kl-reference training --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed $runSeed
+        if ($LASTEXITCODE -ne 0) { throw "Run failed: seed=$runSeed mode=$latentMode" }
+    }
+}
+```
+
+This schedules 12 research runs. They are not launched by validation. CPU smoke
+checks both KL choices for prior/filter, including a final singleton, fixed FE
+and 50 updates/population. Unit tests check refreshed frozen KL targets, an
+unchanged generation denominator, initial zero training KL, exact equivalence
+for none, and loading an older continuous checkpoint without the new field.

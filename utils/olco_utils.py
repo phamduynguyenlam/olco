@@ -41,8 +41,8 @@ def policy_metadata(policy, config):
                 'latent_dim':config.latent_dim, 'latent_prior':'N(0,I)', 'order':'fixed-natural',
                 'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
                 'probability_convention':'categorical softmax; no probability floor',
-                'surrogate':'unclipped per-bit RL-EDA ratio + old-generation||live-training Bernoulli KL',
-                'ppo_ratio_reference':'generation', 'ppo_kl_reference':'generation',
+                'surrogate':f'unclipped per-bit RL-EDA ratio + old-{config.kl_reference}||live-training Bernoulli KL',
+                'ppo_ratio_reference':'generation', 'ppo_kl_reference':config.kl_reference,
                 'effective_reward':'rank', 'effective_baseline':'none',
                 'cross_training_unbiased_importance_sampling':False}
     groups = policy.parameter_groups()
