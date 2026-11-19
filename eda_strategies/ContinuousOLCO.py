@@ -6,7 +6,8 @@ import torch
 from utils.olco_utils import make_policy
 from utils.rewards import RewardProcessor
 from utils.estimators import ContinuousRLEDAEstimator
-from utils.continuous_pairing import hungarian_assignment,pairing_diagnostics
+from utils.continuous_pairing import hungarian_assignment,hungarian_cost_assignment,pairing_diagnostics
+from utils.continuous_alignment import reference_gradient,alignment_matrix
 
 
 def select_latents(ell, batch_size, mode):
@@ -31,6 +32,7 @@ class ContinuousOLCO:
         self.generator_updates = self.population = 0
         self._rollout = self._behavior = None
         self.latent_records = []
+        self._alignment_context = None
 
     def rng(self, stream, epoch):
         seed = (self.config.seed+104729*self.population+1000000007*stream+1000000000039*(epoch+1))%(2**63-1)
@@ -57,11 +59,24 @@ class ContinuousOLCO:
         selected,scores = select_latents(ell,len(X),config.resolved_cross_training)
         selected_bank = bank[selected]
         selected_ell = ell[:,selected]
+        cost = None
+        if config.latent_pairing_cost == 'alignment':
+            if self._alignment_context is None:
+                raise ValueError('Alignment matching requires evaluated population fitness')
+            weights,old_actions,old_all,reference=self._alignment_context
+            cost=alignment_matrix(self._behavior,X,selected_bank,weights,old_actions,old_all,
+                                  reference,config.ppo_kl_coef,config.kl_reference)
         if config.latent_pairing == 'random':
             assignment = torch.randperm(len(X),generator=self.rng(2,epoch)).to(self.device)
         else:
-            assignment = hungarian_assignment(selected_ell,config.n)
-        diagnostics = pairing_diagnostics(selected_ell,config.n,assignment)
+            assignment = (hungarian_assignment(selected_ell,config.n) if cost is None
+                          else hungarian_cost_assignment(cost))
+        diagnostics = pairing_diagnostics(selected_ell if cost is None else cost,config.n if cost is None else 1,assignment)
+        if cost is not None:
+            norm=sum(t.double().square().sum() for t in reference).sqrt().item()
+            diagnostics.update(pairing_cost='alignment',alignment_reference_norm=norm,
+                               alignment_gradient_scope='shared-output-layer+latent-weight',
+                               alignment_reference_signal='centered-raw-fitness')
         self.latent_records.append({'population':self.population,'epoch':epoch,'batch_size':len(X),
             'candidate_bank_sha256':bank_hash,'selected_columns':selected.cpu().tolist(),
             'assignment':assignment.cpu().tolist(),'max_retained_R':scores[selected].max().item(),
@@ -78,6 +93,9 @@ class ContinuousOLCO:
         try:
             _,U_gen,old_actions,old_all,_ = self._rollout
             weights = self.processor.advantages(rewards).detach()
+            if self.config.latent_pairing_cost == 'alignment':
+                reference=reference_gradient(self._behavior,X,U_gen,rewards)
+                self._alignment_context=(weights,old_actions,old_all,reference)
             self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
             self.latent_records = []
             U_train = U_gen
@@ -103,3 +121,4 @@ class ContinuousOLCO:
                     'population_unique_fraction':len(torch.unique(X,dim=0))/len(X)}
         finally:
             self._rollout = self._behavior = None
+            self._alignment_context = None

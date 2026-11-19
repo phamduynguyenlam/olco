@@ -18,10 +18,11 @@ class Config:
     optimizer: str = "ppo"
     adam_state: str = "reset"
     cross_training: str = "auto"
-    latent_dim: int = 4
+    latent_dim: int = 16
     latent_candidates: int = 40
     latent_refresh_every: int = 5
     latent_pairing: str = "random"
+    latent_pairing_cost: str = "logprob"
     kl_reference: str = "generation"
     probability_floor: float = 0.0
     posterior_perm_moves: int = 4
@@ -81,6 +82,7 @@ class Config:
         choices = {"mode": ("train", "diagnose-structure"), "problem": ("qubo", "nk", "nk3"),
             "kl_reference": ("generation", "training"),
             "latent_pairing": ("random", "hungarian"),
+            "latent_pairing_cost": ("logprob", "alignment"),
             "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce", "rl-eda"),
             "adam_state": ("reset", "persistent"),
             "cross_training": ("auto", "none", "posterior", "prior", "low-pop-likelihood"),
@@ -111,6 +113,8 @@ class Config:
             raise ValueError('rl-eda optimizer and low-pop-likelihood require continuous-ar')
         if self.policy_arch != 'continuous-ar' and self.latent_pairing != 'random':
             raise ValueError('--latent-pairing hungarian applies only to continuous-ar')
+        if self.latent_pairing_cost != 'logprob' and (self.policy_arch != 'continuous-ar' or self.resolved_cross_training == 'none'):
+            raise ValueError('Alignment pairing cost requires continuous-ar with prior or low-pop-likelihood')
         if self.policy_arch != 'continuous-ar' and self.kl_reference != 'generation':
             raise ValueError('--kl-reference training applies only to continuous-ar; DAG PPO semantics are unchanged')
         if not math.isfinite(self.probability_floor) or not 0 <= self.probability_floor < .5:
@@ -175,6 +179,7 @@ class Config:
 
 
 HELP = {
+    "latent_pairing_cost": "continuous bank cost: logprob (default, reverse NLL) or alignment (centered raw-fitness reference; output-layer + latent-W gradients)",
     "latent_pairing": "continuous-ar training bank assignment: random (historical default) or Hungarian minimizing old joint log probability/n; requires prior/filter for Hungarian",
     "probability_floor": "continuous-ar hard clamp p(bit=1) to [epsilon,1-epsilon] in sampling/scoring/training; 0 disables; RL-EDA-style experiment: 0.001",
     "kl_reference": "continuous-ar KL reference: frozen generation latent (default) or frozen policy at the current training latent; ratio denominator always generation",

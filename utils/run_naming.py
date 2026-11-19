@@ -53,6 +53,13 @@ def run_directory_name(config, started_at=None):
             algorithm = f'olco-continuous-ar-hung-d{config.latent_dim}-{mode}-kl{reference}'
             if config.probability_floor:
                 algorithm += f'-pf{config.probability_floor:g}'
+        if config.latent_pairing_cost == 'alignment':
+            mode = {'prior':'prior','low-pop-likelihood':'lowpop'}[config.resolved_cross_training]
+            solver = 'hung' if config.latent_pairing == 'hungarian' else 'rand'
+            reference = 't' if config.kl_reference == 'training' else 'g'
+            algorithm = f'olco-continuous-ar-aln-{solver}-{mode}-kl{reference}-d{config.latent_dim}'
+            if config.probability_floor:
+                algorithm += f'-pf{config.probability_floor:g}'
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     algorithm = "olco-" + config.policy_arch

@@ -11,7 +11,7 @@ from eda_strategies.ContinuousOLCO import ContinuousOLCO,select_latents
 
 def config(**kwargs):
     return replace(Config(policy_arch='continuous-ar',optimizer='rl-eda',n=4,
-        hidden=5,layers=1,embedding_dim=2,batch_size=3,latent_candidates=6,
+        hidden=5,layers=1,embedding_dim=2,batch_size=3,latent_candidates=6,latent_dim=4,
         ppo_epochs=6,device='cpu'),**kwargs).validate()
 
 
@@ -167,11 +167,13 @@ def test_none_equivalent_for_both_kl_references_and_old_continuous_checkpoint(tm
     payload['config'].pop('kl_reference')
     payload['config'].pop('probability_floor')
     payload['config'].pop('latent_pairing')
+    payload['config'].pop('latent_pairing_cost')
     torch.save(payload,tmp_path/'old.pt')
     _,loaded=load_checkpoint(tmp_path/'old.pt')
     assert loaded['resolved_config'].kl_reference=='generation'
     assert loaded['resolved_config'].probability_floor==0.
     assert loaded['resolved_config'].latent_pairing=='random'
+    assert loaded['resolved_config'].latent_pairing_cost=='logprob'
 
 
 def test_probability_floor_saturation_teacher_forcing_normalization_and_gradient():

@@ -29,6 +29,11 @@ def hungarian_assignment(selected_log_probs, dimension):
     return assignment
 
 
+def hungarian_cost_assignment(cost):
+    """Minimize an already formed cost matrix, preserving its units and sign."""
+    return hungarian_assignment(cost,1)
+
+
 @torch.no_grad()
 def pairing_diagnostics(selected_log_probs, dimension, assignment):
     cost = _cost(selected_log_probs,dimension)

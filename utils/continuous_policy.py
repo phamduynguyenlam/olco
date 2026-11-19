@@ -11,7 +11,7 @@ class ContinuousARPolicy(nn.Module):
     input_encoding = 'masked-onehot+visibility+target-embedding+linear-latent'
     combiner_type = 'shared-prefix-mlp+variable-linear-latent'
 
-    def __init__(self, dimension, latent_dim=4, hidden=64, layers=2,
+    def __init__(self, dimension, latent_dim=16, hidden=64, layers=2,
                  embedding_dim=16, likelihood_chunk_size=128, probability_floor=0.):
         super().__init__()
         self.dimension, self.latent_dim = dimension, latent_dim

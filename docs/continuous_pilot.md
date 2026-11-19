@@ -14,7 +14,9 @@ solution and use it for every bit. The bit logit is
 `b_theta,j(x_<j) + W_j dot u`. The shared masked MLP and target embeddings are
 reused from `SparseConditionalNetwork`; the strict lower-triangular prefix mask
 blocks the current bit and all future bits. `W` is trainable, initialized with
-Gaussian standard deviation .01. Default latent dimension is 4.
+Gaussian standard deviation .01. Default latent dimension is 16 (changed from 4
+on 2026-11-19). Commands below explicitly using `--latent-dim 4` retain the
+historical four-dimensional experiment configuration.
 
 Sampling, teacher-forced scoring and training all use the same categorical
 softmax representation of a Bernoulli distribution. The default probability
@@ -303,3 +305,76 @@ forward reuse, post-assignment training-KL targets and old checkpoints. Temporar
 CPU integration smoke exercises both bank selections and both matchers, with a
 partial final batch, 50 updates per population, FE/update counts, checkpoint
 round-trip, diagnostics and exact terminal/text log mirrors; outputs are cleaned.
+
+
+## Continuous gradient-alignment cost
+
+`--latent-pairing-cost logprob|alignment` selects the cost independently of
+prior/filter bank selection and random/Hungarian assignment. The default
+logprob preserves historical behavior and automatic names. Alignment requires
+one of the two training-bank modes; none keeps generation pairs and is rejected
+with alignment. Default cross-training, KL, probability floor and update count
+are unchanged. The original continuous estimator is unchanged.
+
+The first alignment prototype projects gradients onto the SHARED FINAL OUTPUT
+layer (both logits' weights and biases) plus the per-variable latent matrix W.
+It does not include hidden-layer/embedding gradients or Adam preconditioning.
+Using only already evaluated population fitness, freeze once per population:
+
+```text
+G_ref = mean_i (f_i - mean(f)) grad_out,W log q_old(x_i | u_i^G)
+g_im = grad_out,W [ w_i mean_j(q_old(x_ij | u_m)/q_old(x_ij | u_i^G))
+                   - beta mean_j KL(old_reference_ij || q_old(. | u_m)) ]
+C_im = -dot(G_ref, g_im)
+```
+
+This uses centered RAW FITNESS for the reference, matching the earlier raw
+alignment experiment. It is not the best-of-two, sigmoid-tail or EI reference.
+Rank weights remain signed and detached. The candidate gradient maximizes the
+same ratio-minus-KL surrogate as training, evaluated at the old snapshot, with
+the cached GENERATION denominator. KL reference follows the current flag.
+For training KL, old_reference is q_old at that candidate training latent, so
+its KL gradient at the snapshot is mathematically zero; beta still regularizes
+subsequent live-policy training steps. Generation KL can contribute nonzero
+cross-context gradients. At extreme ratios, the implementation follows the
+estimator's log-softmax Jacobian accumulation to retain numerical agreement
+with autograd. Probability-floor thresholds and zero clipped gradients apply.
+
+`utils/continuous_alignment.py` uses a temporary output-layer hook, analytically
+forming reference gradients and pair projections; the hook is removed even if
+forward fails. It computes the reference once per population, then uses one
+batched forward per selected latent column at each refresh, without separate
+backward calls per pair. This adds model scoring time relative to logprob,
+which reuses bank likelihood directly, but adds ZERO objective FE. The old
+snapshot, current-population row order, bank RNG and assignment RNG are fixed
+as before. No fresh reward evaluation, sorting or latent optimization occurs.
+
+Hungarian minimizes this C directly (no division by n again). Random assignment
+can also log the alignment matrix; it keeps the same historical random training
+trajectory. Gain and interaction RMS diagnostics use alignment units, not log
+probabilities. Every refresh includes `alignment_reference_norm`,
+`alignment_gradient_scope` and `alignment_reference_signal`; config/checkpoint
+metadata include the scope/signal as well. Constant-fitness and singleton
+populations have exactly zero centered reference and tied alignment costs;
+there is no fallback signal. Automatic alignment names include `aln` and the
+solver label. Existing logprob names are unchanged.
+
+From root, prior bank + Hungarian alignment, training KL, no floor, instance1,
+seed0, matching the previous OT protocol:
+
+```powershell
+python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training prior --latent-pairing hungarian --latent-pairing-cost alignment --kl-reference training --probability-floor 0 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed 0
+```
+
+Change only `--latent-pairing-cost logprob` for the cost control. Change only
+cross-training to low-pop-likelihood for filtered banks; random assignment
+remains available as a separate control. Use matching seeds, budget, refresh
+and 50 updates. This in-batch centered-fitness direction is not an unbiased
+held-out fitness gradient or a guarantee of better best-so-far after Adam.
+
+Tests compare reference and every pair projection to autograd for both KL
+references, with/without probability floor and saturated coordinates. They
+check optimal assignments, zero/tied references, unchanged generation caches,
+post-assignment KL targets and exact random-mode trajectory equivalence.
+Temporary CPU smoke covers both bank selections, KL references, a singleton,
+FE/update counts, metadata, checkpoints and log mirrors; outputs are removed.
