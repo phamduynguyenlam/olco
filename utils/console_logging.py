@@ -33,6 +33,10 @@ def config_log_values(config, out):
                       kl_coef=config['ppo_kl_coef'],probability_floor=config.get('probability_floor',0.))
         values['latent_pairing'] = config.get('latent_pairing','random')
         values['latent_pairing_cost'] = config.get('latent_pairing_cost','logprob')
+        if config.get('latent_pairing')=='lookahead':
+            for key in ('lookahead_selector','lookahead_candidates','lookahead_steps','lookahead_bestof',
+                        'lookahead_ess_ratio','lookahead_max_probe_kl'):
+                values[key]=config[key]
     elif "policy_mode" in config:
         values.update(policy=config["policy_mode"], graph=config["graph_mode"])
         gate = "gamma" if config.get("policy_arch") == "pervar-dag" else "beta"
@@ -50,8 +54,10 @@ def config_log_values(config, out):
 
 def train_log_values(row, gate_name=None):
     if row.get('policy_arch') == 'continuous-ar':
-        return {key:row[key] for key in ('fe','objective_evaluations','best','mean_reward','policy_loss',
+        values={key:row[key] for key in ('fe','objective_evaluations','best','mean_reward','policy_loss',
             'kl','kl_penalty','grad_norm','generator_updates','population_unique_fraction','duplicate_rate','elapsed')}
+        values.update({k:v for k,v in row.items() if k.startswith('lookahead_')})
+        return values
     gate_name = gate_name or ("gamma" if row.get("policy_arch") == "pervar-dag" else "beta")
     fields = ("fe", "objective_evaluations", "best", "mean_reward", "policy_loss", "loss", "graph_loss", "grad_norm",
               "mean_"+gate_name, "mean_num_edges", "population_hamming", "ppo_kl", "ppo_exact_kl", "ppo_kl_penalty",

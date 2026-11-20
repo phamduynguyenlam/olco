@@ -52,7 +52,17 @@ def policy_metadata(policy, config):
                 'surrogate':f'unclipped per-bit RL-EDA ratio + old-{config.kl_reference}||live-training Bernoulli KL',
                 'ppo_ratio_reference':'generation', 'ppo_kl_reference':config.kl_reference,
                 'effective_reward':'rank', 'effective_baseline':'none',
-                'cross_training_unbiased_importance_sampling':False}
+                'cross_training_unbiased_importance_sampling':False,
+                **({'lookahead_score_type':'biased-in-sample-SNIS-bestof2',
+                    'lookahead_proposal_snapshot':'population-start-behavior',
+                    'lookahead_evaluator':'live-policy-to-full-virtual-Adam-policy',
+                    'lookahead_parameter_scope':'all-policy-parameters',
+                    'lookahead_probe_panel':'current-evaluated-population-at-original-generation-latents',
+                    'lookahead_proxy_unbiased':False,'lookahead_bestof':config.lookahead_bestof,
+                    'lookahead_virtual_horizon':config.lookahead_steps,
+                    'pairing_cost_role':'proposal-initializer; not nonlinear objective',
+                    'lookahead_memory_convention':'CUDA peak allocated incl live+scratch; unavailable on CPU'}
+                   if config.latent_pairing=='lookahead' else {})}
     groups = policy.parameter_groups()
     counts = {name: sum(p.numel() for p in groups[name]) for name in ("dense", "sparse")}
     counts["gate"] = sum(p.numel() for p in groups[policy.gate_name])

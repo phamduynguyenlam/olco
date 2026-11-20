@@ -378,3 +378,151 @@ check optimal assignments, zero/tied references, unchanged generation caches,
 post-assignment KL targets and exact random-mode trajectory equivalence.
 Temporary CPU smoke covers both bank selections, KL references, a singleton,
 FE/update counts, metadata, checkpoints and log mirrors; outputs are removed.
+
+
+## Finite-step lookahead pairing (v1)
+
+This is optimizer-aware assignment reranking for continuous-ar + rl-eda with a
+prior training bank (filter is also accepted for controlled follow-up tests).
+It does NOT change the generator architecture, training loss, Gaussian prior,
+reward/rank conventions or FE budget. It does not add logdet, replay/history,
+extra sampling, oracle probes or an exploration bonus. It is not Hungarian
+optimization of a nonlinear transport objective.
+
+Enable `--latent-pairing lookahead --latent-pairing-cost alignment`.
+The unchanged old-snapshot alignment matrix supplies the baseline Hungarian
+assignment pi0. A separate private proposal RNG (stream 3, distinct from bank 1
+and random matcher 2) builds a deduplicated pool: pi0, one random bijection and
+up to Kc-2 baseline swap neighbors (six at the default Kc=8). Small B reduces the
+actual count; B=1/2 have exhaustive coverage when the default cap permits it.
+No cycles, iterative local search or hidden candidate refill is added.
+The finite pool need not contain the global optimum among B! assignments.
+
+At each refresh, AFTER real Adam has been reset at population start and BEFORE
+the actual epoch update, freeze the CURRENT live policy/Adam state z_e. A single
+scratch policy and correctly remapped scratch Adam are created, then restored
+to the SAME z_e for every candidate. Each candidate performs H full-batch
+backward/global-clipping/Adam steps of the unchanged estimator, over ALL model
+parameters including hidden layers, embeddings and latent W. This is not a sum
+of separately updated pairs. H defaults to 1; an explicit H=5 is supported.
+The frozen generation denominator and frozen candidate KL target remain fixed
+through the virtual horizon; training KL is evaluated at that candidate's final
+assigned latents. No scratch state is promoted to the live model.
+
+### In-sample outer proxy and control
+
+The probe panel consists ONLY of the current evaluated population rows, with
+raw objective rewards and ORIGINAL generation latents. Duplicate bitstrings and
+reward ties keep their separate rows. With old generation joint logs cached as
+sum of selected-action bit log probabilities:
+
+```text
+log_weight_s = sum_bits log q_virtual(x_s | u_s^G) - behavior_joint_log_s
+p = softmax(log_weight.double())
+S2 = sum_{s,t} p_s p_t max(raw_reward_s, raw_reward_t)
+```
+
+The implementation uses the equivalent sorted-reward CDF formula, including
+diagonal terms for two independent draws WITH replacement. It uses float64
+normalization and does not clip joint weights. It never substitutes per-bit
+training ratios or training latents in the outer score. K=2 is fixed in v1.
+No incumbent bonus is used: max(incumbent,reward_s,reward_t) would be constant
+because all rewards in this panel are already <= incumbent.
+
+`--lookahead-selector nonlinear` maximizes S2 after each virtual update.
+`--lookahead-selector linear` instead maximizes the dot product of the FULL
+parameter gradient of the SAME normalized S2 at the live policy with the
+candidate's actual Adam displacement. Both selectors run the same proposals,
+virtual updates and gates; the linear reference is not raw-fitness alignment.
+For transparent diagnostics, BOTH scores are computed for BOTH selectors. This
+also costs one additional outer-proxy gradient evaluation per nondegenerate
+refresh, logged separately from virtual training backward/Adam counts.
+
+This is a biased, adaptively selected, in-sample self-normalized empirical
+plug-in proxy. It cannot see unseen rewards or certify true expected best-of-two,
+incumbent improvement, latent specialization or basin escape. High ESS is only
+an overlap heuristic, not evidence that the estimate is accurate.
+
+### Gates and fallback
+
+Defaults:
+
+- `--lookahead-candidates 8`, `--lookahead-steps 1`, `--lookahead-bestof 2`.
+- `--lookahead-ess-ratio 0.5`: require ESS=1/sum(p^2) >= max(2,ratio*N).
+- `--lookahead-max-probe-kl 0.1`: conditional live||virtual KL, summed over bits
+  then averaged over CURRENT behavior-panel rows. This is not exact joint KL
+  under the current rollout law and is not the generation-to-training loss KL.
+
+Reject nonfinite virtual loss/gradients/parameters/probe scores. All candidates
+use the same ESS and probe-KL gates, including the baseline. B<2 and equal raw
+rewards return pi0 without virtual steps, with explicit reasons. If all
+candidates are invalid, return pi0 with all_invalid. If baseline is valid, change
+only for a selected score gain greater than 1e-10*max(1,abs(scores)); numerical
+ties prefer baseline. If baseline is invalid but another candidate is valid,
+selection is allowed but score_gain/proxy_gain stay null: no reliable baseline
+improvement is claimed. Nonfinite errors in the REAL update still raise normally.
+With B=2 the ESS threshold is 2, so even mild nonuniform weights can reject the
+whole pool; the implementation logs this instead of silently relaxing the gate.
+
+### Logging, resource cost and compatibility
+
+`latents.jsonl` keeps existing bank hashes/columns/assignment diagnostics and
+adds a nested lookahead record with every candidate assignment, both scores,
+ESS, probe KL (sum and per bit), rejection reasons, selected index, baseline
+validity, fallback, score gains and actual virtual work. Additive pairing_gain
+still refers to the old alignment matrix; a lookahead winner may have NEGATIVE
+additive gain because it optimizes a different objective.
+
+Lookahead-only CSV/terminal fields report per-population seconds, virtual Adam
+steps, virtual backward attempts, outer-proxy gradient evaluations, actual and
+valid candidate counts, refreshes/fallbacks, mean reliable score gain and peak
+CUDA allocated bytes. The CUDA peak includes live+scratch tensors; CPU memory
+is unavailable/null, not a misleading Python-only tensor memory estimate.
+`lookahead_virtual_steps_total` is cumulative and saved in checkpoints. Real
+`generator_updates` still counts exactly ppo_epochs per population, including a
+partial final population. Text logs mirror terminal CONFIG/TRAIN/DONE at the
+same log_every; CSV records every population.
+
+At E=50/R=5/Kc=8/H=1, the upper bound is 80 virtual training backwards/Adam steps
+plus 50 real ones, AND up to 10 outer-proxy gradient evaluations in this v1
+implementation. Copying, forward scoring and synchronization add further time.
+H=5 raises the virtual training bound to 400. Deduplication, tied rewards and
+singletons can lower counts. Scratch memory is O(P+optimizer+activations), not
+O(Kc*P), because candidates reuse/reset one scratch model sequentially.
+
+Metadata distinguishes proposal theta0 from live->virtual evaluation, full
+parameter scope, biased score, H/K settings and resource conventions. New names
+include lookahead, nl/lin, H and Kc. Non-lookahead names/behavior, architecture
+ID continuous-ar-v1 and older checkpoints remain compatible. Permutation
+baseline/patch adapters are not modified.
+
+### Commands (not launched by implementation)
+
+From root, begin with ONE seed, QUBO128 type5 instance1, dim16, no floor,
+training-reference KL and 50 REAL updates per population:
+
+```powershell
+python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training prior --latent-pairing lookahead --latent-pairing-cost alignment --lookahead-candidates 8 --lookahead-steps 1 --lookahead-bestof 2 --lookahead-ess-ratio 0.5 --lookahead-max-probe-kl 0.1 --lookahead-selector nonlinear --kl-reference training --probability-floor 0 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1 --device cuda:0 --log-every 1 --seed 0
+```
+
+Control B changes ONLY `--lookahead-selector linear`. Control A removes all
+lookahead-* options and changes pairing to hungarian, keeping alignment cost and
+every other setting. Do not mix dim4 controls with dim16 lookahead. Only consider
+paired multi-seed research runs after sanity checks; implementation does not
+launch a research sweep. Compare nonlinear to LINEAR on the same candidate pool,
+not just to projected alignment, before attributing gains to nonlinear response.
+
+Stop/revisit the estimator if ESS gates reject most candidates, score differences
+are numerical noise, nonlinear does not beat linear, or gains do not predict
+next-population fitness/best-so-far enough to justify compute. Do not loosen
+gates until everything passes and treat that as validation.
+
+Validation includes copied-real Adam equivalence (fresh/warm state, H=1/5,
+multiple groups, clipping/AMSGrad), untouched live gradients/buffers/RNG,
+reference/target lifetime, direct/CDF proxy equality and gradients, ties/extreme
+weights, proposal bijections/dedup, baseline/gate/nonfinite fallbacks, paired
+selector virtual outputs and a toy ranking reversal. Integration tests run
+both selectors and KL references with 50 real updates, partial populations,
+mock-counted objective calls, checkpoints and exact CSV/text schemas. CPU CLI
+smoke covers both bank modes and selectors; temporary outputs are inspected
+then cleaned per AGENTS.md. Research runs are preserved.

@@ -8,6 +8,7 @@ from utils.rewards import RewardProcessor
 from utils.estimators import ContinuousRLEDAEstimator
 from utils.continuous_pairing import hungarian_assignment,hungarian_cost_assignment,pairing_diagnostics
 from utils.continuous_alignment import reference_gradient,alignment_matrix
+from utils.continuous_lookahead import select_assignment,LOOKAHEAD_FIELDS
 
 
 def select_latents(ell, batch_size, mode):
@@ -33,6 +34,8 @@ class ContinuousOLCO:
         self._rollout = self._behavior = None
         self.latent_records = []
         self._alignment_context = None
+        self._lookahead_context = None
+        self.virtual_steps = 0
 
     def rng(self, stream, epoch):
         seed = (self.config.seed+104729*self.population+1000000007*stream+1000000000039*(epoch+1))%(2**63-1)
@@ -60,6 +63,7 @@ class ContinuousOLCO:
         selected_bank = bank[selected]
         selected_ell = ell[:,selected]
         cost = None
+        lookahead = None
         if config.latent_pairing_cost == 'alignment':
             if self._alignment_context is None:
                 raise ValueError('Alignment matching requires evaluated population fitness')
@@ -71,12 +75,22 @@ class ContinuousOLCO:
         else:
             assignment = (hungarian_assignment(selected_ell,config.n) if cost is None
                           else hungarian_cost_assignment(cost))
+        if config.latent_pairing == 'lookahead':
+            if self._lookahead_context is None:
+                raise ValueError('Lookahead requires the current evaluated population context')
+            context=self._lookahead_context
+            assignment,lookahead=select_assignment(self.policy,self.optimizer,self._behavior,self.estimator,
+                X,selected_bank,weights,old_actions,old_all,context['U_gen'],context['rewards'],
+                assignment,config,self.rng(3,epoch),context['behavior_joint_logs'])
         diagnostics = pairing_diagnostics(selected_ell if cost is None else cost,config.n if cost is None else 1,assignment)
         if cost is not None:
             norm=sum(t.double().square().sum() for t in reference).sqrt().item()
             diagnostics.update(pairing_cost='alignment',alignment_reference_norm=norm,
                                alignment_gradient_scope='shared-output-layer+latent-weight',
                                alignment_reference_signal='centered-raw-fitness')
+        if lookahead is not None:
+            diagnostics['lookahead']=lookahead
+            diagnostics['pairing_cost_role']='alignment-proposal-diagnostic-not-outer-score'
         self.latent_records.append({'population':self.population,'epoch':epoch,'batch_size':len(X),
             'candidate_bank_sha256':bank_hash,'selected_columns':selected.cpu().tolist(),
             'assignment':assignment.cpu().tolist(),'max_retained_R':scores[selected].max().item(),
@@ -97,6 +111,10 @@ class ContinuousOLCO:
                 reference=reference_gradient(self._behavior,X,U_gen,rewards)
                 self._alignment_context=(weights,old_actions,old_all,reference)
             self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
+            if self.config.latent_pairing == 'lookahead':
+                self._lookahead_context={'U_gen':U_gen.detach(),'rewards':rewards.detach(),
+                    'old_actions':old_actions,'old_all':old_all,
+                    'behavior_joint_logs':old_actions.detach().double().sum(-1)}
             self.latent_records = []
             U_train = U_gen
             kl_all = old_all
@@ -116,9 +134,23 @@ class ContinuousOLCO:
             with torch.no_grad():
                 final = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config)
             self.population += 1
+            extra={}
+            if self.config.latent_pairing == 'lookahead':
+                records=[r['lookahead'] for r in self.latent_records]
+                steps=sum(r['virtual_steps'] for r in records)
+                self.virtual_steps+=steps
+                gains=[r['score_gain'] for r in records if r['score_gain'] is not None]
+                peaks=[r['peak_memory_bytes'] for r in records if r['peak_memory_bytes'] is not None]
+                extra=dict(zip(LOOKAHEAD_FIELDS,[sum(r['seconds'] for r in records),steps,
+                    sum(r['virtual_backwards'] for r in records),self.virtual_steps,
+                    sum(r['candidates_evaluated'] for r in records),sum(r['valid_candidates'] for r in records),
+                    len(records),sum(r['fallback_reason'] is not None for r in records),
+                    sum(gains)/len(gains) if gains else None,max(peaks) if peaks else None,
+                    sum(r['outer_gradient_evaluations'] for r in records)]))
             return {'policy_loss':final.loss.item(),**final.diagnostics,'grad_norm':norm.item(),
                     'generator_updates':self.generator_updates,
-                    'population_unique_fraction':len(torch.unique(X,dim=0))/len(X)}
+                    'population_unique_fraction':len(torch.unique(X,dim=0))/len(X),**extra}
         finally:
             self._rollout = self._behavior = None
             self._alignment_context = None
+            self._lookahead_context = None

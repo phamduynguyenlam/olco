@@ -168,6 +168,8 @@ def test_none_equivalent_for_both_kl_references_and_old_continuous_checkpoint(tm
     payload['config'].pop('probability_floor')
     payload['config'].pop('latent_pairing')
     payload['config'].pop('latent_pairing_cost')
+    for key in list(payload['config']):
+        if key.startswith('lookahead_'):payload['config'].pop(key)
     torch.save(payload,tmp_path/'old.pt')
     _,loaded=load_checkpoint(tmp_path/'old.pt')
     assert loaded['resolved_config'].kl_reference=='generation'

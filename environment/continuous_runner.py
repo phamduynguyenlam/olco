@@ -4,6 +4,7 @@ import torch
 from environment import make_benchmark
 from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
 from utils.olco_utils import policy_metadata
+from utils.continuous_lookahead import LOOKAHEAD_FIELDS
 from utils.run_naming import run_start_time
 from utils.console_logging import config_log_values,train_log_values,done_log_values
 from utils.logging_utils import (EvaluationCounter,CSVLogger,output_directory,seed_all,
@@ -30,6 +31,8 @@ def train_continuous(config):
     write_json(out/'config.json',run_config,text_copy=True)
     fields = [*counter.state(),'policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalty',
               'grad_norm','generator_updates','population_unique_fraction','elapsed']
+    if config.latent_pairing=='lookahead':
+        fields.extend(LOOKAHEAD_FIELDS)
     logger = CSVLogger(out/'metrics.csv',fields)
     terminal = out/'metrics.txt'
     line('CONFIG',config_log_values(run_config,out),path=terminal)
@@ -41,6 +44,7 @@ def train_continuous(config):
             'policy':policy.state_dict(),'generator_optimizer':strategy.optimizer.state_dict(),
             'benchmark':benchmark,'instance_id':benchmark.instance_id,'instance_metadata':benchmark.instance_metadata,
             'counter':counter,'step':step,'generator_updates':strategy.generator_updates,
+            **({'lookahead_virtual_steps_total':strategy.virtual_steps} if config.latent_pairing=='lookahead' else {}),
             'baseline':strategy.processor.value,'best':best,'best_solution':best_solution,**rng_state()})
     try:
         while counter.remaining:

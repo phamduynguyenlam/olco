@@ -60,6 +60,13 @@ def run_directory_name(config, started_at=None):
             algorithm = f'olco-continuous-ar-aln-{solver}-{mode}-kl{reference}-d{config.latent_dim}'
             if config.probability_floor:
                 algorithm += f'-pf{config.probability_floor:g}'
+        if config.latent_pairing == 'lookahead':
+            mode = 'prior' if config.resolved_cross_training=='prior' else 'lowpop'
+            selector = 'nl' if config.lookahead_selector=='nonlinear' else 'lin'
+            reference = 't' if config.kl_reference=='training' else 'g'
+            algorithm = f'olco-lookahead-{selector}-h{config.lookahead_steps}-k{config.lookahead_candidates}-d{config.latent_dim}-{mode}-kl{reference}'
+            if config.probability_floor:
+                algorithm += f'-pf{config.probability_floor:g}'
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     algorithm = "olco-" + config.policy_arch

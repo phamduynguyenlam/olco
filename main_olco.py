@@ -23,6 +23,12 @@ class Config:
     latent_refresh_every: int = 5
     latent_pairing: str = "random"
     latent_pairing_cost: str = "logprob"
+    lookahead_candidates: int = 8
+    lookahead_steps: int = 1
+    lookahead_bestof: int = 2
+    lookahead_ess_ratio: float = 0.5
+    lookahead_max_probe_kl: float = 0.1
+    lookahead_selector: str = "nonlinear"
     kl_reference: str = "generation"
     probability_floor: float = 0.0
     posterior_perm_moves: int = 4
@@ -81,8 +87,9 @@ class Config:
     def validate(self):
         choices = {"mode": ("train", "diagnose-structure"), "problem": ("qubo", "nk", "nk3"),
             "kl_reference": ("generation", "training"),
-            "latent_pairing": ("random", "hungarian"),
+            "latent_pairing": ("random", "hungarian", "lookahead"),
             "latent_pairing_cost": ("logprob", "alignment"),
+            "lookahead_selector": ("nonlinear", "linear"),
             "instance_source": ("generated", "file", "rl-eda"), "optimizer": ("ppo", "reinforce", "rl-eda"),
             "adam_state": ("reset", "persistent"),
             "cross_training": ("auto", "none", "posterior", "prior", "low-pop-likelihood"),
@@ -99,8 +106,8 @@ class Config:
         if self.resolved_cross_training == "posterior" and self.optimizer != "ppo":
             raise ValueError("Posterior cross-training requires --optimizer ppo; use --cross-training none for REINFORCE")
         if self.policy_arch == 'continuous-ar':
-            if self.latent_pairing == 'hungarian' and self.resolved_cross_training == 'none':
-                raise ValueError('Hungarian latent pairing requires prior or low-pop-likelihood; none retains generation pairs')
+            if self.latent_pairing in ('hungarian','lookahead') and self.resolved_cross_training == 'none':
+                raise ValueError('Optimized latent pairing requires prior or low-pop-likelihood; none retains generation pairs')
             if self.optimizer != 'rl-eda' or self.resolved_cross_training not in ('none','prior','low-pop-likelihood'):
                 raise ValueError('continuous-ar requires optimizer rl-eda and cross-training none/prior/low-pop-likelihood')
             if self.problem == 'nk3' or self.adam_state != 'reset' or self.cache or self.diag_every or self.mode != 'train' or self.graph_mode != 'fixed':
@@ -112,7 +119,15 @@ class Config:
         elif self.optimizer == 'rl-eda' or self.resolved_cross_training == 'low-pop-likelihood':
             raise ValueError('rl-eda optimizer and low-pop-likelihood require continuous-ar')
         if self.policy_arch != 'continuous-ar' and self.latent_pairing != 'random':
-            raise ValueError('--latent-pairing hungarian applies only to continuous-ar')
+            raise ValueError('Optimized latent pairing applies only to continuous-ar')
+        if self.latent_pairing=='lookahead' and self.latent_pairing_cost!='alignment':
+            raise ValueError('Lookahead v1 requires --latent-pairing-cost alignment for baseline proposals')
+        if self.lookahead_candidates<1 or self.lookahead_steps<1 or self.lookahead_bestof!=2:
+            raise ValueError('Lookahead requires positive candidates/steps and bestof=2 in v1')
+        if not math.isfinite(self.lookahead_ess_ratio) or not 0<self.lookahead_ess_ratio<=1:
+            raise ValueError('lookahead-ess-ratio must be in (0,1]')
+        if not math.isfinite(self.lookahead_max_probe_kl) or self.lookahead_max_probe_kl<0:
+            raise ValueError('lookahead-max-probe-kl must be finite and nonnegative')
         if self.latent_pairing_cost != 'logprob' and (self.policy_arch != 'continuous-ar' or self.resolved_cross_training == 'none'):
             raise ValueError('Alignment pairing cost requires continuous-ar with prior or low-pop-likelihood')
         if self.policy_arch != 'continuous-ar' and self.kl_reference != 'generation':
@@ -179,8 +194,14 @@ class Config:
 
 
 HELP = {
+    "lookahead_candidates": "Maximum deduplicated baseline/random/swap proposals per refresh (lookahead only)",
+    "lookahead_steps": "Virtual full-policy Adam horizon H; does not count as real generator updates",
+    "lookahead_bestof": "In-sample SNIS expected best-of-K proxy; v1 requires K=2",
+    "lookahead_ess_ratio": "Reject virtual candidates with ESS < max(2,ratio*actual_population)",
+    "lookahead_max_probe_kl": "Trust gate: conditional live||virtual KL summed over bits, mean over behavior panel rows",
+    "lookahead_selector": "nonlinear proxy or linear control; same proposals/virtual Adam updates/gates",
     "latent_pairing_cost": "continuous bank cost: logprob (default, reverse NLL) or alignment (centered raw-fitness reference; output-layer + latent-W gradients)",
-    "latent_pairing": "continuous-ar training bank assignment: random (historical default) or Hungarian minimizing old joint log probability/n; requires prior/filter for Hungarian",
+    "latent_pairing": "continuous-ar assignment: random, hungarian, or finite-step lookahead (alignment proposals); optimized matchers require prior/filter",
     "probability_floor": "continuous-ar hard clamp p(bit=1) to [epsilon,1-epsilon] in sampling/scoring/training; 0 disables; RL-EDA-style experiment: 0.001",
     "kl_reference": "continuous-ar KL reference: frozen generation latent (default) or frozen policy at the current training latent; ratio denominator always generation",
     "latent_dim": "continuous-ar Gaussian latent dimension",
