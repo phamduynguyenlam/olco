@@ -3,6 +3,7 @@ import copy
 import hashlib
 import math
 import torch
+from .Abstract_EDA import Abstract_EDA
 from utils.olco_utils import make_policy
 from utils.rewards import RewardProcessor
 from utils.estimators import ContinuousRLEDAEstimator
@@ -23,7 +24,7 @@ def select_latents(ell, batch_size, mode):
     return selected,scores
 
 
-class ContinuousOLCO:
+class ContinuousOLCO(Abstract_EDA):
     def __init__(self, config, alphabet_size, device):
         self.config,self.device = config,device
         self.policy = make_policy(config,alphabet_size,device)

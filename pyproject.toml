@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "olco"
 version = "0.3.0"
-description = "PV-DAG v2: per-variable dense backbone with a gated sparse DAG correction"
+description = "Continuous latent autoregressive online combinatorial optimization"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {file = "LICENSE.txt"}
@@ -16,7 +16,7 @@ dev = ["pytest"]
 ot = ["scipy"]
 
 [tool.setuptools]
-py-modules = ["main_olco", "run", "trainer", "policy", "latents", "estimators", "rewards", "diagnostics", "plot"]
+py-modules = ["main_olco", "run", "trainer", "policy", "estimators", "rewards", "plot"]
 
 [tool.setuptools.packages.find]
 include = ["eda_strategies*", "environment*", "utils*", "benchmarks*", "bellman_batch*"]

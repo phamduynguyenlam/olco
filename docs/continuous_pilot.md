@@ -2,8 +2,7 @@
 
 Entry point: `python run.py --policy-arch continuous-ar --optimizer rl-eda`.
 The RL-EDA baseline is retained as an independent experimental control; this
-pilot does not change its code. Existing DAG PPO/REINFORCE paths and checkpoint
-IDs keep their semantics. Continuous checkpoints use `continuous-ar-v1` and
+pilot does not change its code. The former main DAG paths have been removed; their reports remain archived. Continuous checkpoints use `continuous-ar-v1` and
 round-trip through `utils.checkpoints.load_checkpoint`; training does not resume
 checkpoints and structural diagnostics do not apply to this pilot.
 
@@ -12,7 +11,7 @@ checkpoints and structural diagnostics do not apply to this pilot.
 Binary variables follow fixed natural order. Draw one `u ~ N(0,I_d)` per
 solution and use it for every bit. The bit logit is
 `b_theta,j(x_<j) + W_j dot u`. The shared masked MLP and target embeddings are
-reused from `SparseConditionalNetwork`; the strict lower-triangular prefix mask
+implemented in the extracted `MaskedConditionalNetwork` (`utils/masked_network.py`); the strict lower-triangular prefix mask
 blocks the current bit and all future bits. `W` is trainable, initialized with
 Gaussian standard deviation .01. Default latent dimension is 16 (changed from 4
 on 2026-11-19). Commands below explicitly using `--latent-dim 4` retain the
@@ -77,9 +76,7 @@ defaults to random; optional hard OT matching is described below.
 
 `--ppo-epochs` specifies full-batch Adam steps per population; pilot commands
 set it to 50. `--ppo-kl-coef` specifies beta. Adam is reset once at population
-start; moments persist across all steps within that population. PPO minibatch
-size is unused. Mean reduction is required, and the ordinary `--grad-clip`
-still applies. Existing DAG PPO keeps its previous clipping and minibatching.
+start; moments persist across all steps within that population. Updates use the full batch and mean reduction; minibatch/reduction switches are removed. The ordinary `--grad-clip` still applies.
 The historical CLI default of four PPO epochs is not changed: specify 50 for
 research comparisons.
 
@@ -126,7 +123,7 @@ Unit tests cover masked causality, normalization, rollout/teacher-forcing
 agreement, latent gradients, exact loss and gradients with generation-context
 references, detached weights/targets, private bank RNG, positive-R retention,
 tie handling, partial populations and Adam reset/update counts. The regression
-suite also covers historical DAG checkpoint reconstruction and PPO behavior.
+suite rejects removed DAG checkpoints and verifies migration of retired config fields in old continuous checkpoints.
 
 CPU smoke through `python run.py` uses n=6, budget=31, batch_size=10, M=40 and
 50 epochs for all three modes, including a final singleton: each consumes 31
@@ -138,7 +135,7 @@ Smoke artifacts are inspected and then removed under AGENTS.md.
 
 `--kl-reference generation|training` defaults to `generation`, preserving old
 continuous runs and checkpoints missing this config field. It applies only to
-continuous-ar; DAG PPO retains its existing KL semantics. `training` changes
+continuous-ar; the former main DAG/PPO paths have been removed. `training` changes
 only the full-distribution KL target:
 
 ```text

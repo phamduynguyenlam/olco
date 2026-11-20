@@ -1,45 +1,74 @@
-"""Checkpoint reconstruction, including historical module compatibility."""
+"""Strict continuous checkpoint reconstruction with retired config-field migration."""
 from .logging_utils import load_checkpoint_data
-from .olco_utils import ARCHITECTURES, make_policy, policy_metadata
-from .structure_utils import make_structural_distribution
+from .olco_utils import ARCHITECTURES,make_policy,policy_metadata
 
-ARCHITECTURE = ARCHITECTURES["pervar-dag"]
+ARCHITECTURE=ARCHITECTURES['continuous-ar']
+RETIRED_CONFIG_FIELDS = {'baseline',
+ 'beta_fixed',
+ 'beta_init',
+ 'beta_mode',
+ 'beta_penalty',
+ 'checkpoint',
+ 'dense_hidden',
+ 'diag_every',
+ 'diag_samples',
+ 'diag_structures',
+ 'gamma_fixed',
+ 'gamma_init',
+ 'gamma_mode',
+ 'gamma_penalty',
+ 'graph_edge_prob',
+ 'graph_entropy_coef',
+ 'graph_lr',
+ 'graph_mode',
+ 'graph_sparsity_coef',
+ 'legacy_encoding',
+ 'order_mode',
+ 'pervar_layers',
+ 'policy_mode',
+ 'posterior_dag_block_size',
+ 'posterior_dag_moves',
+ 'posterior_global_moves',
+ 'posterior_perm_moves',
+ 'ppo_clip',
+ 'ppo_minibatch_size',
+ 'ppo_reduction',
+ 'residual_bound',
+ 'sparse_bound',
+ 'sparse_hidden',
+ 'utility'}
+RETIRED_ARCHITECTURES={'dag-residual-v1','dag-pervar-legacy-v2','dag-pervar-dense-v2'}
 
 
-def load_checkpoint(path, device="cpu"):
-    """Reconstruct a DAG-residual checkpoint. Legacy artifacts remain on disk."""
+def load_checkpoint(path,device='cpu'):
     from main_olco import Config
     try:
-        payload = load_checkpoint_data(path, device)
-    except (AttributeError, ImportError) as error:
-        raise ValueError("Legacy latent-policy checkpoint is incompatible with DAGResidualPolicy; use the previous code revision") from error
-    architecture = payload.get("architecture_id", payload.get("architecture"))
-    inverse = {value: key for key, value in ARCHITECTURES.items()}
-    if architecture not in inverse:
-        raise ValueError(f"Unsupported/legacy checkpoint architecture: {architecture}")
-    if "architecture" in payload and payload["architecture"] != architecture:
-        raise ValueError("Checkpoint architecture and architecture_id disagree")
-    saved = dict(payload["config"])
-    saved.setdefault("policy_arch", inverse[architecture])
-    saved.setdefault("ppo_kl_coef", 0.0)  # Historical checkpoints used no KL penalty.
-    saved.setdefault("adam_state", "persistent")
-    saved.setdefault("reward", "raw")
-    saved.setdefault("cross_training", "none")
-    if ARCHITECTURES.get(saved["policy_arch"]) != architecture:
-        raise ValueError("Checkpoint policy_arch does not match its architecture ID")
-    config = Config(**saved)
-    config.validate()
-    policy = make_policy(config, payload["benchmark"].alphabet_size, device)
-    policy.load_state_dict(payload["policy"], strict=True)
-    if config.policy_arch == 'continuous-ar':
-        payload['structural_distribution'],payload['resolved_config'] = None,config
-        payload['policy_metadata'] = policy_metadata(policy,config)
-        return policy,payload
-    distribution = make_structural_distribution(config, device)
-    distribution.load_state_dict(payload["graph_prior"], strict=True)
-    payload["structural_distribution"], payload["resolved_config"] = distribution, config
-    # Historical prior experiments used training-context denominators too.
-    payload.setdefault("ppo_ratio_reference", "training")
-    payload.setdefault("ppo_kl_reference", "training")
-    payload["policy_metadata"] = policy_metadata(policy, config)
-    return policy, payload
+        payload=load_checkpoint_data(path,device)
+    except (AttributeError,ImportError) as error:
+        raise ValueError('Legacy/DAG checkpoint requires a historical OLCO revision') from error
+    architecture=payload.get('architecture_id',payload.get('architecture'))
+    if architecture in RETIRED_ARCHITECTURES:
+        raise ValueError('DAG-latent checkpoints are no longer supported; use a historical OLCO revision')
+    if architecture!=ARCHITECTURE:
+        raise ValueError(f'Unsupported/legacy checkpoint architecture: {architecture}')
+    if 'architecture' in payload and payload['architecture']!=architecture:
+        raise ValueError('Checkpoint architecture and architecture_id disagree')
+    saved=dict(payload['config'])
+    saved.setdefault('policy_arch','continuous-ar')
+    if saved['policy_arch']!='continuous-ar':
+        raise ValueError('Checkpoint policy_arch does not match continuous-ar architecture')
+    # Only known retired fields are ignored, only after verifying the architecture.
+    # Original continuous training always used rank, even if config said raw.
+    for name in RETIRED_CONFIG_FIELDS:
+        saved.pop(name,None)
+    if saved.get('reward') in (None,'raw'):
+        saved['reward']='rank'
+    unknown=set(saved)-set(Config.__dataclass_fields__)
+    if unknown:
+        raise ValueError(f'Unknown continuous checkpoint config fields: {sorted(unknown)}')
+    config=Config(**saved).validate()
+    policy=make_policy(config,payload['benchmark'].alphabet_size,device)
+    policy.load_state_dict(payload['policy'],strict=True)
+    payload['structural_distribution'],payload['resolved_config']=None,config
+    payload['policy_metadata']=policy_metadata(policy,config)
+    return policy,payload

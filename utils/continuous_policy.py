@@ -3,7 +3,7 @@ import math
 import torch
 from torch import nn
 from torch.nn import functional as F
-from .shared_dag_policy import SparseConditionalNetwork
+from .masked_network import MaskedConditionalNetwork
 
 
 class ContinuousARPolicy(nn.Module):
@@ -20,7 +20,7 @@ class ContinuousARPolicy(nn.Module):
         if not math.isfinite(probability_floor) or not 0 <= probability_floor < .5:
             raise ValueError('probability_floor must be finite and in [0,0.5)')
         self.probability_floor = probability_floor
-        self.backbone = SparseConditionalNetwork(dimension,2,hidden,layers,embedding_dim)
+        self.backbone = MaskedConditionalNetwork(dimension,2,hidden,layers,embedding_dim)
         self.latent_weight = nn.Parameter(torch.empty(dimension,latent_dim).normal_(std=.01))
 
     def _logits(self, X, U, visibility, variables):

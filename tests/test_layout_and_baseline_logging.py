@@ -12,18 +12,18 @@ from scripts.rl_eda_logging import BaselineLogger
 
 
 def test_strategy_requires_the_sampled_population():
-    config = Config(n=4, hidden=5, layers=1, embedding_dim=3, graph_mode="learned")
+    config = Config(n=4, hidden=5, layers=1, embedding_dim=3)
     strategy = FactoryStrategyEA().createStrategyEA("OLCO", config, 2, "cpu")
     assert isinstance(strategy, Abstract_EDA)
-    with pytest.raises(ValueError, match="sample_solutions"):
+    with pytest.raises(ValueError, match="freshly sampled population"):
         strategy.updateDistribution(torch.zeros(2, 4), torch.zeros(2))
     population = strategy.sample_solutions(2)
-    with pytest.raises(ValueError, match="sample_solutions"):
+    with pytest.raises(ValueError, match="freshly sampled population"):
         strategy.updateDistribution(population.clone(), torch.ones(2))
     result = strategy.updateDistribution(population, torch.ones(2))
     assert result["generator_updates"] == config.ppo_epochs
-    assert result["graph_updates"] == 1
-    with pytest.raises(ValueError, match="sample_solutions"):
+    assert "graph_updates" not in result
+    with pytest.raises(ValueError, match="freshly sampled population"):
         strategy.updateDistribution(population, torch.ones(2))
 
 

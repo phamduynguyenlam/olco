@@ -44,48 +44,29 @@ def test_raw_keeps_previous_ema_pipeline():
 
 
 def test_reward_cli_and_validation():
-    assert parser().parse_args([]).reward == "raw"
-    assert parser().parse_args(["--reward", "rank"]).reward == "rank"
-    with pytest.raises(ValueError, match="reward"):
-        Config(reward="invalid").validate()
-    with pytest.raises(ValueError, match="utility raw"):
-        Config(reward="rank", utility="normalized").validate()
+    assert parser().parse_args([]).reward=='rank'
+    with pytest.raises(ValueError,match='reward'):Config(reward='raw').validate()
+    with pytest.raises(ValueError,match='reward'):Config(reward='invalid').validate()
 
 
-@pytest.mark.parametrize("optimizer", ["ppo", "reinforce"])
-@pytest.mark.parametrize("problem", ["qubo", "nk3"])
-def test_rank_training_logs_checkpoints_and_raw_scores(tmp_path, optimizer, problem, capsys):
-    out = tmp_path / "rank"
-    result = train(Config(n=4, epistasis=1, reward="rank", optimizer=optimizer,
-                          budget=7, batch_size=4, ppo_epochs=2, device="cpu", out=str(out)))
-    terminal = capsys.readouterr().out
-    assert "reward=rank baseline=none" in terminal
-    assert (out / "metrics.txt").read_text(encoding="utf-8") == terminal
-    config = json.loads((out / "config.json").read_text(encoding="utf-8"))
-    assert config["reward"] == "rank" and config["effective_baseline"] == "none"
-    _, payload = load_checkpoint(out / "checkpoint.pt")
-    assert payload["resolved_config"].reward == "rank"
-    assert payload["baseline"] == 0.0
-    assert result["fe"] == result["objective_evaluations"] == 7
-    assert result["generator_updates"] == (4 if optimizer == "ppo" else 2)
-    # Reporting continues to evaluate the original objective, not rank weights.
-    score = payload["benchmark"].evaluate(torch.tensor([result["best_solution"]])).item()
-    assert result["best"] == pytest.approx(score)
-    with (out / "metrics.csv").open(encoding="utf-8", newline="") as stream:
-        assert len(list(csv.DictReader(stream))) == 2
+@pytest.mark.parametrize('problem',['qubo','nk'])
+def test_rank_training_logs_checkpoints_and_raw_scores(tmp_path,problem,capsys):
+    out=tmp_path/'rank'
+    result=train(Config(problem=problem,n=4,epistasis=1,budget=7,batch_size=4,ppo_epochs=2,device='cpu',out=str(out)))
+    terminal=capsys.readouterr().out
+    assert 'reward=rank baseline=none' in terminal
+    assert (out/'metrics.txt').read_text()==terminal
+    _,payload=load_checkpoint(out/'checkpoint.pt')
+    assert payload['resolved_config'].reward=='rank' and payload['baseline']==0.
+    assert result['fe']==result['objective_evaluations']==7 and result['generator_updates']==4
+    assert result['best']==pytest.approx(payload['benchmark'].evaluate(torch.tensor([result['best_solution']])).item())
 
 
 def test_rank_sweep_command_three_instances(tmp_path):
-    root = Path(__file__).resolve().parents[1]
-    out = tmp_path / "plan"
-    command = [sys.executable, str(root / "scripts/sweep_phase1.py"), "--problems", "qubo",
-               "--n", "128", "--epistasis", "5", "--instance-source", "rl-eda",
-               "--instances", "1", "2", "3", "--seeds", "0", "--ablations", "pervar-dag-hybrid",
-               "--reward", "rank", "--baseline", "none", "--adam-state", "reset", "--ppo-epochs", "50",
-               "--ppo-kl-coef", "0.1", "--budget", "10000", "--batch-size", "10",
-               "--ppo-minibatch-size", "10", "--device", "cuda:0", "--out", str(out), "--dry-run"]
-    result = subprocess.run(command, capture_output=True, text=True, check=True)
-    lines = result.stdout.strip().splitlines()
-    assert len(lines) == 3
-    assert all("--reward rank" in line and "--adam-state reset" in line for line in lines)
-    assert not out.exists()
+    root=Path(__file__).resolve().parents[1]
+    result=subprocess.run([sys.executable,str(root/'scripts/sweep_continuous.py'),'--instances','1','2','3',
+        '--seeds','0','--n','128','--epistasis','5','--instance-source','rl-eda','--budget','10000',
+        '--batch-size','10','--ppo-epochs','50','--reward','rank','--device','cuda:0','--dry-run'],
+        capture_output=True,text=True,check=True)
+    assert len(result.stdout.strip().splitlines())==3
+    assert '--reward rank' in result.stdout and '--ppo-epochs 50' in result.stdout

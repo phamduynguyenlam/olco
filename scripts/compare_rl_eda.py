@@ -38,7 +38,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-dir", type=Path, required=True)
     parser.add_argument("--comparison-dir", type=Path, required=True)
-    parser.add_argument("--label", default="OLCO (PPO, 4 epochs)")
+    parser.add_argument("--label", default="OLCO continuous (RL-EDA surrogate)")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     out = args.baseline_dir

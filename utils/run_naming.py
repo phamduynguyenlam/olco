@@ -69,16 +69,4 @@ def run_directory_name(config, started_at=None):
                 algorithm += f'-pf{config.probability_floor:g}'
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
-    algorithm = "olco-" + config.policy_arch
-    if getattr(config, "resolved_cross_training", "none") == "prior":
-        algorithm += "-prior"
-    if config.policy_mode != "hybrid":
-        algorithm += "-" + config.policy_mode
-    if config.graph_mode == "learned":
-        algorithm += "-glearned"
-    if config.optimizer != "ppo":
-        algorithm += "-" + config.optimizer
-    if getattr(config, "mode", "train") != "train":
-        algorithm += "-" + config.mode
-    problem = problem_label(config.problem, config.n, config.epistasis, config.instance_source, config.instance, config.seed)
-    return experiment_name(algorithm, problem, started_at)
+    raise ValueError('Run naming supports continuous-ar only')

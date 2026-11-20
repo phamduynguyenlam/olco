@@ -11,6 +11,9 @@ from utils.logging_utils import (EvaluationCounter,CSVLogger,output_directory,se
     resolve_device,write_json,line,save_checkpoint,rng_state,perf_counter)
 
 
+METRICS=['policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalty',
+         'grad_norm','generator_updates','population_unique_fraction','elapsed']
+
 def train_continuous(config):
     started_at = run_start_time()
     device = resolve_device(config.device)
@@ -29,8 +32,7 @@ def train_continuous(config):
         'full_batch_updates':True,'adam_reset':'once per population','effective_baseline':'none',
         'budget_convention':'one evaluation per attempted solution; no objective calls for bank scoring'}
     write_json(out/'config.json',run_config,text_copy=True)
-    fields = [*counter.state(),'policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalty',
-              'grad_norm','generator_updates','population_unique_fraction','elapsed']
+    fields = [*counter.state(),*METRICS]
     if config.latent_pairing=='lookahead':
         fields.extend(LOOKAHEAD_FIELDS)
     logger = CSVLogger(out/'metrics.csv',fields)

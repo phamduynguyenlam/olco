@@ -1,3 +1,5 @@
+> Historical document: the main OLCO DAG-latent implementation was removed on 2026-11-20. These results/design notes are preserved; use the corresponding historical Git revision for executable code. Current usage: [continuous pilot](continuous_pilot.md).
+
 > Historical report for shared-v1. The current default is PV-DAG v2; see [the current report](pvdag_v2_report.md).
 
 # DAG-residual refactor verification report
