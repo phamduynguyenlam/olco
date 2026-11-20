@@ -66,6 +66,8 @@ def method(config):
     kl=config.get('kl_reference',config.get('ppo_kl_reference','generation'))
     label=f"{cross}/{pairing}/{cost}/kl={kl}/floor={config.get('probability_floor',0):g}"
     label+=f"/M={config.get('latent_candidates',40)}/refresh={config.get('latent_refresh_every',5)}"
+    if config.get('permutation_mode','fixed')!='fixed':
+        label+=f"/permutation={config['permutation_mode']}"
     if pairing=='lookahead':
         label+=f"/{config.get('lookahead_selector','nonlinear')}/H={config.get('lookahead_steps',1)}/Kc={config.get('lookahead_candidates',8)}"
         label+=f"/ESS={config.get('lookahead_ess_ratio',.5)}/trust={config.get('lookahead_max_probe_kl',.1)}"

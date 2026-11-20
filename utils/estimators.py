@@ -11,8 +11,9 @@ class GradientResult:
 
 class ContinuousRLEDAEstimator:
     """Unclipped generation-denominator ratios and an independently cached KL reference."""
-    def estimate(self, policy, X, U_train, weights, old_actions, kl_reference, config):
-        current_all = policy.action_logits(X,U_train).log_softmax(-1)
+    def estimate(self, policy, X, U_train, weights, old_actions, kl_reference, config, train_orders=None):
+        current_all = (policy.action_logits(X,U_train) if train_orders is None
+                       else policy.action_logits(X,U_train,orders=train_orders)).log_softmax(-1)
         current = current_all.gather(-1,X.long().unsqueeze(-1)).squeeze(-1)
         ratio = (current-old_actions.detach()).exp()
         if not torch.isfinite(ratio).all():

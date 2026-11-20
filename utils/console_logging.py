@@ -15,6 +15,8 @@ def config_log_values(config,out):
     if 'reward' in config:
         values.update(reward=config['reward'],baseline=config.get('effective_baseline','none'))
     if 'policy_arch' in config:values['policy_arch']=config['policy_arch']
+    if config.get('permutation_mode')=='independent':
+        values.update(permutation_mode='independent',training_permutation_refresh_every=1)
     for key in ('latent_dim','latent_candidates','latent_refresh_every','ppo_epochs'):
         if key in config:values[key]=config[key]
     if 'ppo_kl_coef' in config:values['kl_coef']=config['ppo_kl_coef']

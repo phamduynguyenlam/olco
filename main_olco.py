@@ -18,6 +18,7 @@ class Config:
     adam_state: str = "reset"
     cross_training: str = "auto"
     latent_dim: int = 16
+    permutation_mode: str = "fixed"
     latent_candidates: int = 40
     latent_refresh_every: int = 5
     latent_pairing: str = "random"
@@ -54,6 +55,7 @@ class Config:
         choices = {'mode':('train',), 'problem':('qubo','nk'),
             'instance_source':('generated','file','rl-eda'), 'optimizer':('rl-eda',),
             'adam_state':('reset',), 'policy_arch':('continuous-ar',), 'reward':('rank',),
+            'permutation_mode':('fixed','independent'),
             'cross_training':('auto','none','prior','low-pop-likelihood'),
             'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear')}
@@ -62,6 +64,9 @@ class Config:
                 raise ValueError(f'{name} must be one of {options}')
         if self.cache:
             raise ValueError('Continuous training requires cache=False: evaluate each generated solution once')
+        if self.permutation_mode=='independent' and (self.resolved_cross_training!='prior' or
+                self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'):
+            raise ValueError('Independent permutation pilot requires --cross-training prior and random pairing with logprob cost (no filtering/OT)')
         if self.resolved_cross_training=='none' and (self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'):
             raise ValueError('Optimized matching/alignment needs prior or low-pop-likelihood; none retains generation pairs')
         if self.latent_pairing=='lookahead' and self.latent_pairing_cost!='alignment':
@@ -103,6 +108,7 @@ class Config:
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
+ 'permutation_mode': 'fixed: natural order; independent: uniform generation order per solution and fresh uniform training order every Adam epoch (prior/random pilot only)',
  'instance_seed': 'Benchmark seed independent of training seed',
  'policy_arch': 'continuous-ar (only supported architecture)',
  'latent_pairing_cost': 'continuous bank cost: logprob (default, reverse NLL) or alignment (centered '

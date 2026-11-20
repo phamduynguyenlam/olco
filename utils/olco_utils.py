@@ -15,7 +15,10 @@ def policy_metadata(policy,config):
     if policy.policy_arch == 'continuous-ar':
             return {'architecture_id':ARCHITECTURES['continuous-ar'], 'policy_arch':'continuous-ar',
                     'parameter_counts':policy.parameter_counts(), 'parameter_count':policy.parameter_counts()['total'],
-                    'latent_dim':config.latent_dim, 'latent_prior':'N(0,I)', 'order':'fixed-natural',
+                    'latent_dim':config.latent_dim, 'latent_prior':'N(0,I)',
+                    'order':('uniform-per-solution' if config.permutation_mode=='independent' else 'fixed-natural'),
+                    'permutation_mode':config.permutation_mode,
+                    'training_permutation_refresh_every':1 if config.permutation_mode=='independent' else None,
                     'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
                     'probability_convention':('hard Bernoulli probability clamp; RL-EDA Threshold gradient semantics'
                                               if policy.probability_floor else 'categorical softmax; no probability floor'),

@@ -67,6 +67,8 @@ def run_directory_name(config, started_at=None):
             algorithm = f'olco-lookahead-{selector}-h{config.lookahead_steps}-k{config.lookahead_candidates}-d{config.latent_dim}-{mode}-kl{reference}'
             if config.probability_floor:
                 algorithm += f'-pf{config.probability_floor:g}'
+        if config.permutation_mode == 'independent':
+            algorithm = algorithm.replace('continuous-ar','hybrid-ar')
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     raise ValueError('Run naming supports continuous-ar only')

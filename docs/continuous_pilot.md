@@ -523,3 +523,32 @@ both selectors and KL references with 50 real updates, partial populations,
 mock-counted objective calls, checkpoints and exact CSV/text schemas. CPU CLI
 smoke covers both bank modes and selectors; temporary outputs are inspected
 then cleaned per AGENTS.md. Research runs are preserved.
+
+# Hybrid permutation + Gaussian pilot
+
+`--permutation-mode independent --cross-training prior --latent-pairing random`
+adds an independent uniform permutation to the 16-dimensional Gaussian latent.
+Each solution is generated with one permutation and one Gaussian latent. Training
+draws fresh uniform permutations for every solution at every Adam epoch, using
+a private RNG stream. The Gaussian training bank retains the existing refresh
+schedule (`--latent-refresh-every 5`); its RNG and random assignment match the
+fixed-order prior control. The generation prior stays uniform-permutation times
+standard Gaussian. This first hybrid mode supports prior/random only, without
+filtering, alignment or OT.
+
+The unclipped per-bit ratio denominator remains cached at the original generation
+permutation and Gaussian latent. `--kl-reference training` caches the frozen
+policy at the current *pair* (training permutation, training Gaussian latent)
+every epoch; `generation` retains the original generation pair. Outputs and
+cached action probabilities are indexed by variable, so changing order does not
+mix the ratio or KL references of different bits. Adam still resets once per
+population. The default `--permutation-mode fixed` preserves existing behavior
+and old continuous checkpoint loading. Hybrid checkpoints keep the same network
+weights/schema and record `permutation_mode` in their config and metadata.
+
+Example from the repository root (PowerShell, single line), using the same
+old-generation KL reference as original RL-EDA:
+
+```powershell
+python run.py --policy-arch continuous-ar --optimizer rl-eda --permutation-mode independent --cross-training prior --latent-pairing random --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --kl-reference generation --probability-floor 0.001 --reward rank --device cuda:0 --log-every 1 --seed 0
+```

@@ -33,6 +33,7 @@ class ContinuousOLCO(Abstract_EDA):
         self.estimator = ContinuousRLEDAEstimator()
         self.generator_updates = self.population = 0
         self._rollout = self._behavior = None
+        self._generation_orders = None
         self.latent_records = []
         self._alignment_context = None
         self._lookahead_context = None
@@ -46,12 +47,31 @@ class ContinuousOLCO(Abstract_EDA):
         B = self.config.batch_size if batch_size is None else batch_size
         self._behavior = copy.deepcopy(self.policy).eval().requires_grad_(False)
         U = torch.randn(B,self.config.latent_dim,device=self.device)
-        X,rollout_logs = self._behavior.sample(U,return_action_log_probs=True)
+        hybrid = self.config.permutation_mode=='independent'
+        self._generation_orders = self.sample_orders(B,3,-1) if hybrid else None
+        sample_kwargs = {'orders':self._generation_orders} if hybrid else {}
+        X,rollout_logs = self._behavior.sample(U,return_action_log_probs=True,**sample_kwargs)
         with torch.no_grad():
-            old_all = self._behavior.action_logits(X,U).log_softmax(-1).detach()
+            old_all = self._behavior.action_logits(X,U,**sample_kwargs).log_softmax(-1).detach()
             old_actions = old_all.gather(-1,X.unsqueeze(-1)).squeeze(-1).detach()
         self._rollout = (X,U,old_actions,old_all,rollout_logs)
         return X
+
+    def sample_orders(self, batch_size, stream, epoch):
+        # Independent uniform permutations; RNG never consumes rollout/bank draws.
+        generator = self.rng(stream,epoch)
+        return torch.stack([torch.randperm(self.config.n,generator=generator)
+                            for _ in range(batch_size)]).to(self.device)
+
+    def hybrid_training_latents(self, X, epoch):
+        bank = torch.randn(self.config.latent_candidates,self.config.latent_dim,generator=self.rng(1,epoch))
+        assignment = torch.randperm(len(X),generator=self.rng(2,epoch))
+        self.latent_records.append({'population':self.population,'epoch':epoch,'batch_size':len(X),
+            'candidate_bank_sha256':hashlib.sha256(bank.numpy().tobytes()).hexdigest(),
+            'selected_columns':list(range(len(X))), 'assignment':assignment.tolist(),
+            'latent_pairing':'random','permutation_mode':'independent',
+            'permutation_refresh_every':1,'kl_reference':self.config.kl_reference})
+        return bank[:len(X)][assignment].to(self.device)
 
     @torch.no_grad()
     def training_latents(self, X, epoch):
@@ -119,21 +139,30 @@ class ContinuousOLCO(Abstract_EDA):
             self.latent_records = []
             U_train = U_gen
             kl_all = old_all
+            train_orders = None
+            hybrid = self.config.permutation_mode=='independent'
             for epoch in range(self.config.ppo_epochs):
                 if self.config.resolved_cross_training!='none' and epoch%self.config.latent_refresh_every==0:
-                    U_train = self.training_latents(X,epoch)
-                    if self.config.kl_reference == 'training':
+                    U_train = (self.hybrid_training_latents(X,epoch) if hybrid else self.training_latents(X,epoch))
+                    if self.config.kl_reference == 'training' and not hybrid:
                         with torch.no_grad():
                             kl_all = self._behavior.action_logits(X,U_train).log_softmax(-1).detach()
                     self.latent_records[-1]['kl_reference'] = self.config.kl_reference
-                result = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config)
+                if hybrid:
+                    train_orders = self.sample_orders(len(X),4,epoch)
+                    if self.config.kl_reference=='training':
+                        with torch.no_grad():
+                            kl_all = self._behavior.action_logits(X,U_train,orders=train_orders).log_softmax(-1).detach()
+                result = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config,
+                                                **({'train_orders':train_orders} if hybrid else {}))
                 self.optimizer.zero_grad(set_to_none=True)
                 result.loss.backward()
                 norm = torch.nn.utils.clip_grad_norm_(self.policy.parameters(),self.config.grad_clip or float('inf'),error_if_nonfinite=True)
                 self.optimizer.step()
                 self.generator_updates += 1
             with torch.no_grad():
-                final = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config)
+                final = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config,
+                                               **({'train_orders':train_orders} if hybrid else {}))
             self.population += 1
             extra={}
             if self.config.latent_pairing == 'lookahead':
@@ -153,5 +182,6 @@ class ContinuousOLCO(Abstract_EDA):
                     'population_unique_fraction':len(torch.unique(X,dim=0))/len(X),**extra}
         finally:
             self._rollout = self._behavior = None
+            self._generation_orders = None
             self._alignment_context = None
             self._lookahead_context = None

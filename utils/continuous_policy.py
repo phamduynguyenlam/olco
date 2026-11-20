@@ -1,4 +1,4 @@
-"""Fixed-order binary AR policy with one Gaussian latent per solution."""
+"""Binary AR policy with Gaussian latent and optional per-solution permutation."""
 import math
 import torch
 from torch import nn
@@ -37,29 +37,51 @@ class ContinuousARPolicy(nn.Module):
             return torch.stack((torch.log1p(-p),p.log()),-1)
         return torch.stack((torch.zeros_like(bit_logit),bit_logit),-1)
 
-    def action_logits(self, X, U):
+    def _validate_orders(self, orders, batch_size, device):
+        if orders.shape != (batch_size,self.dimension) or orders.device != device or orders.dtype != torch.long:
+            raise ValueError('Expected permutation indices [B,n] on the solution device')
+        if not torch.equal(orders.sort(-1).values,torch.arange(self.dimension,device=device).expand(batch_size,-1)):
+            raise ValueError('Each order must be a permutation of 0,...,n-1')
+
+    def action_logits(self, X, U, orders=None):
         if X.shape != (len(U),self.dimension) or U.shape != (len(X),self.latent_dim):
             raise ValueError('Incompatible continuous solution/latent shapes')
         if not ((X==0)|(X==1)).all():
             raise ValueError('continuous-ar requires binary solutions')
         variables = torch.arange(self.dimension,device=X.device).expand(len(X),-1)
-        prefix = torch.ones(self.dimension,self.dimension,device=X.device,dtype=torch.bool).tril(-1)
-        return self._logits(X,U[:,None,:],prefix.expand(len(X),-1,-1),variables)
+        if orders is None:
+            prefix = torch.ones(self.dimension,self.dimension,device=X.device,dtype=torch.bool).tril(-1)
+            prefix = prefix.expand(len(X),-1,-1)
+        else:
+            self._validate_orders(orders,len(X),X.device)
+            positions = orders.argsort(-1)
+            # Output remains indexed by variable, not by generation step.
+            prefix = positions[:,None,:] < positions[:,:,None]
+        return self._logits(X,U[:,None,:],prefix,variables)
 
     @torch.no_grad()
-    def sample(self, U, return_action_log_probs=False):
+    def sample(self, U, return_action_log_probs=False, orders=None):
         if U.ndim != 2 or U.shape[1] != self.latent_dim:
             raise ValueError('Expected Gaussian latents [B,latent_dim]')
         X = torch.zeros(len(U),self.dimension,dtype=torch.long,device=U.device)
+        if orders is not None:
+            self._validate_orders(orders,len(U),U.device)
         logs = []
+        ordered_logs = torch.empty_like(X,dtype=U.dtype) if orders is not None else None
         prefix = torch.zeros_like(X,dtype=torch.bool)
         for j in range(self.dimension):
-            variables = torch.full((len(U),),j,device=U.device,dtype=torch.long)
+            variables = (torch.full((len(U),),j,device=U.device,dtype=torch.long)
+                         if orders is None else orders[:,j])
             logits = self._logits(X,U,prefix,variables)
-            X[:,j] = torch.distributions.Categorical(logits=logits).sample()
-            logs.append(logits.log_softmax(-1).gather(1,X[:,j:j+1]).squeeze(1))
-            prefix[:,j] = True
-        return (X,torch.stack(logs,1)) if return_action_log_probs else X
+            bits = torch.distributions.Categorical(logits=logits).sample()
+            X.scatter_(1,variables[:,None],bits[:,None])
+            observed = logits.log_softmax(-1).gather(1,bits[:,None]).squeeze(1)
+            if orders is None:
+                logs.append(observed)
+            else:
+                ordered_logs.scatter_(1,variables[:,None],observed[:,None])
+            prefix.scatter_(1,variables[:,None],True)
+        return (X,torch.stack(logs,1) if orders is None else ordered_logs) if return_action_log_probs else X
 
     def log_prob_matrix(self, X, U_bank):
         """Joint solution log probabilities [B,M], summed over bits."""
