@@ -9,6 +9,7 @@ from pathlib import Path
 from time import perf_counter
 from utils.run_naming import run_start_time
 from utils.console_logging import format_line
+from utils.soft_coupling import SOFT_FIELDS
 
 
 def write_report(directory, name, value):
@@ -29,9 +30,14 @@ class BaselineLogger:
         self.out = Path(legacy_file).with_suffix("")
         self.out.mkdir(parents=True, exist_ok=False)
         config = {**config, "started_at": config.get("started_at", run_start_time().isoformat()), "time_zone": "Asia/Saigon"}
+        if config.get('train_pairing')=='sinkhorn-soft':
+            config.update(kl_reference='generation',surrogate='soft context-weighted cross-training; pairwise KL',
+                          coupling_mass_convention='Gamma marginals 1/B; alpha row sums 1')
         self.config, self.started = dict(config), perf_counter()
         self.bank_pairing = config.get('train_pairing', 'independent') != 'independent'
         if self.bank_pairing:
+            if config.get('train_pairing')=='sinkhorn-soft':
+                self.pairing_fields=(*self.pairing_fields,*SOFT_FIELDS,'pairing_live_pairs')
             self.fields = (*self.fields, *self.pairing_fields)
         self.first_instance = 1 if config["type_problem"] == "QUBO" else 0
         self.count = config["nb_instances_test"] * config["nb_restarts"]
@@ -45,6 +51,9 @@ class BaselineLogger:
                   "type": config["type_instance"], "seed": config["seed"], "instances": config["nb_instances_test"],
                   "restarts": config["nb_restarts"], "batch_size": config["lambda_"], "nb_train": config["nb_train"],
                   "budget": config["budget"], "device": config["device"],
+                  **({'soft_coupling_chunk_size':config.get('soft_coupling_chunk_size',1),
+                      'kl_reference':'generation','surrogate':'soft-context-weighted-cross-training'}
+                     if config.get('train_pairing')=='sinkhorn-soft' else {}),
                   **({k: config[k] for k in ('train_pairing', 'ot_eps', 'ot_max_iters')} if self.bank_pairing else {}),
                   **({'pairing_refresh': config.get('pairing_refresh', 'population')} if self.bank_pairing else {}),
                   **({'pairing_cost': config.get('pairing_cost', 'nll'), 'pairing_every': config.get('pairing_every', 1)} if self.bank_pairing else {}),

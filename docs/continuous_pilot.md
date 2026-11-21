@@ -552,3 +552,42 @@ old-generation KL reference as original RL-EDA:
 ```powershell
 python run.py --policy-arch continuous-ar --optimizer rl-eda --permutation-mode independent --cross-training prior --latent-pairing random --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --kl-reference generation --probability-floor 0.001 --reward rank --device cuda:0 --log-every 1 --seed 0
 ```
+
+## Soft Sinkhorn continuous contexts
+
+`--latent-pairing sinkhorn-soft` supports fixed order and `prior` or
+`low-pop-likelihood` banks, with costs `logprob` or `alignment`. The hybrid
+independent-permutation mode retains its prior/random-only restriction.
+`logprob` minimizes mean log probability, retaining the reverse-NLL sign.
+
+Use `--ot-eps 0.1 --ot-max-iters 200 --soft-coupling-chunk-size 1`. Float64
+log-space Sinkhorn uses uniform Gamma marginals 1/B; alpha is the row-normalized
+plan. Both mass residuals (before/after normalization) must be <= 1e-6; otherwise
+the run fails clearly. Logged alpha errors use alpha units, B times Gamma units.
+The loss is `sum[i,j,m] alpha[i,m] * (-w[i]*ratio[i,j,m] + beta*pair_KL[i,j,m]) / (B*n)`.
+There is no extra bank-size divisor and no KL-to-mixture substitution. Ratio
+denominators always use cached generation contexts. `generation` KL broadcasts
+the generation distribution; `training` caches frozen distributions for every
+selected solution/context pair at refresh. Bank/alpha/reference remain fixed
+until the next refresh; live predictions are recomputed every optimizer epoch.
+
+The population-dependent soft context-weighted cross-training surrogate is not
+an unbiased importance-sampling estimator. It processes B*B live pairs/epoch,
+but calls the objective only for the B generated solutions. Gradient chunks
+are backpropagated/released individually, followed by one clip and Adam step.
+Chunk size controls bank columns held in memory, not optimizer step count.
+Metadata, CSV/text and latent records include solver settings, expected cost,
+mass residuals, alpha entropy/effective contexts/max weight, timings and pair
+counts. Latent records store Gamma/alpha and selected indices, with no assignment.
+Old continuous checkpoints still load using defaults for the new flags.
+
+Hard vs soft examples (repo root; 50 real updates/population):
+
+```powershell
+python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --latent-candidates 40 --cross-training prior --latent-pairing hungarian --latent-pairing-cost alignment --latent-refresh-every 5 --kl-reference training --probability-floor 0 --ppo-epochs 50 --device cuda:0 --log-every 1 --seed 0
+python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --latent-candidates 40 --cross-training prior --latent-pairing sinkhorn-soft --latent-pairing-cost alignment --latent-refresh-every 5 --kl-reference training --probability-floor 0 --ppo-epochs 50 --device cuda:0 --log-every 1 --seed 0 --ot-eps 0.1 --ot-max-iters 200 --soft-coupling-chunk-size 1
+```
+
+Continuous hard minimizes cost directly with Hungarian; soft solves entropic OT,
+so this comparison includes epsilon's effect as well as soft loss weighting.
+One-hot unit tests check correctness, not empirical superiority.

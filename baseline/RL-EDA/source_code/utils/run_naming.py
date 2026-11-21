@@ -39,16 +39,50 @@ def problem_label(problem, n, epistasis, source, instance=None, seed=None):
 
 
 def run_directory_name(config, started_at=None):
-    algorithm = "olco-" + config.policy_arch
-    if getattr(config, "resolved_cross_training", "none") == "prior":
-        algorithm += "-prior"
-    if config.policy_mode != "hybrid":
-        algorithm += "-" + config.policy_mode
-    if config.graph_mode == "learned":
-        algorithm += "-glearned"
-    if config.optimizer != "ppo":
-        algorithm += "-" + config.optimizer
-    if getattr(config, "mode", "train") != "train":
-        algorithm += "-" + config.mode
-    problem = problem_label(config.problem, config.n, config.epistasis, config.instance_source, config.instance, config.seed)
-    return experiment_name(algorithm, problem, started_at)
+    if config.policy_arch == 'continuous-ar':
+        algorithm = f'olco-continuous-ar-d{config.latent_dim}-{config.resolved_cross_training}-{config.optimizer}'
+        if config.kl_reference != 'generation':
+            algorithm = f'olco-continuous-ar-d{config.latent_dim}-{config.resolved_cross_training}-klt'
+        if config.probability_floor:
+            mode = {'none':'none','prior':'prior','low-pop-likelihood':'lowpop'}[config.resolved_cross_training]
+            reference = 't' if config.kl_reference == 'training' else 'g'
+            algorithm = f'olco-continuous-ar-d{config.latent_dim}-{mode}-kl{reference}-pf{config.probability_floor:g}'
+        if config.latent_pairing == 'hungarian':
+            mode = {'prior':'prior','low-pop-likelihood':'lowpop'}[config.resolved_cross_training]
+            reference = 't' if config.kl_reference == 'training' else 'g'
+            algorithm = f'olco-continuous-ar-hung-d{config.latent_dim}-{mode}-kl{reference}'
+            if config.probability_floor:
+                algorithm += f'-pf{config.probability_floor:g}'
+        if config.latent_pairing_cost == 'alignment':
+            mode = {'prior':'prior','low-pop-likelihood':'lowpop'}[config.resolved_cross_training]
+            solver = 'hung' if config.latent_pairing == 'hungarian' else 'rand'
+            reference = 't' if config.kl_reference == 'training' else 'g'
+            algorithm = f'olco-continuous-ar-aln-{solver}-{mode}-kl{reference}-d{config.latent_dim}'
+            if config.probability_floor:
+                algorithm += f'-pf{config.probability_floor:g}'
+        if config.latent_pairing == 'lookahead':
+            mode = 'prior' if config.resolved_cross_training=='prior' else 'lowpop'
+            selector = 'nl' if config.lookahead_selector=='nonlinear' else 'lin'
+            reference = 't' if config.kl_reference=='training' else 'g'
+            algorithm = f'olco-lookahead-{selector}-h{config.lookahead_steps}-k{config.lookahead_candidates}-d{config.latent_dim}-{mode}-kl{reference}'
+            if config.probability_floor:
+                algorithm += f'-pf{config.probability_floor:g}'
+        if config.permutation_mode == 'independent':
+            algorithm = algorithm.replace('continuous-ar','hybrid-ar')
+        if config.latent_pairing=='sinkhorn-soft':
+            mode='prior' if config.resolved_cross_training=='prior' else 'lowpop'
+            ref='t' if config.kl_reference=='training' else 'g'
+            algorithm=f'olco-sinkhorn-soft-{config.latent_pairing_cost}-d{config.latent_dim}-{mode}-kl{ref}-eps{config.ot_eps:g}-it{config.ot_max_iters}-c{config.soft_coupling_chunk_size}-pf{config.probability_floor:g}'
+        return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
+            config.instance_source,config.instance,config.seed),started_at)
+    raise ValueError('Run naming supports continuous-ar only')
+
+
+def rl_eda_algorithm(config):
+    """Compact soft label; digest distinguishes iteration/chunk settings on Windows."""
+    if config.train_pairing!='sinkhorn-soft':
+        return 'rl-eda'
+    cost={'conditional-kl':'ckl','alignment':'aln','upper-tail-alignment':'tail',
+          'ei-alignment':'ei','best-of-two-alignment':'b2'}.get(config.pairing_cost,config.pairing_cost)
+    digest=hashlib.sha256(f'{config.ot_max_iters}/{config.soft_coupling_chunk_size}'.encode()).hexdigest()[:4]
+    return f'rl-eda-sinkhorn-soft-{cost}-e{config.ot_eps:g}-{digest}'

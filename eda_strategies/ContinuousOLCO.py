@@ -10,6 +10,7 @@ from utils.estimators import ContinuousRLEDAEstimator
 from utils.continuous_pairing import hungarian_assignment,hungarian_cost_assignment,pairing_diagnostics
 from utils.continuous_alignment import reference_gradient,alignment_matrix
 from utils.continuous_lookahead import select_assignment,LOOKAHEAD_FIELDS
+from utils.soft_coupling import sinkhorn,normalize_plan,SOFT_FIELDS
 
 
 def select_latents(ell, batch_size, mode):
@@ -34,6 +35,7 @@ class ContinuousOLCO(Abstract_EDA):
         self.generator_updates = self.population = 0
         self._rollout = self._behavior = None
         self._generation_orders = None
+        self._soft_context = None
         self.latent_records = []
         self._alignment_context = None
         self._lookahead_context = None
@@ -76,6 +78,10 @@ class ContinuousOLCO(Abstract_EDA):
     @torch.no_grad()
     def training_latents(self, X, epoch):
         config = self.config
+        if config.latent_pairing=='sinkhorn-soft':
+            from time import perf_counter
+            if X.device.type=='cuda':torch.cuda.synchronize(X.device)
+            soft_started=perf_counter()
         bank = torch.randn(config.latent_candidates,config.latent_dim,generator=self.rng(1,epoch))
         bank_hash = hashlib.sha256(bank.numpy().tobytes()).hexdigest()
         bank = bank.to(self.device)
@@ -91,6 +97,25 @@ class ContinuousOLCO(Abstract_EDA):
             weights,old_actions,old_all,reference=self._alignment_context
             cost=alignment_matrix(self._behavior,X,selected_bank,weights,old_actions,old_all,
                                   reference,config.ppo_kl_coef,config.kl_reference)
+        if config.latent_pairing=='sinkhorn-soft':
+            scalar_cost=selected_ell.detach().double()/config.n if cost is None else cost.detach().double()
+            plan,error,count=sinkhorn(scalar_cost,config.ot_eps,config.ot_max_iters)
+            alpha,info=normalize_plan(plan,scalar_cost,config.ot_eps,count)
+            reference=(self.estimator.cache_soft_reference(self._behavior,X,selected_bank)
+                       if config.kl_reference=='training' else None)
+            self._soft_context=(selected_bank.detach(),alpha,reference)
+            if X.device.type=='cuda':torch.cuda.synchronize(X.device)
+            self.latent_records.append({'population':self.population,'epoch':epoch,'batch_size':len(X),
+                'candidate_bank_sha256':bank_hash,'selected_columns':selected.cpu().tolist(),
+                'assignment':None,'latent_pairing':'sinkhorn-soft','pairing_cost':config.latent_pairing_cost,
+                'pairing_cost_reference':'population-snapshot','pairing_seconds':perf_counter()-soft_started,
+                'max_retained_R':scores[selected].max().item(),'min_candidate_R':scores.min().item(),
+                'max_candidate_R':scores.max().item(),'negative_candidates':int((scores<0).sum().item()),
+                'alpha':alpha.cpu().tolist(),'plan':plan.cpu().tolist(),
+                'coupling_shape':list(alpha.shape),'coupling_convention':'Gamma marginals 1/B; alpha row sums 1',
+                'ot_eps':config.ot_eps,'ot_max_iters':config.ot_max_iters,
+                'soft_coupling_chunk_size':config.soft_coupling_chunk_size,**info})
+            return None
         if config.latent_pairing == 'random':
             assignment = torch.randperm(len(X),generator=self.rng(2,epoch)).to(self.device)
         else:
@@ -141,10 +166,11 @@ class ContinuousOLCO(Abstract_EDA):
             kl_all = old_all
             train_orders = None
             hybrid = self.config.permutation_mode=='independent'
+            soft = self.config.latent_pairing=='sinkhorn-soft'
             for epoch in range(self.config.ppo_epochs):
                 if self.config.resolved_cross_training!='none' and epoch%self.config.latent_refresh_every==0:
                     U_train = (self.hybrid_training_latents(X,epoch) if hybrid else self.training_latents(X,epoch))
-                    if self.config.kl_reference == 'training' and not hybrid:
+                    if self.config.kl_reference == 'training' and not hybrid and not soft:
                         with torch.no_grad():
                             kl_all = self._behavior.action_logits(X,U_train).log_softmax(-1).detach()
                     self.latent_records[-1]['kl_reference'] = self.config.kl_reference
@@ -153,18 +179,36 @@ class ContinuousOLCO(Abstract_EDA):
                     if self.config.kl_reference=='training':
                         with torch.no_grad():
                             kl_all = self._behavior.action_logits(X,U_train,orders=train_orders).log_softmax(-1).detach()
-                result = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config,
-                                                **({'train_orders':train_orders} if hybrid else {}))
                 self.optimizer.zero_grad(set_to_none=True)
-                result.loss.backward()
+                if soft:
+                    bank,alpha,reference=self._soft_context
+                    result=self.estimator.estimate_soft(self.policy,X,bank,alpha,weights,old_actions,
+                        old_all if reference is None else reference,self.config,backward=True)
+                else:
+                    result = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config,
+                                                    **({'train_orders':train_orders} if hybrid else {}))
+                    result.loss.backward()
                 norm = torch.nn.utils.clip_grad_norm_(self.policy.parameters(),self.config.grad_clip or float('inf'),error_if_nonfinite=True)
                 self.optimizer.step()
                 self.generator_updates += 1
             with torch.no_grad():
-                final = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config,
-                                               **({'train_orders':train_orders} if hybrid else {}))
+                if soft:
+                    final=self.estimator.estimate_soft(self.policy,X,bank,alpha,weights,old_actions,
+                        old_all if reference is None else reference,self.config)
+                else:
+                    final = self.estimator.estimate(self.policy,X,U_train,weights,old_actions,kl_all,self.config,
+                                                   **({'train_orders':train_orders} if hybrid else {}))
             self.population += 1
             extra={}
+            if soft:
+                records=self.latent_records
+                extra={key:(max(r[key] for r in records) if 'error' in key else
+                            sum(r[key] for r in records)/len(records)) for key in SOFT_FIELDS}
+                extra.update(pairing_converged=all(r['pairing_converged'] for r in records),
+                    pairing_marginal_error=max(r['pairing_marginal_error'] for r in records),
+                    pairing_iters=max(r['pairing_iters'] for r in records),
+                    pairing_seconds=sum(r['pairing_seconds'] for r in records),
+                    pairing_live_pairs=len(X)**2*self.config.ppo_epochs)
             if self.config.latent_pairing == 'lookahead':
                 records=[r['lookahead'] for r in self.latent_records]
                 steps=sum(r['virtual_steps'] for r in records)
@@ -183,5 +227,6 @@ class ContinuousOLCO(Abstract_EDA):
         finally:
             self._rollout = self._behavior = None
             self._generation_orders = None
+            self._soft_context = None
             self._alignment_context = None
             self._lookahead_context = None

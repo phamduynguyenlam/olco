@@ -78,7 +78,7 @@ if __name__ == '__main__':
 
     parser.add_argument('--log-every', type=int, default=1, help='Terminal interval in generations; CSV records every generation')
     # OLCO population pairing v1
-    parser.add_argument('--train-pairing', choices=['independent', 'random-bank', 'sinkhorn', 'hungarian', 'entropy-lp'], default='independent')
+    parser.add_argument('--train-pairing', choices=['independent', 'random-bank', 'sinkhorn', 'hungarian', 'entropy-lp', 'sinkhorn-soft'], default='independent')
     parser.add_argument('--ot-eps', type=float, default=0.1, help='Sinkhorn temperature for sign-flipped NLL (mean log probability)')
     parser.add_argument('--ot-max-iters', type=int, default=200)
     parser.add_argument('--pairing-refresh', choices=['population', 'epoch'], default='population')
@@ -89,7 +89,10 @@ if __name__ == '__main__':
     parser.add_argument('--tail-temp-floor', type=float, default=1.0)
     parser.add_argument('--pairing-bank-filter', choices=['none', 'low-pop-likelihood'], default='none')
     parser.add_argument('--pairing-candidates', type=int, default=None, help='Number of candidate orders (default: lambda_)')
+    parser.add_argument('--soft-coupling-chunk-size', type=int, default=1)
     args = parser.parse_args()
+    if args.soft_coupling_chunk_size < 1:
+        parser.error('--soft-coupling-chunk-size must be positive')
     # OLCO bank filter v1
     candidate_count = args.lambda_ if args.pairing_candidates is None else args.pairing_candidates
     if candidate_count < args.lambda_ or (args.pairing_bank_filter != 'none' and candidate_count <= args.lambda_):
@@ -184,7 +187,9 @@ if __name__ == '__main__':
     first_instance = 1 if type_problem == "QUBO" else 0
     instance_range = f"{first_instance}to{first_instance + nb_instances_test - 1}"
     problem_tag = problem_label(type_problem.lower(), N, type_instance, "rl-eda", instance_range, seed)
-    result_stem = experiment_name("rl-eda", problem_tag + f"-r{nb_restarts}", started_at)
+    # OLCO soft run naming v1
+    from utils.run_naming import rl_eda_algorithm
+    result_stem = experiment_name(rl_eda_algorithm(args), problem_tag + f"-r{nb_restarts}", started_at)
     name_file_result = result_stem + ".txt"
     # Preserve every original CLI setting in a short sidecar instead of the filename.
     with open(os.path.join(pathResult, result_stem + ".config.json"), "x", encoding="utf-8") as config_file:
@@ -243,6 +248,7 @@ if __name__ == '__main__':
 
 
     strategy = factory.createStrategyEA(typeStrategy, dim, lambda_, alpha, beta, device,  typeModel, numberHiddenLayersG, nh, isUnivariate, dropoutGen, dropoutTrain, withoutCausalMaskTraining, dim_variables, learnOrder, 1, modeCritic, shareParameters, nb_train, coeff_dropout, mode_gibbs_sampling, nb_sampling_gibbs)
+    strategy.soft_coupling_chunk_size = args.soft_coupling_chunk_size
     from utils.ot_pairing import PopulationPairing
     strategy.population_pairing = PopulationPairing(args.train_pairing, args.seed, args.ot_eps, args.ot_max_iters, args.pairing_refresh, args.pairing_cost, args.pairing_every, args.tail_window, args.tail_quantile, args.tail_temp_floor, args.pairing_bank_filter, args.pairing_candidates)
 

@@ -1,5 +1,55 @@
 # RL-EDA population-to-order pairing prototype
 
+## Soft Sinkhorn context-weighted cross-training
+
+`--train-pairing sinkhorn-soft` retains the full entropic transport plan instead
+of Hungarian rounding. It uses the same bank RNG, filter, snapshot cost, epsilon,
+iterations and refresh schedule as `sinkhorn`. Supports vanilla binary QUBO/NK,
+including batched instances/restarts, and all scalar costs (`nll` keeps its
+existing **mean log probability** sign). Entropy LP remains a separate algorithm.
+
+For each run, Gamma has row/column masses 1/B. Normalize each row to obtain
+alpha, with row sums 1. The implemented loss is
+
+```text
+L = sum[r,i,k,m] alpha[r,i,m] *
+    (-w[r,i] * p_live_train[r,i,k,m](x[r,i,k]) / d_old_gen[r,i,k]
+     + beta * KL(p_old_gen[r,i,k] || p_live_train[r,i,k,m])) / (R*B*n)
+```
+
+KL is averaged **per pair**, not KL to a probability mixture. There is no extra
+division by the bank size, no joint-solution ratio, no PPO clipping, and no
+gradient through alpha/cost/snapshot. This population-dependent coupling is a
+surrogate, not an unbiased importance-sampling estimator. One-hot alpha recovers
+the corresponding hard loss and gradient.
+
+`--soft-coupling-chunk-size 1` controls bank columns per backward chunk. Each
+epoch zeros gradients once, backpropagates and releases each chunk, then makes
+one Adam step. Increasing the chunk size retains more graphs but gives the same
+gradient up to floating point roundoff. Soft training processes B*B pairs per
+epoch (versus B hard pairs), adding compute but **zero extra FE**.
+
+`--pairing-refresh population` holds bank/alpha for all epochs. With `epoch`,
+refreshes occur at 0,k,2k,... using `--pairing-every k`; cost always uses the
+population-start snapshot. Float64 log-space Sinkhorn checks mass residuals
+before/after row normalization, tolerance 1e-6 in Gamma units. Nonconvergence
+raises an error with residual, epsilon and iterations; it does not fall back.
+Alpha row/column errors are reported in alpha units (B times Gamma units).
+
+CSV/text logs add expected transport cost, raw/normalized residual, alpha errors,
+iterations/convergence, row entropy, effective contexts, max row weight and real
+training pair count. `pairing.jsonl` stores Gamma/alpha, shapes, bank hashes and
+selected columns. Assignment/columns-valid fields are null for soft mode.
+Soft run names contain `sinkhorn-soft`, the cost and epsilon; a short digest
+distinguishes iteration/chunk settings while avoiding long Windows paths.
+
+After `python scripts/patch_rl_eda_io.py`, run from the baseline source directory:
+
+```powershell
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing sinkhorn --pairing-cost alignment --pairing-refresh epoch --pairing-every 5 --ot-eps 0.1 --ot-max-iters 200
+python -u main_rl_eda.py QUBO 128 5 --seed 0 --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing sinkhorn-soft --pairing-cost alignment --pairing-refresh epoch --pairing-every 5 --ot-eps 0.1 --ot-max-iters 200 --soft-coupling-chunk-size 1
+```
+
 The constrained exploration variant is documented under **Entropy LP pairing**
 below. It uses two score matrices and a fitness constraint, rather than a single
 cost passed to Hungarian or Sinkhorn.

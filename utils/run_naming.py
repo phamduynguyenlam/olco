@@ -69,6 +69,20 @@ def run_directory_name(config, started_at=None):
                 algorithm += f'-pf{config.probability_floor:g}'
         if config.permutation_mode == 'independent':
             algorithm = algorithm.replace('continuous-ar','hybrid-ar')
+        if config.latent_pairing=='sinkhorn-soft':
+            mode='prior' if config.resolved_cross_training=='prior' else 'lowpop'
+            ref='t' if config.kl_reference=='training' else 'g'
+            algorithm=f'olco-sinkhorn-soft-{config.latent_pairing_cost}-d{config.latent_dim}-{mode}-kl{ref}-eps{config.ot_eps:g}-it{config.ot_max_iters}-c{config.soft_coupling_chunk_size}-pf{config.probability_floor:g}'
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     raise ValueError('Run naming supports continuous-ar only')
+
+
+def rl_eda_algorithm(config):
+    """Compact soft label; digest distinguishes iteration/chunk settings on Windows."""
+    if config.train_pairing!='sinkhorn-soft':
+        return 'rl-eda'
+    cost={'conditional-kl':'ckl','alignment':'aln','upper-tail-alignment':'tail',
+          'ei-alignment':'ei','best-of-two-alignment':'b2'}.get(config.pairing_cost,config.pairing_cost)
+    digest=hashlib.sha256(f'{config.ot_max_iters}/{config.soft_coupling_chunk_size}'.encode()).hexdigest()[:4]
+    return f'rl-eda-sinkhorn-soft-{cost}-e{config.ot_eps:g}-{digest}'

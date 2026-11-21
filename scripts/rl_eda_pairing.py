@@ -8,6 +8,8 @@ import copy
 import math
 from time import perf_counter
 import torch
+from dataclasses import dataclass
+from utils.soft_coupling import normalize_plan,validate_alpha,SOFT_FIELDS
 from collections import deque
 try:
     from .rl_eda_cost import column_cost, output_forward, reference_gradient, upper_tail_scores, expected_improvement_scores, best_of_two_scores, entropy_fitness_column, population_bank_scores
@@ -124,6 +126,57 @@ def decompose_coupling(plan):
     return weights, permutations, error
 
 
+@dataclass
+class SoftContexts:
+    bank: torch.Tensor
+    alpha: torch.Tensor
+
+
+def soft_loss(strategy,X,old_actions,old_probs,weights,contexts,chunk_size=1,backward=True):
+    """Column-chunked binary surrogate, axes [run,solution,bit], no optimizer step."""
+    runs,batch,n=X.shape
+    bank,alpha=contexts.bank.detach(),contexts.alpha.detach()
+    validate_alpha(alpha,(runs,batch,bank.shape[1]))
+    if chunk_size<1:
+        raise ValueError('soft-coupling-chunk-size must be positive')
+    old_actions,old_probs,weights=(t.detach() for t in (old_actions,old_probs,weights))
+    total=kl_total=actor_total=0.
+    for start in range(0,bank.shape[1],chunk_size):
+        terms=[]
+        for m in range(start,min(start+chunk_size,bank.shape[1])):
+            masks=bank[:,m:m+1].expand(-1,batch,-1,-1)
+            p=strategy.generator(X,masks,strategy.mask_categorical)
+            p=-strategy.second_threshold(-strategy.first_threshold(p))
+            if p.shape!=X.shape:
+                p=p.reshape_as(X)
+            active=alpha[:,:,m]>0
+            if not active.any():
+                continue
+            q=p[active]
+            observed=torch.where(X[active]==1,q,1-q)
+            ratio=observed/old_actions[active]
+            a=old_probs[active]
+            kl=torch.distributions.kl_divergence(torch.distributions.Bernoulli(probs=a),
+                                                torch.distributions.Bernoulli(probs=q))
+            mass=alpha[:,:,m][active].unsqueeze(-1)
+            rank=weights.expand(runs,batch)[active].unsqueeze(-1)
+            actor=-(mass*rank*ratio).sum()/(runs*batch*n)
+            divergence=(mass*kl).sum()/(runs*batch*n)
+            contribution=actor+strategy.beta*divergence
+            if not torch.isfinite(contribution) or not torch.isfinite(ratio).all():
+                raise FloatingPointError('Nonfinite active soft RL-EDA contribution')
+            terms.append(contribution)
+            kl_total+=divergence.detach().item()
+            actor_total+=actor.detach().item()
+        if terms:
+            chunk=sum(terms)
+            total+=chunk.detach().item()
+            if backward:
+                chunk.backward()
+            del chunk,terms
+    return X.new_tensor(total),X.new_tensor(kl_total),actor_total
+
+
 class PopulationPairing:
     def __init__(self, mode='independent', seed=0, epsilon=.1, max_iters=200, refresh='population', cost='nll', refresh_every=1,
                  tail_window=10, tail_quantile=.8, tail_temp_floor=1., bank_filter='none', candidates=None):
@@ -131,6 +184,8 @@ class PopulationPairing:
             raise ValueError('Unknown pairing refresh interval')
         self.mode, self.seed, self.epsilon, self.max_iters = mode, seed, epsilon, max_iters
         self.refresh = refresh
+        if mode=='sinkhorn-soft' and (not math.isfinite(epsilon) or epsilon<=0 or max_iters<1):
+            raise ValueError('Invalid Sinkhorn epsilon/iteration limit')
         if mode == 'entropy-lp' and cost == 'nll':
             cost = 'entropy-fitness'
         if (mode == 'entropy-lp') != (cost == 'entropy-fitness'):
@@ -221,6 +276,19 @@ class PopulationPairing:
         records = self.epoch_records
         if not records:
             raise RuntimeError('No epoch pairing records')
+        if self.mode=='sinkhorn-soft':
+            result={**records[-1],'pairing_epochs':records.copy(),'pairing_refreshes':len(records),
+                'pairing_seconds':sum(r['pairing_seconds'] for r in records),
+                'pairing_marginal_error':max(r['pairing_marginal_error'] for r in records),
+                'pairing_iters':max(r['pairing_iters'] for r in records)}
+            for key in SOFT_FIELDS:
+                result[key]=(all(r[key] for r in records) if key=='pairing_converged' else
+                             max(r[key] for r in records) if 'error' in key else
+                             sum(r[key] for r in records)/len(records))
+            self.population+=1
+            self.cost_generator=self.context=None
+            self.epoch_records=[]
+            return result
         result = {**records[-1], 'pairing_epochs': records.copy(), 'pairing_refreshes': len(records),
                   'pairing_seconds': sum(r['pairing_seconds'] for r in records),
                   'pairing_marginal_error': max(r['pairing_marginal_error'] for r in records),
@@ -238,7 +306,7 @@ class PopulationPairing:
     def match(self, strategy, sorted_population, epoch=None, cost_generator=None):
         if self.mode == 'independent':
             return None, {}
-        if self.mode not in ('random-bank', 'sinkhorn', 'hungarian', 'entropy-lp'):
+        if self.mode not in ('random-bank', 'sinkhorn', 'sinkhorn-soft', 'hungarian', 'entropy-lp'):
             raise ValueError('Unknown pairing mode')
         device = sorted_population.device
         if device.type == 'cuda':
@@ -285,6 +353,40 @@ class PopulationPairing:
                 costs[:, :, column] = column_cost(self.cost, generator, sorted_population, masks, strategy, self.context)
         if not torch.isfinite(costs).all():
             raise FloatingPointError('Nonfinite pairing costs')
+        if self.mode=='sinkhorn-soft':
+            alphas,plans,records=[],[],[]
+            for run in range(runs):
+                plan,error,count=sinkhorn(costs[run],self.epsilon,self.max_iters)
+                alpha,record=normalize_plan(plan,costs[run],self.epsilon,count)
+                plans.append(plan);alphas.append(alpha);records.append(record)
+            if device.type=='cuda':
+                torch.cuda.synchronize(device)
+            info={key:(all(r[key] for r in records) if key=='pairing_converged' else
+                       max(r[key] for r in records) if 'error' in key or key=='pairing_iters' else
+                       sum(r[key] for r in records)/runs) for key in records[0]}
+            info.update(train_pairing=self.mode,pairing_seconds=perf_counter()-started,
+                pairing_columns_valid=None,pairing_columns=None,pairing_matched_cost=None,
+                pairing_mean_cost=costs.mean().item(),pairing_population=self.population,
+                pairing_bank_sha256=hashlib.sha256(selected_orders.numpy().tobytes()).hexdigest(),
+                pairing_candidate_bank_sha256=candidate_hash,
+                pairing_bank_filter=self.bank_filter,pairing_candidates=candidate_count,
+                pairing_bank_selected_columns=selected.cpu().tolist(),
+                pairing_candidate_scores=None if scores is None else scores.cpu().tolist(),
+                pairing_bank_max_score=None if scores is None else scores.gather(1,selected).amax(1).cpu().tolist(),
+                pairing_candidates_negative_score=None if scores is None else (scores<0).sum(1).cpu().tolist(),
+                pairing_plan=torch.stack(plans).cpu().tolist(),pairing_alpha=torch.stack(alphas).cpu().tolist(),
+                coupling_shape=[runs,batch,batch],coupling_convention='Gamma marginals 1/B; alpha row sums 1',
+                pairing_errors_per_run=[r['pairing_marginal_error'] for r in records],
+                pairing_iters_per_run=[r['pairing_iters'] for r in records],
+                pairing_refresh=self.refresh,pairing_refreshes=1,pairing_epoch=epoch,
+                pairing_cost=self.cost,pairing_refresh_every=self.refresh_every,
+                pairing_cost_reference='population-snapshot',ot_eps=self.epsilon,ot_max_iters=self.max_iters)
+            info.update(self.tail_metrics)
+            if epoch is None:
+                self.population+=1
+            else:
+                self.epoch_records.append(info)
+            return SoftContexts(bank.detach(),torch.stack(alphas).detach()),info
         errors, iterations, assignment, selected_mass = [], [], [], []
         random_rng = self.rng(2, epoch)
         coupling_rng = self.rng(3, epoch)

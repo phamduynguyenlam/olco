@@ -291,7 +291,7 @@ class LinearCustom(torch.nn.Module):
                 selected_bias = torch.gather(all_bias, 2, order_variable.unsqueeze(2).unsqueeze(3).repeat(1,1,1,all_bias.size()[3])).squeeze(2)
 
                 output = (data.unsqueeze(2)@selected_weights).squeeze(2).squeeze(-1)
-                output = output  + selected_bias.squeeze()
+                output = output  + selected_bias.squeeze(-1)
 
             else:
 

@@ -26,6 +26,9 @@ def config_log_values(config,out):
     if config.get('latent_pairing')=='lookahead':
         for key in ('lookahead_selector','lookahead_candidates','lookahead_steps','lookahead_bestof','lookahead_ess_ratio','lookahead_max_probe_kl'):
             values[key]=config[key]
+    if config.get('latent_pairing')=='sinkhorn-soft':
+        for key in ('ot_eps','ot_max_iters','soft_coupling_chunk_size'):
+            values[key]=config[key]
     values.update(budget=config['budget'],device=config.get('resolved_device',config.get('device')))
     counts=config.get('parameters',{})
     count=config.get('parameter_count',counts.get('total') if isinstance(counts,dict) else counts)
@@ -35,10 +38,11 @@ def config_log_values(config,out):
 
 
 def train_log_values(row,gate_name=None):
-    fields=('fe','objective_evaluations','best','mean_reward','policy_loss','loss','kl','kl_penalty',
+    fields=('fe','objective_evaluations','best','mean_reward','policy_loss','policy_term','loss','kl','kl_penalty',
             'grad_norm','generator_updates','population_unique_fraction','duplicate_rate','elapsed')
     values={key:row[key] for key in fields if key in row}
     values.update({k:v for k,v in row.items() if k.startswith('lookahead_')})
+    values.update({k:v for k,v in row.items() if k.startswith(('pairing_','alpha_'))})
     return values
 
 

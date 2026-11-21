@@ -227,7 +227,7 @@ class RL_EDA(Abstract_EDA):
                         mask_output = None
 
 
-                    probas = self.generator(new_pop, DAG_input.squeeze(),  mask_output, order_variables[:, :, i])
+                    probas = self.generator(new_pop, DAG_input.squeeze(-1),  mask_output, order_variables[:, :, i])
 
                     probas = self.first_threshold(probas)
                     probas = - self.second_threshold(-probas)
@@ -363,6 +363,14 @@ class RL_EDA(Abstract_EDA):
                 matched_masks, pairing_metrics = pairing.match(self, input_pop, epoch=epoch,
                                                                cost_generator=pairing.cost_generator)
                 self.last_pairing_metrics = pairing_metrics
+            # OLCO soft coupling v1
+            if pairing is not None and pairing.mode == 'sinkhorn-soft':
+                from utils.ot_pairing import soft_loss
+                global_loss, d_kl, _ = soft_loss(self, input_pop, proba_action_init,
+                    init_distributions, self.weights, matched_masks,
+                    getattr(self, 'soft_coupling_chunk_size', 1), backward=True)
+                sade_optimizer.step()
+                continue
             if matched_masks is not None:
                 dag = matched_masks
             elif(self.sameDagTraining):
@@ -441,6 +449,17 @@ class RL_EDA(Abstract_EDA):
 
         if pairing is not None and pairing.mode != 'independent' and pairing.refresh == 'epoch':
             self.last_pairing_metrics = pairing.finish_epochs()
+
+        # OLCO soft final loss v1
+        if pairing is not None and pairing.mode == 'sinkhorn-soft':
+            with torch.no_grad():
+                global_loss, d_kl, _ = soft_loss(self, input_pop, proba_action_init,
+                    init_distributions, self.weights, matched_masks,
+                    getattr(self, 'soft_coupling_chunk_size', 1), backward=False)
+
+        if pairing is not None and pairing.mode == 'sinkhorn-soft':
+            self.last_pairing_metrics['pairing_live_pairs'] = input_pop.shape[0]*input_pop.shape[1]**2*self.nb_train
+            self.last_pairing_metrics['soft_coupling_chunk_size'] = getattr(self, 'soft_coupling_chunk_size', 1)
 
         # OLCO structured logging v1
         self.last_update_metrics = {'policy_loss': global_loss.detach().item(), 'kl': d_kl.detach().item()}

@@ -5,6 +5,7 @@ from environment import make_benchmark
 from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
 from utils.olco_utils import policy_metadata
 from utils.continuous_lookahead import LOOKAHEAD_FIELDS
+from utils.soft_coupling import SOFT_FIELDS
 from utils.run_naming import run_start_time
 from utils.console_logging import config_log_values,train_log_values,done_log_values
 from utils.logging_utils import (EvaluationCounter,CSVLogger,output_directory,seed_all,
@@ -35,6 +36,8 @@ def train_continuous(config):
     fields = [*counter.state(),*METRICS]
     if config.latent_pairing=='lookahead':
         fields.extend(LOOKAHEAD_FIELDS)
+    if config.latent_pairing=='sinkhorn-soft':
+        fields.extend((*SOFT_FIELDS,'pairing_marginal_error','pairing_iters','pairing_seconds','pairing_live_pairs','policy_term'))
     logger = CSVLogger(out/'metrics.csv',fields)
     terminal = out/'metrics.txt'
     line('CONFIG',config_log_values(run_config,out),path=terminal)

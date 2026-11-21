@@ -68,6 +68,8 @@ def method(config):
     label+=f"/M={config.get('latent_candidates',40)}/refresh={config.get('latent_refresh_every',5)}"
     if config.get('permutation_mode','fixed')!='fixed':
         label+=f"/permutation={config['permutation_mode']}"
+    if pairing=='sinkhorn-soft':
+        label+=f"/eps={config.get('ot_eps',.1):g}/iters={config.get('ot_max_iters',200)}/chunk={config.get('soft_coupling_chunk_size',1)}"
     if pairing=='lookahead':
         label+=f"/{config.get('lookahead_selector','nonlinear')}/H={config.get('lookahead_steps',1)}/Kc={config.get('lookahead_candidates',8)}"
         label+=f"/ESS={config.get('lookahead_ess_ratio',.5)}/trust={config.get('lookahead_max_probe_kl',.1)}"

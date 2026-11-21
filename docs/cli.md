@@ -14,7 +14,9 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --permutation-mode fixed/independent | Natural order (default), or fresh uniform generation/training permutations; independent requires prior/random and refreshes training orders every epoch |
 | --cross-training auto/none/prior/low-pop-likelihood | Auto resolves to none |
 | --latent-candidates 40; --latent-refresh-every 5 | Training bank size and refresh epochs |
-| --latent-pairing random/hungarian/lookahead | Matching after bank selection |
+| --latent-pairing random/hungarian/lookahead/sinkhorn-soft | Hard matching, finite-step selection, or detached soft coupling after bank selection |
+| --ot-eps 0.1; --ot-max-iters 200 | Soft Sinkhorn temperature and iteration limit; residual tolerance 1e-6 |
+| --soft-coupling-chunk-size 1 | Bank columns per backward chunk, one optimizer step per epoch |
 | --latent-pairing-cost logprob/alignment | Reverse-NLL or projected gradient cost |
 | --kl-reference generation/training | Old-policy KL context; ratio remains generation |
 | --probability-floor 0 | Optional hard probability clamp, e.g. 0.001 |

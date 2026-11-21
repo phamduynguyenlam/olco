@@ -23,6 +23,9 @@ class Config:
     latent_refresh_every: int = 5
     latent_pairing: str = "random"
     latent_pairing_cost: str = "logprob"
+    ot_eps: float = 0.1
+    ot_max_iters: int = 200
+    soft_coupling_chunk_size: int = 1
     lookahead_candidates: int = 8
     lookahead_steps: int = 1
     lookahead_bestof: int = 2
@@ -57,7 +60,7 @@ class Config:
             'adam_state':('reset',), 'policy_arch':('continuous-ar',), 'reward':('rank',),
             'permutation_mode':('fixed','independent'),
             'cross_training':('auto','none','prior','low-pop-likelihood'),
-            'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead'),
+            'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear')}
         for name,options in choices.items():
             if getattr(self,name) not in options:
@@ -73,13 +76,15 @@ class Config:
             raise ValueError('Lookahead v1 requires --latent-pairing-cost alignment')
         for name in ('n','latent_dim','latent_candidates','latent_refresh_every','lookahead_candidates','lookahead_steps',
                      'ppo_epochs','hidden','layers','embedding_dim','likelihood_chunk_size','budget','batch_size',
-                     'log_every','save_every','threads'):
+                     'log_every','save_every','threads','ot_max_iters','soft_coupling_chunk_size'):
             if getattr(self,name)<1:
                 raise ValueError(f'{name} must be positive')
         if self.lookahead_bestof!=2:
             raise ValueError('lookahead-bestof must be 2 in v1')
         if not math.isfinite(self.lr) or self.lr<=0:
             raise ValueError('lr must be finite and positive')
+        if not math.isfinite(self.ot_eps) or self.ot_eps<=0:
+            raise ValueError('ot-eps must be finite and positive')
         for name in ('grad_clip','ppo_kl_coef','lookahead_max_probe_kl'):
             if not math.isfinite(getattr(self,name)) or getattr(self,name)<0:
                 raise ValueError(f'{name} must be finite and nonnegative')
@@ -108,6 +113,9 @@ class Config:
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
+ 'ot_eps': 'Soft Sinkhorn entropic temperature in the units of the selected cost',
+ 'ot_max_iters': 'Soft Sinkhorn iterations; residual tolerance 1e-6, failure raises an error',
+ 'soft_coupling_chunk_size': 'Soft bank columns per backward chunk; one optimizer step per epoch',
  'permutation_mode': 'fixed: natural order; independent: uniform generation order per solution and fresh uniform training order every Adam epoch (prior/random pilot only)',
  'instance_seed': 'Benchmark seed independent of training seed',
  'policy_arch': 'continuous-ar (only supported architecture)',
@@ -133,7 +141,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'adam_state': 'reset once per population (only supported mode)',
  'problem': 'qubo, nk, or nk3',
  'hidden': 'Shared masked MLP hidden width',
- 'latent_pairing': 'continuous-ar assignment: random, hungarian, or finite-step lookahead (alignment '
+ 'latent_pairing': 'continuous-ar assignment: random, hungarian, sinkhorn-soft, or finite-step lookahead (alignment '
                    'proposals); optimized matchers require prior/filter',
  'save_every': 'Checkpoint interval in populations',
  'ppo_kl_coef': 'Bernoulli old||live KL coefficient, with reference selected by kl-reference',

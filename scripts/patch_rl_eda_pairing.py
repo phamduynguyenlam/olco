@@ -144,6 +144,55 @@ def pairing_edits(main, strategy):
         parser.error('Bank filtering/candidates require a bank pairing mode')''')
         main = main.replace('args.tail_window, args.tail_quantile, args.tail_temp_floor)',
                             'args.tail_window, args.tail_quantile, args.tail_temp_floor, args.pairing_bank_filter, args.pairing_candidates)')
+    # Soft context-weighted surrogate: keep all pre-existing hard paths intact.
+    main = main.replace("'hungarian', 'entropy-lp']", "'hungarian', 'entropy-lp', 'sinkhorn-soft']")
+    if '--soft-coupling-chunk-size' not in main:
+        main = main.replace('    args = parser.parse_args()', '''    parser.add_argument('--soft-coupling-chunk-size', type=int, default=1)
+    args = parser.parse_args()
+    if args.soft_coupling_chunk_size < 1:
+        parser.error('--soft-coupling-chunk-size must be positive')''')
+        main = main.replace('    from utils.ot_pairing import PopulationPairing',
+                            "    strategy.soft_coupling_chunk_size = args.soft_coupling_chunk_size\n    from utils.ot_pairing import PopulationPairing")
+    if '# OLCO soft run naming v1' not in main:
+        # Upgrade the initial soft prototype as well as pre-soft installations.
+        old='''(f"rl-eda-sinkhorn-soft-{args.pairing_cost}-eps{args.ot_eps:g}-it{args.ot_max_iters}-c{args.soft_coupling_chunk_size}" if args.train_pairing == 'sinkhorn-soft' else "rl-eda")'''
+        main=main.replace(old,'"rl-eda"')
+        main=main.replace('    result_stem = experiment_name("rl-eda", problem_tag',
+            '''    # OLCO soft run naming v1
+    from utils.run_naming import rl_eda_algorithm
+    result_stem = experiment_name(rl_eda_algorithm(args), problem_tag''')
+    if '# OLCO soft coupling v1' not in strategy:
+        anchor='            if matched_masks is not None:'
+        strategy = strategy.replace(anchor, '''            # OLCO soft coupling v1
+            if pairing is not None and pairing.mode == 'sinkhorn-soft':
+                from utils.ot_pairing import soft_loss
+                global_loss, d_kl, _ = soft_loss(self, input_pop, proba_action_init,
+                    init_distributions, self.weights, matched_masks,
+                    getattr(self, 'soft_coupling_chunk_size', 1), backward=True)
+                sade_optimizer.step()
+                continue
+            if matched_masks is not None:''')
+        # Include all real pair evaluations in soft-only logging.
+        anchor="        # OLCO structured logging v1"
+        strategy=strategy.replace(anchor,'''        if pairing is not None and pairing.mode == 'sinkhorn-soft':
+            self.last_pairing_metrics['pairing_live_pairs'] = input_pop.shape[0]*input_pop.shape[1]**2*self.nb_train
+            self.last_pairing_metrics['soft_coupling_chunk_size'] = getattr(self, 'soft_coupling_chunk_size', 1)
+
+'''+anchor)
+    if '# OLCO soft final loss v1' not in strategy:
+        anchor="        if pairing is not None and pairing.mode == 'sinkhorn-soft':\n            self.last_pairing_metrics"
+        strategy=strategy.replace(anchor,'''        # OLCO soft final loss v1
+        if pairing is not None and pairing.mode == 'sinkhorn-soft':
+            with torch.no_grad():
+                global_loss, d_kl, _ = soft_loss(self, input_pop, proba_action_init,
+                    init_distributions, self.weights, matched_masks,
+                    getattr(self, 'soft_coupling_chunk_size', 1), backward=False)
+
+        if pairing is not None and pairing.mode == 'sinkhorn-soft':
+            self.last_pairing_metrics''')
+    # Preserve run/population axes when either dimension is one.
+    strategy=strategy.replace('self.generator(new_pop, DAG_input.squeeze(),',
+                              'self.generator(new_pop, DAG_input.squeeze(-1),')
     ast.parse(main)
     ast.parse(strategy)
     return main, strategy
@@ -155,8 +204,17 @@ def patch_pairing(source_dir):
     updated_main, updated_strategy = pairing_edits(main.read_text(encoding='utf-8-sig'), strategy.read_text(encoding='utf-8-sig'))
     main.write_text(updated_main, encoding='utf-8', newline='\n')
     strategy.write_text(updated_strategy, encoding='utf-8', newline='\n')
+    layers=source_dir/'utils/rl_eda_utils.py'
+    if layers.exists():
+        text=layers.read_text(encoding='utf-8-sig')
+        text=text.replace('output = output  + selected_bias.squeeze()',
+                          'output = output  + selected_bias.squeeze(-1)')
+        text=text.replace('output = output  + selected_bias.squeeze(2).squeeze(-1)',
+                          'output = output  + selected_bias.squeeze(-1)')
+        layers.write_text(text,encoding='utf-8',newline='\n')
     (source_dir/'utils/ot_pairing.py').write_bytes(Path(__file__).with_name('rl_eda_pairing.py').read_bytes())
     (source_dir/'utils/cost.py').write_bytes(Path(__file__).with_name('rl_eda_cost.py').read_bytes())
+    (source_dir/'utils/soft_coupling.py').write_bytes((Path(__file__).resolve().parents[1]/'utils/soft_coupling.py').read_bytes())
     print(f'PAIRING_PATCHED directory={source_dir}')
 
 

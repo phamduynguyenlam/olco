@@ -102,8 +102,7 @@ def patch_logging(source_dir):
             backup.write_bytes(path.read_bytes())
         path.write_text(text, encoding="utf-8", newline="\n")
         print(f"LOGGING_PATCHED file={path}")
-    template = Path(__file__).with_name("rl_eda_logging.py").read_text(encoding="utf-8")
-    (source_dir / "utils/olco_logging.py").write_text(template, encoding="utf-8")
+    (source_dir / "utils/olco_logging.py").write_bytes(Path(__file__).with_name("rl_eda_logging.py").read_bytes())
     (source_dir / "utils/console_logging.py").write_bytes(
         (Path(__file__).resolve().parents[1] / "utils/console_logging.py").read_bytes())
     # Explicit local packages prevent collisions with OLCO packages of the same name.

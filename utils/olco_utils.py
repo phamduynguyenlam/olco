@@ -33,6 +33,12 @@ def policy_metadata(policy,config):
                     'ppo_ratio_reference':'generation', 'ppo_kl_reference':config.kl_reference,
                     'effective_reward':'rank', 'effective_baseline':'none',
                     'cross_training_unbiased_importance_sampling':False,
+                    **({'surrogate':f'soft context-weighted cross-training; pairwise old-{config.kl_reference}||live-training KL',
+                        'ot_eps':config.ot_eps,'ot_max_iters':config.ot_max_iters,
+                        'soft_coupling_chunk_size':config.soft_coupling_chunk_size,
+                        'coupling_mass_convention':'Gamma marginals 1/B; alpha row sums 1',
+                        'soft_live_pairs_per_epoch':'B*B; no extra objective evaluations'}
+                       if config.latent_pairing=='sinkhorn-soft' else {}),
                     **({'lookahead_score_type':'biased-in-sample-SNIS-bestof2',
                         'lookahead_proposal_snapshot':'population-start-behavior',
                         'lookahead_evaluator':'live-policy-to-full-virtual-Adam-policy',
