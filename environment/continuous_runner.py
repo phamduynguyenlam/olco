@@ -6,6 +6,7 @@ from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
 from utils.olco_utils import policy_metadata
 from utils.continuous_lookahead import LOOKAHEAD_FIELDS
 from utils.soft_coupling import SOFT_FIELDS
+from utils.latent_specialization import MI_FIELDS
 from utils.run_naming import run_start_time
 from utils.console_logging import config_log_values,train_log_values,done_log_values
 from utils.logging_utils import (EvaluationCounter,CSVLogger,output_directory,seed_all,
@@ -34,6 +35,8 @@ def train_continuous(config):
         'budget_convention':'one evaluation per attempted solution; no objective calls for bank scoring'}
     write_json(out/'config.json',run_config,text_copy=True)
     fields = [*counter.state(),*METRICS]
+    if config.mi_coef>0:
+        fields.extend(MI_FIELDS)
     if config.latent_pairing=='lookahead':
         fields.extend(LOOKAHEAD_FIELDS)
     if config.latent_pairing=='sinkhorn-soft':

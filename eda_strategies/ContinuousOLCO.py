@@ -11,6 +11,7 @@ from utils.continuous_pairing import hungarian_assignment,hungarian_cost_assignm
 from utils.continuous_alignment import reference_gradient,alignment_matrix
 from utils.continuous_lookahead import select_assignment,LOOKAHEAD_FIELDS
 from utils.soft_coupling import sinkhorn,normalize_plan,SOFT_FIELDS
+from utils.latent_specialization import specialization_bonus
 
 
 def select_latents(ell, batch_size, mode):
@@ -153,6 +154,10 @@ class ContinuousOLCO(Abstract_EDA):
         try:
             _,U_gen,old_actions,old_all,_ = self._rollout
             weights = self.processor.advantages(rewards).detach()
+            mi_diagnostics={}
+            if self.config.mi_coef>0:
+                bonus,mi_diagnostics=specialization_bonus(self._behavior,X,U_gen)
+                weights=(weights+self.config.mi_coef*bonus.to(weights.dtype)).detach()
             if self.config.latent_pairing_cost == 'alignment':
                 reference=reference_gradient(self._behavior,X,U_gen,rewards)
                 self._alignment_context=(weights,old_actions,old_all,reference)
@@ -223,7 +228,7 @@ class ContinuousOLCO(Abstract_EDA):
                     sum(r['outer_gradient_evaluations'] for r in records)]))
             return {'policy_loss':final.loss.item(),**final.diagnostics,'grad_norm':norm.item(),
                     'generator_updates':self.generator_updates,
-                    'population_unique_fraction':len(torch.unique(X,dim=0))/len(X),**extra}
+                    'population_unique_fraction':len(torch.unique(X,dim=0))/len(X),**extra,**mi_diagnostics}
         finally:
             self._rollout = self._behavior = None
             self._generation_orders = None

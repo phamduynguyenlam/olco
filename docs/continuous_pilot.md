@@ -524,6 +524,41 @@ mock-counted objective calls, checkpoints and exact CSV/text schemas. CPU CLI
 smoke covers both bank modes and selectors; temporary outputs are inspected
 then cleaned per AGENTS.md. Research runs are preserved.
 
+# Batch contrastive MI specialization (fixed order only)
+
+`--mi-coef 0.1 --cross-training none --permutation-mode fixed` adds specialization
+while training on the exact generation latent. Using the B generation latents
+as a finite comparison bank, compute from the frozen population-start policy
+`ell[i,j] = log q_old(X[i] | U_gen[j])`, summing all bit log-probabilities first.
+Then `b[i] = ell[i,i] - logsumexp(ell[i,:]) + log(B)` and train with weights
+`signed_fitness_rank[i] + mi_coef*b[i]`. Fitness is ranked **before** adding MI;
+bonus is neither clamped, centered nor divided by its batch standard deviation.
+The unchanged unclipped per-bit RL-EDA surrogate uses these detached weights,
+the original generation denominator and the existing KL regularizer. Bonus is
+scored once and reused for every epoch, including the final loss measurement.
+
+This is a batch contrastive MI bonus, not exact MI of a continuous Gaussian
+latent and not a guarantee that every update increases MI. It has `b[i] <= log(B)`
+and can be negative; B=1 gives zero. The bank is always the actual population,
+independent of `--latent-candidates`. No new oracle calls or rollout RNG draws
+are made. The likelihood matrix adds B*B teacher-forced pairs per population,
+not per optimizer epoch. MI is disabled at the unchanged default `--mi-coef 0`.
+Positive MI currently rejects cross-training and random generation order.
+
+CSV, CONFIG/TRAIN terminal mirrors, metadata and run names distinguish MI runs.
+Metrics include `mi_bonus_mean`, `mi_bonus_std`, `mi_bank_size`, and sampled
+conditional/mixture entropy per bit. These entropy values are Monte Carlo
+estimates from the current population. Rising MI with falling conditional
+entropy may represent increasingly deterministic conditional policies; monitor
+raw fitness and population uniqueness as well. Old checkpoints missing mi_coef
+load with zero and retain parameter shapes.
+
+Pilot from repo root (change only `--mi-coef 0` for the matched baseline):
+
+```powershell
+python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --cross-training none --permutation-mode fixed --mi-coef 0.1 --ppo-epochs 50 --ppo-kl-coef 1 --probability-floor 0 --device cuda:0 --log-every 1 --seed 0
+```
+
 # Hybrid permutation + Gaussian pilot
 
 `--permutation-mode independent --cross-training prior --latent-pairing random`

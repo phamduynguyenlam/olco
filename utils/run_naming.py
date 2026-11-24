@@ -73,6 +73,9 @@ def run_directory_name(config, started_at=None):
             mode='prior' if config.resolved_cross_training=='prior' else 'lowpop'
             ref='t' if config.kl_reference=='training' else 'g'
             algorithm=f'olco-sinkhorn-soft-{config.latent_pairing_cost}-d{config.latent_dim}-{mode}-kl{ref}-eps{config.ot_eps:g}-it{config.ot_max_iters}-c{config.soft_coupling_chunk_size}-pf{config.probability_floor:g}'
+        if config.mi_coef>0:
+            ref='t' if config.kl_reference=='training' else 'g'
+            algorithm=f'olco-mi{config.mi_coef:g}-d{config.latent_dim}-kl{ref}-pf{config.probability_floor:g}'
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     raise ValueError('Run naming supports continuous-ar only')

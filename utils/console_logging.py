@@ -20,6 +20,7 @@ def config_log_values(config,out):
     for key in ('latent_dim','latent_candidates','latent_refresh_every','ppo_epochs'):
         if key in config:values[key]=config[key]
     if 'ppo_kl_coef' in config:values['kl_coef']=config['ppo_kl_coef']
+    if config.get('mi_coef',0)>0:values['mi_coef']=config['mi_coef']
     if config.get('policy_arch')=='continuous-ar':
         values.update(probability_floor=config.get('probability_floor',0.),
             latent_pairing=config.get('latent_pairing','random'),latent_pairing_cost=config.get('latent_pairing_cost','logprob'))
@@ -43,6 +44,7 @@ def train_log_values(row,gate_name=None):
     values={key:row[key] for key in fields if key in row}
     values.update({k:v for k,v in row.items() if k.startswith('lookahead_')})
     values.update({k:v for k,v in row.items() if k.startswith(('pairing_','alpha_'))})
+    values.update({k:v for k,v in row.items() if k.startswith('mi_')})
     return values
 
 

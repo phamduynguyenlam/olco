@@ -66,6 +66,8 @@ def method(config):
     kl=config.get('kl_reference',config.get('ppo_kl_reference','generation'))
     label=f"{cross}/{pairing}/{cost}/kl={kl}/floor={config.get('probability_floor',0):g}"
     label+=f"/M={config.get('latent_candidates',40)}/refresh={config.get('latent_refresh_every',5)}"
+    if config.get('mi_coef',0)>0:
+        label+=f"/mi={config['mi_coef']:g}"
     if config.get('permutation_mode','fixed')!='fixed':
         label+=f"/permutation={config['permutation_mode']}"
     if pairing=='sinkhorn-soft':

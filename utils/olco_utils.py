@@ -32,6 +32,12 @@ def policy_metadata(policy,config):
                     'surrogate':f'unclipped per-bit RL-EDA ratio + old-{config.kl_reference}||live-training Bernoulli KL',
                     'ppo_ratio_reference':'generation', 'ppo_kl_reference':config.kl_reference,
                     'effective_reward':'rank', 'effective_baseline':'none',
+                    **({'mi_coef':config.mi_coef,'effective_reward':'signed-fitness-rank + mi_coef*batch-contrastive-MI',
+                        'mi_bonus_reference':'population-start policy; generation latent bank; frozen across epochs',
+                        'mi_bonus_units':'joint-log-probability nats; no centering/clamping/std normalization',
+                        'mi_entropy_convention':'population Monte Carlo estimates; not exact continuous MI',
+                        'surrogate':f'unclipped per-bit RL-EDA ratio with rank+MI weights + old-{config.kl_reference}||live-training KL'}
+                       if config.mi_coef>0 else {}),
                     'cross_training_unbiased_importance_sampling':False,
                     **({'surrogate':f'soft context-weighted cross-training; pairwise old-{config.kl_reference}||live-training KL',
                         'ot_eps':config.ot_eps,'ot_max_iters':config.ot_max_iters,

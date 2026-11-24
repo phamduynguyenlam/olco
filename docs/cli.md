@@ -11,6 +11,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --problem qubo or nk; --n; --epistasis | Binary benchmark; QUBO type / NK K |
 | --instance-source; --instance; --instance-path; --instance-seed | Existing benchmark loaders |
 | --latent-dim 16 | One fixed-prior Gaussian vector per solution |
+| --mi-coef 0 | Optional batch contrastive MI weight, added after fitness rank; requires cross-training none and fixed order |
 | --permutation-mode fixed/independent | Natural order (default), or fresh uniform generation/training permutations; independent requires prior/random and refreshes training orders every epoch |
 | --cross-training auto/none/prior/low-pop-likelihood | Auto resolves to none |
 | --latent-candidates 40; --latent-refresh-every 5 | Training bank size and refresh epochs |

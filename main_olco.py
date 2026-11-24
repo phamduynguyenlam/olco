@@ -18,6 +18,7 @@ class Config:
     adam_state: str = "reset"
     cross_training: str = "auto"
     latent_dim: int = 16
+    mi_coef: float = 0.0
     permutation_mode: str = "fixed"
     latent_candidates: int = 40
     latent_refresh_every: int = 5
@@ -67,6 +68,13 @@ class Config:
                 raise ValueError(f'{name} must be one of {options}')
         if self.cache:
             raise ValueError('Continuous training requires cache=False: evaluate each generated solution once')
+        if not math.isfinite(self.mi_coef) or self.mi_coef<0:
+            raise ValueError('mi-coef must be finite and nonnegative')
+        if self.mi_coef>0:
+            if self.resolved_cross_training!='none':
+                raise ValueError('Specialization v1 requires --cross-training none')
+            if self.permutation_mode!='fixed':
+                raise ValueError('Specialization v1 requires --permutation-mode fixed')
         if self.permutation_mode=='independent' and (self.resolved_cross_training!='prior' or
                 self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'):
             raise ValueError('Independent permutation pilot requires --cross-training prior and random pairing with logprob cost (no filtering/OT)')
@@ -113,6 +121,7 @@ class Config:
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
+ 'mi_coef': 'Batch contrastive MI bonus added AFTER signed fitness rank; v1 requires none/fixed; 0 disables',
  'ot_eps': 'Soft Sinkhorn entropic temperature in the units of the selected cost',
  'ot_max_iters': 'Soft Sinkhorn iterations; residual tolerance 1e-6, failure raises an error',
  'soft_coupling_chunk_size': 'Soft bank columns per backward chunk; one optimizer step per epoch',
