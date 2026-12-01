@@ -5,8 +5,8 @@ import math
 import torch
 from .Abstract_EDA import Abstract_EDA
 from utils.olco_utils import make_policy
-from utils.rewards import RewardProcessor
-from utils.estimators import ContinuousRLEDAEstimator
+from utils.rewards import HistoricalFitness,RewardProcessor
+from utils.estimators import ContinuousJointRatioEstimator,ContinuousRLEDAEstimator,clip_joint_grad_norm
 from utils.continuous_pairing import hungarian_assignment,hungarian_cost_assignment,pairing_diagnostics
 from utils.continuous_alignment import reference_gradient,alignment_matrix
 from utils.continuous_lookahead import select_assignment,LOOKAHEAD_FIELDS
@@ -31,10 +31,15 @@ class ContinuousOLCO(Abstract_EDA):
         self.config,self.device = config,device
         self.policy = make_policy(config,alphabet_size,device)
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
-        self.processor = RewardProcessor(reward='rank')
-        self.estimator = ContinuousRLEDAEstimator()
+        if config.objective=='joint-ratio':
+            self.processor = HistoricalFitness()
+            self.estimator = ContinuousJointRatioEstimator()
+        else:
+            self.processor = RewardProcessor(reward=config.resolved_reward)
+            self.estimator = ContinuousRLEDAEstimator()
         self.generator_updates = self.population = 0
         self._rollout = self._behavior = None
+        self._old_joint_logp_gen = None
         self._generation_orders = None
         self._soft_context = None
         self.latent_records = []
@@ -57,6 +62,8 @@ class ContinuousOLCO(Abstract_EDA):
         with torch.no_grad():
             old_all = self._behavior.action_logits(X,U,**sample_kwargs).log_softmax(-1).detach()
             old_actions = old_all.gather(-1,X.unsqueeze(-1)).squeeze(-1).detach()
+            if self.config.objective=='joint-ratio':
+                self._old_joint_logp_gen = old_actions.sum(-1,dtype=torch.float64)
         self._rollout = (X,U,old_actions,old_all,rollout_logs)
         return X
 
@@ -148,10 +155,37 @@ class ContinuousOLCO(Abstract_EDA):
             **diagnostics})
         return selected_bank[assignment]
 
+    def _update_joint_ratio(self, X, rewards):
+        config = self.config
+        utility, utility_stats = self.processor.utility(rewards)
+        self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
+        self.latent_records = []
+        for epoch in range(config.ppo_epochs):
+            if epoch % config.latent_refresh_every == 0:
+                # Training rows are iid draws from the same prior as generation.
+                Z = torch.randn(len(X),config.latent_dim,generator=self.rng(1,epoch)).to(X.device)
+                with torch.no_grad():
+                    old_train = self._behavior.log_prob(X,Z)
+            self.optimizer.zero_grad(set_to_none=True)
+            result = self.estimator.estimate(self.policy,X,Z,utility,self._old_joint_logp_gen,old_train,config.ppo_kl_coef)
+            result.loss.backward()
+            norm = clip_joint_grad_norm(self.policy.parameters(),config.grad_clip)
+            self.optimizer.step()
+            self.generator_updates += 1
+        with torch.no_grad():
+            final = self.estimator.estimate(self.policy,X,Z,utility,self._old_joint_logp_gen,old_train,config.ppo_kl_coef)
+        self.processor.observe(rewards)
+        self.population += 1
+        return {'policy_loss':final.loss.item(),**final.diagnostics,**utility_stats,
+                'grad_norm':norm.item(),'generator_updates':self.generator_updates,
+                'population_unique_fraction':len(torch.unique(X,dim=0))/len(X)}
+
     def updateDistribution(self, X, rewards):
         if self._rollout is None or X is not self._rollout[0]:
             raise ValueError('Update requires the freshly sampled population')
         try:
+            if self.config.objective=='joint-ratio':
+                return self._update_joint_ratio(X,rewards)
             _,U_gen,old_actions,old_all,_ = self._rollout
             weights = self.processor.advantages(rewards).detach()
             mi_diagnostics={}
@@ -231,6 +265,7 @@ class ContinuousOLCO(Abstract_EDA):
                     'population_unique_fraction':len(torch.unique(X,dim=0))/len(X),**extra,**mi_diagnostics}
         finally:
             self._rollout = self._behavior = None
+            self._old_joint_logp_gen = None
             self._generation_orders = None
             self._soft_context = None
             self._alignment_context = None

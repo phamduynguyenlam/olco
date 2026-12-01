@@ -83,6 +83,11 @@ class ContinuousARPolicy(nn.Module):
             prefix.scatter_(1,variables[:,None],True)
         return (X,torch.stack(logs,1) if orders is None else ordered_logs) if return_action_log_probs else X
 
+    def log_prob(self, X, Z):
+        """Paired joint log-likelihoods, indexed by solution row."""
+        logs = self.action_logits(X,Z).log_softmax(-1)
+        return logs.gather(-1,X.long().unsqueeze(-1)).squeeze(-1).sum(-1,dtype=torch.float64)
+
     def log_prob_matrix(self, X, U_bank):
         """Joint solution log probabilities [B,M], summed over bits."""
         B, M = len(X),len(U_bank)

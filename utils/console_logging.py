@@ -10,6 +10,8 @@ def config_log_values(config,out):
     values={'problem':config['problem'],'instance':config.get('instance_id',config.get('instance'))}
     for key in ('optimizer','adam_state','cross_training'):
         if key in config:values[key]=config[key]
+    for key in ('objective_id','ratio_scope','kl_direction','utility'):
+        if key in config:values[key]=config[key]
     for source,target in [('ppo_ratio_reference','ratio_reference'),('ppo_kl_reference','kl_reference')]:
         if source in config:values[target]=config[source]
     if 'reward' in config:
@@ -17,13 +19,17 @@ def config_log_values(config,out):
     if 'policy_arch' in config:values['policy_arch']=config['policy_arch']
     if config.get('permutation_mode')=='independent':
         values.update(permutation_mode='independent',training_permutation_refresh_every=1)
-    for key in ('latent_dim','latent_candidates','latent_refresh_every','ppo_epochs'):
+    joint = config.get('objective')=='joint-ratio'
+    for key in (('latent_dim','latent_refresh_every','ppo_epochs') if joint else
+                ('latent_dim','latent_candidates','latent_refresh_every','ppo_epochs')):
         if key in config:values[key]=config[key]
     if 'ppo_kl_coef' in config:values['kl_coef']=config['ppo_kl_coef']
     if config.get('mi_coef',0)>0:values['mi_coef']=config['mi_coef']
     if config.get('policy_arch')=='continuous-ar':
-        values.update(probability_floor=config.get('probability_floor',0.),
-            latent_pairing=config.get('latent_pairing','random'),latent_pairing_cost=config.get('latent_pairing_cost','logprob'))
+        values['probability_floor']=config.get('probability_floor',0.)
+        if not joint:
+            values.update(latent_pairing=config.get('latent_pairing','random'),
+                          latent_pairing_cost=config.get('latent_pairing_cost','logprob'))
     if config.get('latent_pairing')=='lookahead':
         for key in ('lookahead_selector','lookahead_candidates','lookahead_steps','lookahead_bestof','lookahead_ess_ratio','lookahead_max_probe_kl'):
             values[key]=config[key]
@@ -45,6 +51,7 @@ def train_log_values(row,gate_name=None):
     values.update({k:v for k,v in row.items() if k.startswith('lookahead_')})
     values.update({k:v for k,v in row.items() if k.startswith(('pairing_','alpha_'))})
     values.update({k:v for k,v in row.items() if k.startswith('mi_')})
+    values.update({k:v for k,v in row.items() if k.startswith(('ratio_','log_ratio_','utility_')) or k=='estimated_reverse_kl'})
     return values
 
 

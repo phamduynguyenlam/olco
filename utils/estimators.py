@@ -10,6 +10,61 @@ class GradientResult:
     diagnostics: dict = field(default_factory=dict)
 
 
+JOINT_RATIO_FIELDS = (
+    'ratio_mean', 'ratio_max', 'ratio_ess', 'log_ratio_min', 'log_ratio_max', 'estimated_reverse_kl',
+)
+
+
+@torch.no_grad()
+def clip_joint_grad_norm(parameters, max_norm):
+    """Measure the gradient norm in float64 before applying the configured cap."""
+    gradients = [parameter.grad for parameter in parameters if parameter.grad is not None]
+    norm = torch.linalg.vector_norm(torch.stack([
+        torch.linalg.vector_norm(grad,dtype=torch.float64) for grad in gradients
+    ]))
+    if not torch.isfinite(norm):
+        raise FloatingPointError('Nonfinite joint-ratio gradients; reduce the learning rate')
+    if max_norm>0:
+        scale = (max_norm / (norm + 1e-6)).clamp(max=1.)
+        for grad in gradients:
+            grad.mul_(scale)
+    return norm
+
+
+class ContinuousJointRatioEstimator:
+    """Importance-weighted joint reward and training-context reverse KL."""
+
+    def estimate(self, policy, X, U_train, utility, old_gen, old_train, kl_coef):
+        live = policy.log_prob(X,U_train)
+        old_gen, old_train = old_gen.detach(), old_train.detach()
+        log_ratio = live - old_gen
+        delta = live - old_train
+        ratio = log_ratio.exp()
+
+        # R*k(delta) is stable near zero with expm1. For negative tails,
+        # factor out exp(old_train-old_gen) to avoid 0 * inf.
+        near = delta >= -1
+        local_delta = delta[near]
+        penalty = torch.empty_like(ratio)
+        penalty[near] = ratio[near] * (local_delta + torch.expm1(-local_delta))
+        tail = delta[~near]
+        penalty[~near] = (old_train[~near] - old_gen[~near]).exp() * (1 + (tail-1)*tail.exp())
+        kl = penalty.mean()
+        reward = (ratio * utility.detach()).mean()
+        loss = -reward + kl_coef * kl
+        if not torch.isfinite(loss) or not torch.isfinite(log_ratio).all():
+            raise FloatingPointError('Nonfinite joint-ratio loss; inspect likelihood ratios and learning rate')
+        with torch.no_grad():
+            ess = log_ratio.softmax(0).square().sum().reciprocal()
+            diagnostics = {
+                'ratio_mean': ratio.mean().item(), 'ratio_max': ratio.max().item(),
+                'ratio_ess': ess.item(), 'log_ratio_min': log_ratio.min().item(),
+                'log_ratio_max': log_ratio.max().item(), 'estimated_reverse_kl': kl.item(),
+                'kl': kl.item(), 'kl_penalty': (kl_coef * kl).item(),
+            }
+        return GradientResult(loss, diagnostics)
+
+
 class ContinuousRLEDAEstimator:
     """Unclipped generation-denominator ratios and an independently cached KL reference."""
     def estimate(self, policy, X, U_train, weights, old_actions, kl_reference, config, train_orders=None):

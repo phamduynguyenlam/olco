@@ -1,5 +1,45 @@
 """Detached utilities and a baseline depending exclusively on earlier batches."""
 import torch
+import math
+
+
+HISTORICAL_UTILITY_FIELDS = (
+    'utility_history_count', 'utility_baseline', 'utility_scale', 'utility_mean', 'utility_std',
+)
+
+
+class HistoricalFitness:
+    """Running raw fitness moments with current-population statistics held out."""
+
+    def __init__(self):
+        self.count = 0
+        self.mean = 0.
+        self.m2 = 0.
+
+    def utility(self, rewards):
+        values = rewards.detach().double()
+        scale = max(1., math.sqrt(self.m2 / self.count)) if self.count else 1.
+        utility = (values - self.mean) / scale
+        return utility, {
+            'utility_history_count': self.count,
+            'utility_baseline': self.mean,
+            'utility_scale': scale,
+            'utility_mean': utility.mean().item(),
+            'utility_std': utility.std(unbiased=False).item(),
+        }
+
+    def observe(self, rewards):
+        values = rewards.detach().double()
+        var, mean = torch.var_mean(values, unbiased=False)
+        size = values.numel()
+        total = self.count + size
+        delta = mean.item() - self.mean
+        self.m2 += var.item() * size + delta**2 * self.count * size / total
+        self.mean += delta * size / total
+        self.count = total
+
+    def state_dict(self):
+        return {'count': self.count, 'mean': self.mean, 'm2': self.m2}
 
 
 class RewardProcessor:

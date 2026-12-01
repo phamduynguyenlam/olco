@@ -3,6 +3,11 @@ import argparse
 from dataclasses import asdict,dataclass,fields
 import math
 
+OBJECTIVE_IDS = {
+    'rl-eda': 'rl-eda-per-bit-v1',
+    'joint-ratio': 'joint-ratio-reverse-kl-v1',
+}
+
 
 @dataclass
 class Config:
@@ -15,6 +20,7 @@ class Config:
     instance_path: str | None = None
     instance_seed: int = 123
     optimizer: str = "rl-eda"
+    objective: str = "rl-eda"
     adam_state: str = "reset"
     cross_training: str = "auto"
     latent_dim: int = 16
@@ -45,7 +51,7 @@ class Config:
     budget: int = 1024
     batch_size: int = 32
     lr: float = .001
-    reward: str = "rank"
+    reward: str = "auto"
     grad_clip: float = 10.0
     seed: int = 0
     device: str = "auto"
@@ -58,7 +64,8 @@ class Config:
     def validate(self):
         choices = {'mode':('train',), 'problem':('qubo','nk'),
             'instance_source':('generated','file','rl-eda'), 'optimizer':('rl-eda',),
-            'adam_state':('reset',), 'policy_arch':('continuous-ar',), 'reward':('rank',),
+            'adam_state':('reset',), 'policy_arch':('continuous-ar',),
+            'objective':tuple(OBJECTIVE_IDS), 'reward':('auto','rank','raw'),
             'permutation_mode':('fixed','independent'),
             'cross_training':('auto','none','prior','low-pop-likelihood'),
             'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
@@ -68,6 +75,15 @@ class Config:
                 raise ValueError(f'{name} must be one of {options}')
         if self.cache:
             raise ValueError('Continuous training requires cache=False: evaluate each generated solution once')
+        if self.objective=='joint-ratio':
+            if self.resolved_reward!='raw':
+                raise ValueError('joint-ratio requires --reward raw (or auto)')
+            if self.permutation_mode!='fixed' or self.resolved_cross_training!='prior':
+                raise ValueError('joint-ratio requires fixed order and independent prior training latents')
+            if self.latent_pairing!='random' or self.latent_pairing_cost!='logprob' or self.mi_coef!=0:
+                raise ValueError('joint-ratio uses direct Gaussian draws; leave pairing, pairing cost and MI at their defaults')
+        elif self.resolved_reward!='rank':
+            raise ValueError('The rl-eda objective requires --reward rank (or auto)')
         if not math.isfinite(self.mi_coef) or self.mi_coef<0:
             raise ValueError('mi-coef must be finite and nonnegative')
         if self.mi_coef>0:
@@ -100,7 +116,7 @@ class Config:
             raise ValueError('lookahead-ess-ratio must be in (0,1]')
         if not math.isfinite(self.probability_floor) or not 0<=self.probability_floor<.5:
             raise ValueError('probability-floor must be finite and in [0,0.5)')
-        if self.resolved_cross_training!='none' and self.latent_candidates<min(self.batch_size,self.budget):
+        if self.objective=='rl-eda' and self.resolved_cross_training!='none' and self.latent_candidates<min(self.batch_size,self.budget):
             raise ValueError('latent-candidates must cover the largest actual population')
         if not 0<=self.seed<2**32:
             raise ValueError('seed must lie in [0,2**32)')
@@ -114,13 +130,23 @@ class Config:
 
     @property
     def resolved_cross_training(self):
-        return 'none' if self.cross_training=='auto' else self.cross_training
+        if self.cross_training!='auto':
+            return self.cross_training
+        return 'prior' if self.objective=='joint-ratio' else 'none'
+
+    @property
+    def resolved_reward(self):
+        if self.reward!='auto':
+            return self.reward
+        return 'raw' if self.objective=='joint-ratio' else 'rank'
 
     def to_dict(self):
-        return {**asdict(self),'cross_training':self.resolved_cross_training}
+        return {**asdict(self),'cross_training':self.resolved_cross_training,'reward':self.resolved_reward,
+                'kl_reference':'training' if self.objective=='joint-ratio' else self.kl_reference}
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
+ 'objective': 'rl-eda (per-bit ratio) or joint-ratio (whole-solution ratio and reverse KL)',
  'mi_coef': 'Batch contrastive MI bonus added AFTER signed fitness rank; v1 requires none/fixed; 0 disables',
  'ot_eps': 'Soft Sinkhorn entropic temperature in the units of the selected cost',
  'ot_max_iters': 'Soft Sinkhorn iterations; residual tolerance 1e-6, failure raises an error',
@@ -144,7 +170,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
                       'sampling/scoring/training; 0 disables; RL-EDA-style experiment: 0.001',
  'latent_candidates': 'continuous-ar training bank candidates (>= batch-size for bank modes)',
  'grad_clip': 'Gradient norm cap for each optimizer; 0 disables',
- 'optimizer': 'rl-eda: full-batch unclipped bit-ratio surrogate',
+ 'optimizer': 'Legacy CLI selector; both objectives use full-batch Adam',
  'budget': 'Attempted queries including duplicate samples and cache hits',
  'latent_refresh_every': 'continuous-ar training latent refresh interval in Adam epochs',
  'adam_state': 'reset once per population (only supported mode)',
@@ -153,10 +179,9 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'latent_pairing': 'continuous-ar assignment: random, hungarian, sinkhorn-soft, or finite-step lookahead (alignment '
                    'proposals); optimized matchers require prior/filter',
  'save_every': 'Checkpoint interval in populations',
- 'ppo_kl_coef': 'Bernoulli old||live KL coefficient, with reference selected by kl-reference',
+ 'ppo_kl_coef': 'KL coefficient: conditional old||live for rl-eda; joint live||old at training latent for joint-ratio',
  'epistasis': 'NK epistasis K; RL-EDA QUBO type t',
- 'cross_training': 'auto/none: generation latent; prior: fresh Gaussian bank; low-pop-likelihood: filtered '
-                   'Gaussian bank',
+ 'cross_training': 'auto: none for rl-eda, prior for joint-ratio; prior draws Gaussian training latents',
  'lookahead_steps': 'Virtual full-policy Adam horizon H; does not count as real generator updates',
  'lookahead_selector': 'nonlinear proxy or linear control; same proposals/virtual Adam updates/gates',
  'cache': 'Unsupported for continuous training; every generated solution counts as one evaluation',
@@ -166,11 +191,10 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
         'rejected',
  'lr': 'Generator Adam learning rate',
  'lookahead_bestof': 'In-sample SNIS expected best-of-K proxy; v1 requires K=2',
- 'kl_reference': 'continuous-ar KL reference: frozen generation latent (default) or frozen policy at the '
-                 'current training latent; ratio denominator always generation',
+ 'kl_reference': 'rl-eda KL reference: generation or training; joint-ratio always uses training',
  'threads': 'PyTorch CPU thread count',
  'log_every': 'Terminal and metrics.txt interval in populations; CSV always logs every population',
- 'reward': 'RL-EDA signed rank weights (only supported training reward)',
+ 'reward': 'auto selects signed rank for rl-eda or raw fitness standardized using prior populations for joint-ratio',
  'instance_source': 'generated, file, or rl-eda',
  'instance_path': 'Local instance file/directory; rl-eda QUBO defaults to instances/QUBO',
  'seed': 'Initialization and sampling seed',

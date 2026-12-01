@@ -69,6 +69,8 @@ def test_old_continuous_checkpoint_migrates_only_known_removed_fields(tmp_path):
     train(c)
     old=tmp_path/'run/checkpoint.pt'
     payload=torch.load(old,weights_only=False)
+    payload.pop('objective_id')
+    payload['config'].pop('objective')
     payload['config'].update(policy_mode='hybrid',graph_mode='fixed',gamma_mode='learned',
         baseline='ema',utility='raw',reward='raw',ppo_minibatch_size=32,ppo_reduction='mean',checkpoint=None)
     legacy=tmp_path/'legacy-continuous.pt';torch.save(payload,legacy)

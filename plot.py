@@ -7,6 +7,7 @@ import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from main_olco import OBJECTIVE_IDS
 
 
 def bootstrap_interval(values, instances, seeds, samples=1000, confidence=.95):
@@ -45,7 +46,10 @@ def read_runs(inputs):
             legacy += 1
             continue
         config.setdefault('policy_arch','continuous-ar')
-        config['reward']='rank'  # historical continuous configs could say raw; effective training was always rank
+        config.setdefault('objective','rl-eda')
+        if config['objective']=='rl-eda' and 'objective_id' not in config and config.get('reward') in (None,'raw'):
+            config['reward']='rank'
+        config.setdefault('objective_id',OBJECTIVE_IDS.get(config['objective'],config['objective']))
         if not (path.parent/'metrics.csv').is_file():
             continue
         frame = pd.read_csv(path.parent/'metrics.csv')
@@ -60,6 +64,9 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('objective')=='joint-ratio':
+        return (f"joint-ratio/{config['reward']}/prior/reverse-KL={config['ppo_kl_coef']:g}"
+                f"/refresh={config['latent_refresh_every']}/floor={config['probability_floor']:g}")
     cross=config.get('cross_training','none')
     pairing=config.get('latent_pairing','random')
     cost=config.get('latent_pairing_cost','logprob')
@@ -80,8 +87,9 @@ def method(config):
 
 def problem_group(config):
     keys=('problem','n','epistasis','instance_source','instance_seed','budget','batch_size','lr','grad_clip',
-          'ppo_epochs','ppo_kl_coef','latent_dim','hidden','layers','embedding_dim','reward','adam_state')
-    defaults={'reward':'rank','adam_state':'reset','ppo_kl_coef':1.,'latent_dim':4}
+          'ppo_epochs','ppo_kl_coef','latent_dim','hidden','layers','embedding_dim','reward','adam_state','objective_id')
+    defaults={'reward':'rank','adam_state':'reset','ppo_kl_coef':1.,'latent_dim':4,
+              'objective_id':OBJECTIVE_IDS['rl-eda']}
     return json.dumps([(k,config.get(k,defaults.get(k))) for k in keys],sort_keys=True)
 
 

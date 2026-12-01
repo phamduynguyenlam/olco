@@ -41,7 +41,7 @@ RETIRED_ARCHITECTURES={'dag-residual-v1','dag-pervar-legacy-v2','dag-pervar-dens
 
 
 def load_checkpoint(path,device='cpu'):
-    from main_olco import Config
+    from main_olco import Config,OBJECTIVE_IDS
     try:
         payload=load_checkpoint_data(path,device)
     except (AttributeError,ImportError) as error:
@@ -61,7 +61,11 @@ def load_checkpoint(path,device='cpu'):
     # Original continuous training always used rank, even if config said raw.
     for name in RETIRED_CONFIG_FIELDS:
         saved.pop(name,None)
-    if saved.get('reward') in (None,'raw'):
+    objective = saved.get('objective','rl-eda')
+    objective_id = payload.get('objective_id')
+    if objective_id is not None and objective_id!=OBJECTIVE_IDS.get(objective):
+        raise ValueError('Checkpoint objective_id does not match its training objective')
+    if objective=='rl-eda' and objective_id is None and saved.get('reward') in (None,'raw'):
         saved['reward']='rank'
     unknown=set(saved)-set(Config.__dataclass_fields__)
     if unknown:

@@ -44,7 +44,7 @@ def test_raw_keeps_previous_ema_pipeline():
 
 
 def test_reward_cli_and_validation():
-    assert parser().parse_args([]).reward=='rank'
+    assert Config(**vars(parser().parse_args([]))).resolved_reward=='rank'
     with pytest.raises(ValueError,match='reward'):Config(reward='raw').validate()
     with pytest.raises(ValueError,match='reward'):Config(reward='invalid').validate()
 

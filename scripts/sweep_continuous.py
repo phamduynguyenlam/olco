@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from main_olco import Config,parser as training_parser
+from main_olco import Config,OBJECTIVE_IDS,parser as training_parser
 
 
 def main():
@@ -13,16 +13,18 @@ def main():
     cli.description=__doc__
     cli.add_argument('--instances',nargs='+')
     cli.add_argument('--seeds',nargs='+',type=int)
+    cli.add_argument('--objectives',nargs='+',choices=OBJECTIVE_IDS)
     cli.add_argument('--cross-training-modes',nargs='+',choices=['none','prior','low-pop-likelihood'])
     cli.add_argument('--latent-pairings',nargs='+',choices=['random','hungarian','lookahead'])
     cli.add_argument('--dry-run',action='store_true')
     values=vars(cli.parse_args())
     instances=values.pop('instances');seeds=values.pop('seeds')
+    objectives=values.pop('objectives')
     modes=values.pop('cross_training_modes');pairings=values.pop('latent_pairings')
     dry=values.pop('dry_run');base=Config(**values)
-    children=[replace(base,instance=i,seed=s,cross_training=m,latent_pairing=p).validate()
-              for i,s,m,p in product(instances or [base.instance],seeds or [base.seed],
-                                     modes or [base.resolved_cross_training],pairings or [base.latent_pairing])]
+    children=[replace(base,instance=i,seed=s,objective=o,cross_training=m,latent_pairing=p).validate()
+              for i,s,o,m,p in product(instances or [base.instance],seeds or [base.seed],
+                 objectives or [base.objective],modes or [base.cross_training],pairings or [base.latent_pairing])]
     if base.out and len(children)>1:
         cli.error('Omit --out for multi-run sweeps: children use automatic names at their actual start time')
     for child in children:

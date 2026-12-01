@@ -7,6 +7,8 @@ from utils.olco_utils import policy_metadata
 from utils.continuous_lookahead import LOOKAHEAD_FIELDS
 from utils.soft_coupling import SOFT_FIELDS
 from utils.latent_specialization import MI_FIELDS
+from utils.estimators import JOINT_RATIO_FIELDS
+from utils.rewards import HISTORICAL_UTILITY_FIELDS
 from utils.run_naming import run_start_time
 from utils.console_logging import config_log_values,train_log_values,done_log_values
 from utils.logging_utils import (EvaluationCounter,CSVLogger,output_directory,seed_all,
@@ -28,13 +30,16 @@ def train_continuous(config):
     out = output_directory(config,started_at)
     metadata = {**policy_metadata(policy,config),'started_at':started_at.isoformat(),'time_zone':'Asia/Saigon'}
     architecture = metadata['architecture_id']
-    run_config = {**config.to_dict(),**metadata,'architecture':architecture,'reward':'rank',
+    joint = config.objective=='joint-ratio'
+    run_config = {**config.to_dict(),**metadata,'architecture':architecture,
         'parameters':policy.parameter_counts(),'resolved_device':str(device),'out':str(out),
         'instance_id':benchmark.instance_id,'instance_metadata':benchmark.instance_metadata,
-        'full_batch_updates':True,'adam_reset':'once per population','effective_baseline':'none',
-        'budget_convention':'one evaluation per attempted solution; no objective calls for bank scoring'}
+        'full_batch_updates':True,'adam_reset':'once per population',
+        'budget_convention':'one evaluation per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
     fields = [*counter.state(),*METRICS]
+    if joint:
+        fields.extend((*JOINT_RATIO_FIELDS,*HISTORICAL_UTILITY_FIELDS))
     if config.mi_coef>0:
         fields.extend(MI_FIELDS)
     if config.latent_pairing=='lookahead':
@@ -53,7 +58,8 @@ def train_continuous(config):
             'benchmark':benchmark,'instance_id':benchmark.instance_id,'instance_metadata':benchmark.instance_metadata,
             'counter':counter,'step':step,'generator_updates':strategy.generator_updates,
             **({'lookahead_virtual_steps_total':strategy.virtual_steps} if config.latent_pairing=='lookahead' else {}),
-            'baseline':strategy.processor.value,'best':best,'best_solution':best_solution,**rng_state()})
+            **({'reward_history':strategy.processor.state_dict()} if joint else {'baseline':strategy.processor.value}),
+            'best':best,'best_solution':best_solution,**rng_state()})
     try:
         while counter.remaining:
             step += 1

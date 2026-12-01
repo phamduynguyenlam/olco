@@ -626,3 +626,32 @@ python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --in
 Continuous hard minimizes cost directly with Hungarian; soft solves entropic OT,
 so this comparison includes epsilon's effect as well as soft loss weighting.
 One-hot unit tests check correctness, not empirical superiority.
+
+# Joint-ratio objective
+
+`--objective joint-ratio` uses fixed variable order. Each training latent is an
+independent Gaussian draw from the generation prior, refreshed every
+`--latent-refresh-every` Adam epochs. This branch uses no latent bank, assignment,
+MI bonus, or virtual optimizer steps. It reuses the continuous-ar-v1 generator.
+
+The loss is `mean(-R * utility + beta * R * (delta + expm1(-delta)))`. Here
+`R = exp(live_train_joint - frozen_gen_joint)` and
+`delta = live_train_joint - frozen_train_joint`. Each joint likelihood sums the
+logs of the observed bit probabilities. The KL term estimates reverse KL at the
+training latent and has zero value and gradient at the frozen snapshot.
+`--ppo-kl-coef` sets beta. This estimator uses the unnormalized, unclipped
+importance ratio. The final training log reports its mean, maximum, effective
+sample size, log range, and the estimated reverse KL on the latest training draws.
+
+Utility is raw fitness minus the mean of all past evaluations, divided by
+their population standard deviation with a floor of 1. The first population
+uses baseline 0 and scale 1. The history is fixed during all epochs and updated
+afterward, including for a final singleton. Checkpoints record these moments and
+`objective_id=joint-ratio-reverse-kl-v1`. Joint ratios can grow sharply over
+multiple updates on one population. The pilot uses Adam learning rate 0.0001.
+
+Example pilot at 5,000 FE from the repo root:
+
+```powershell
+python run.py --objective joint-ratio --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 5000 --batch-size 10 --latent-dim 16 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1 --lr 0.0001 --device cuda:0 --log-every 1 --seed 0
+```
