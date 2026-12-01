@@ -1,4 +1,4 @@
-"""Strict continuous checkpoint reconstruction with retired config-field migration."""
+"""Strict policy checkpoint reconstruction with retired continuous-field migration."""
 from .logging_utils import load_checkpoint_data
 from .olco_utils import ARCHITECTURES,make_policy,policy_metadata
 
@@ -49,27 +49,29 @@ def load_checkpoint(path,device='cpu'):
     architecture=payload.get('architecture_id',payload.get('architecture'))
     if architecture in RETIRED_ARCHITECTURES:
         raise ValueError('DAG-latent checkpoints are no longer supported; use a historical OLCO revision')
-    if architecture!=ARCHITECTURE:
+    if architecture not in ARCHITECTURES.values():
         raise ValueError(f'Unsupported/legacy checkpoint architecture: {architecture}')
     if 'architecture' in payload and payload['architecture']!=architecture:
         raise ValueError('Checkpoint architecture and architecture_id disagree')
     saved=dict(payload['config'])
-    saved.setdefault('policy_arch','continuous-ar')
-    if saved['policy_arch']!='continuous-ar':
-        raise ValueError('Checkpoint policy_arch does not match continuous-ar architecture')
+    if architecture==ARCHITECTURE:
+        saved.setdefault('policy_arch','continuous-ar')
+        for name in RETIRED_CONFIG_FIELDS:
+            saved.pop(name,None)
+    if ARCHITECTURES.get(saved.get('policy_arch'))!=architecture:
+        raise ValueError('Checkpoint policy_arch does not match its architecture')
     # Only known retired fields are ignored, only after verifying the architecture.
     # Original continuous training always used rank, even if config said raw.
-    for name in RETIRED_CONFIG_FIELDS:
-        saved.pop(name,None)
     objective = saved.get('objective','rl-eda')
     objective_id = payload.get('objective_id')
     if objective_id is not None and objective_id!=OBJECTIVE_IDS.get(objective):
         raise ValueError('Checkpoint objective_id does not match its training objective')
-    if objective=='rl-eda' and objective_id is None and saved.get('reward') in (None,'raw'):
+    if architecture==ARCHITECTURE and objective=='rl-eda' and objective_id is None and saved.get('reward') in (None,'raw'):
         saved['reward']='rank'
     unknown=set(saved)-set(Config.__dataclass_fields__)
     if unknown:
-        raise ValueError(f'Unknown continuous checkpoint config fields: {sorted(unknown)}')
+        label = 'continuous' if architecture==ARCHITECTURE else 'diffusion'
+        raise ValueError(f'Unknown {label} checkpoint config fields: {sorted(unknown)}')
     config=Config(**saved).validate()
     policy=make_policy(config,payload['benchmark'].alphabet_size,device)
     policy.load_state_dict(payload['policy'],strict=True)

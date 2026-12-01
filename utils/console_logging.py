@@ -8,7 +8,8 @@ def format_line(prefix, values):
 
 def config_log_values(config,out):
     values={'problem':config['problem'],'instance':config.get('instance_id',config.get('instance'))}
-    for key in ('optimizer','adam_state','cross_training'):
+    diffusion = config.get('policy_arch')=='masked-diffusion'
+    for key in (('optimizer','adam_state') if diffusion else ('optimizer','adam_state','cross_training')):
         if key in config:values[key]=config[key]
     for key in ('objective_id','ratio_scope','kl_direction','utility'):
         if key in config:values[key]=config[key]
@@ -20,10 +21,18 @@ def config_log_values(config,out):
     if config.get('permutation_mode')=='independent':
         values.update(permutation_mode='independent',training_permutation_refresh_every=1)
     joint = config.get('objective')=='joint-ratio'
-    for key in (('latent_dim','latent_refresh_every','ppo_epochs') if joint else
-                ('latent_dim','latent_candidates','latent_refresh_every','ppo_epochs')):
+    if diffusion:
+        settings = ('diffusion_steps','hidden','layers','attention_heads','ffn_dim',
+                    'trajectory_training','trajectory_refresh_every','utility_scale'
+                    if config['objective']=='diffusion-path-ratio' else 'reward_temperature','ppo_epochs')
+    elif joint:
+        settings = ('latent_dim','latent_refresh_every','ppo_epochs')
+    else:
+        settings = ('latent_dim','latent_candidates','latent_refresh_every','ppo_epochs')
+    for key in settings:
         if key in config:values[key]=config[key]
-    if 'ppo_kl_coef' in config:values['kl_coef']=config['ppo_kl_coef']
+    if 'ppo_kl_coef' in config and config.get('objective')!='diffusion-weighted-elbo':
+        values['kl_coef']=config['ppo_kl_coef']
     if config.get('mi_coef',0)>0:values['mi_coef']=config['mi_coef']
     if config.get('policy_arch')=='continuous-ar':
         values['probability_floor']=config.get('probability_floor',0.)
@@ -52,6 +61,11 @@ def train_log_values(row,gate_name=None):
     values.update({k:v for k,v in row.items() if k.startswith(('pairing_','alpha_'))})
     values.update({k:v for k,v in row.items() if k.startswith('mi_')})
     values.update({k:v for k,v in row.items() if k.startswith(('ratio_','log_ratio_','utility_')) or k=='estimated_reverse_kl'})
+    if row.get('policy_arch')=='masked-diffusion':
+        diffusion = ('unique_solutions','token_entropy','generation_seconds','update_seconds','denoiser_forwards',
+                     'generation_denoiser_forwards','update_denoiser_forwards','generation_active_steps',
+                     'training_active_steps','target_weight_ess')
+        values.update({key:row[key] for key in diffusion if key in row})
     return values
 
 

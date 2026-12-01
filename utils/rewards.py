@@ -16,9 +16,10 @@ class HistoricalFitness:
         self.mean = 0.
         self.m2 = 0.
 
-    def utility(self, rewards):
+    def utility(self, rewards, *, fixed_scale=None):
         values = rewards.detach().double()
-        scale = max(1., math.sqrt(self.m2 / self.count)) if self.count else 1.
+        scale = fixed_scale if fixed_scale is not None else (
+            max(1., math.sqrt(self.m2 / self.count)) if self.count else 1.)
         utility = (values - self.mean) / scale
         return utility, {
             'utility_history_count': self.count,

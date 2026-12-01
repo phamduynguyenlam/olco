@@ -6,7 +6,10 @@ import math
 OBJECTIVE_IDS = {
     'rl-eda': 'rl-eda-per-bit-v1',
     'joint-ratio': 'joint-ratio-reverse-kl-v1',
+    'diffusion-path-ratio': 'diffusion-path-ratio-v1',
+    'diffusion-weighted-elbo': 'diffusion-weighted-elbo-v1',
 }
+DIFFUSION_OBJECTIVES = ('diffusion-path-ratio','diffusion-weighted-elbo')
 
 
 @dataclass
@@ -42,6 +45,13 @@ class Config:
     kl_reference: str = "generation"
     probability_floor: float = 0.0
     policy_arch: str = "continuous-ar"
+    diffusion_steps: int = 16
+    attention_heads: int = 4
+    ffn_dim: int = 128
+    trajectory_training: str = "same"
+    trajectory_refresh_every: int = 5
+    utility_scale: float = 200.
+    reward_temperature: float = 200.
     ppo_kl_coef: float = 1.0
     ppo_epochs: int = 4
     hidden: int = 64
@@ -64,18 +74,36 @@ class Config:
     def validate(self):
         choices = {'mode':('train',), 'problem':('qubo','nk'),
             'instance_source':('generated','file','rl-eda'), 'optimizer':('rl-eda',),
-            'adam_state':('reset',), 'policy_arch':('continuous-ar',),
+            'adam_state':('reset',), 'policy_arch':('continuous-ar','masked-diffusion'),
             'objective':tuple(OBJECTIVE_IDS), 'reward':('auto','rank','raw'),
             'permutation_mode':('fixed','independent'),
             'cross_training':('auto','none','prior','low-pop-likelihood'),
             'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
-            'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear')}
+            'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear'),
+            'trajectory_training':('same','cross')}
         for name,options in choices.items():
             if getattr(self,name) not in options:
                 raise ValueError(f'{name} must be one of {options}')
         if self.cache:
-            raise ValueError('Continuous training requires cache=False: evaluate each generated solution once')
-        if self.objective=='joint-ratio':
+            raise ValueError('Training requires cache=False: evaluate each generated solution once')
+        diffusion = self.policy_arch=='masked-diffusion'
+        if diffusion!=(self.objective in DIFFUSION_OBJECTIVES):
+            raise ValueError('Diffusion objectives require --policy-arch masked-diffusion and vice versa')
+        if diffusion:
+            if (self.resolved_cross_training!='none' or self.permutation_mode!='fixed' or self.mi_coef!=0
+                    or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'
+                    or self.probability_floor!=0):
+                raise ValueError('Masked diffusion uses trajectory training; leave continuous context controls at their defaults')
+            if self.resolved_reward!='raw':
+                raise ValueError('Diffusion objectives require --reward raw (or auto)')
+            if min(self.diffusion_steps,self.attention_heads,self.ffn_dim,self.trajectory_refresh_every)<1:
+                raise ValueError('Diffusion dimensions, steps and refresh interval must be positive')
+            if self.hidden%self.attention_heads:
+                raise ValueError('hidden must be divisible by attention-heads')
+            for name in ('utility_scale','reward_temperature'):
+                if not math.isfinite(getattr(self,name)) or getattr(self,name)<=0:
+                    raise ValueError(f'{name} must be finite and positive')
+        elif self.objective=='joint-ratio':
             if self.resolved_reward!='raw':
                 raise ValueError('joint-ratio requires --reward raw (or auto)')
             if self.permutation_mode!='fixed' or self.resolved_cross_training!='prior':
@@ -98,11 +126,16 @@ class Config:
             raise ValueError('Optimized matching/alignment needs prior or low-pop-likelihood; none retains generation pairs')
         if self.latent_pairing=='lookahead' and self.latent_pairing_cost!='alignment':
             raise ValueError('Lookahead v1 requires --latent-pairing-cost alignment')
-        for name in ('n','latent_dim','latent_candidates','latent_refresh_every','lookahead_candidates','lookahead_steps',
+        for name in ('n',
                      'ppo_epochs','hidden','layers','embedding_dim','likelihood_chunk_size','budget','batch_size',
-                     'log_every','save_every','threads','ot_max_iters','soft_coupling_chunk_size'):
+                     'log_every','save_every','threads'):
             if getattr(self,name)<1:
                 raise ValueError(f'{name} must be positive')
+        if not diffusion:
+            for name in ('latent_dim','latent_candidates','latent_refresh_every','lookahead_candidates',
+                         'lookahead_steps','ot_max_iters','soft_coupling_chunk_size'):
+                if getattr(self,name)<1:
+                    raise ValueError(f'{name} must be positive')
         if self.lookahead_bestof!=2:
             raise ValueError('lookahead-bestof must be 2 in v1')
         if not math.isfinite(self.lr) or self.lr<=0:
@@ -138,22 +171,30 @@ class Config:
     def resolved_reward(self):
         if self.reward!='auto':
             return self.reward
-        return 'raw' if self.objective=='joint-ratio' else 'rank'
+        return 'rank' if self.objective=='rl-eda' else 'raw'
 
     def to_dict(self):
         return {**asdict(self),'cross_training':self.resolved_cross_training,'reward':self.resolved_reward,
+                'latent_dim':None if self.policy_arch=='masked-diffusion' else self.latent_dim,
                 'kl_reference':'training' if self.objective=='joint-ratio' else self.kl_reference}
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
- 'objective': 'rl-eda (per-bit ratio) or joint-ratio (whole-solution ratio and reverse KL)',
+ 'objective': 'rl-eda, joint-ratio, diffusion-path-ratio, or diffusion-weighted-elbo',
+ 'diffusion_steps': 'Number of monotone reveal steps for masked diffusion',
+ 'attention_heads': 'Masked diffusion Transformer attention heads',
+ 'ffn_dim': 'Masked diffusion Transformer feedforward width',
+ 'trajectory_training': 'Diffusion: reuse the generation schedule (same) or draw an independent schedule (cross)',
+ 'trajectory_refresh_every': 'Adam epochs between cross-trajectory schedule draws',
+ 'utility_scale': 'Fixed fitness scale for diffusion-path-ratio',
+ 'reward_temperature': 'Raw fitness softmax temperature for diffusion-weighted-elbo',
  'mi_coef': 'Batch contrastive MI bonus added AFTER signed fitness rank; v1 requires none/fixed; 0 disables',
  'ot_eps': 'Soft Sinkhorn entropic temperature in the units of the selected cost',
  'ot_max_iters': 'Soft Sinkhorn iterations; residual tolerance 1e-6, failure raises an error',
  'soft_coupling_chunk_size': 'Soft bank columns per backward chunk; one optimizer step per epoch',
  'permutation_mode': 'fixed: natural order; independent: uniform generation order per solution and fresh uniform training order every Adam epoch (prior/random pilot only)',
  'instance_seed': 'Benchmark seed independent of training seed',
- 'policy_arch': 'continuous-ar (only supported architecture)',
+ 'policy_arch': 'continuous-ar or masked-diffusion',
  'latent_pairing_cost': 'continuous bank cost: logprob (default, reverse NLL) or alignment (centered '
                         'raw-fitness reference; output-layer + latent-W gradients)',
  'lookahead_max_probe_kl': 'Trust gate: conditional live||virtual KL summed over bits, mean over behavior '
@@ -179,7 +220,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'latent_pairing': 'continuous-ar assignment: random, hungarian, sinkhorn-soft, or finite-step lookahead (alignment '
                    'proposals); optimized matchers require prior/filter',
  'save_every': 'Checkpoint interval in populations',
- 'ppo_kl_coef': 'KL coefficient: conditional old||live for rl-eda; joint live||old at training latent for joint-ratio',
+ 'ppo_kl_coef': 'KL coefficient for rl-eda, joint-ratio, and diffusion-path-ratio',
  'epistasis': 'NK epistasis K; RL-EDA QUBO type t',
  'cross_training': 'auto: none for rl-eda, prior for joint-ratio; prior draws Gaussian training latents',
  'lookahead_steps': 'Virtual full-policy Adam horizon H; does not count as real generator updates',
@@ -194,7 +235,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'kl_reference': 'rl-eda KL reference: generation or training; joint-ratio always uses training',
  'threads': 'PyTorch CPU thread count',
  'log_every': 'Terminal and metrics.txt interval in populations; CSV always logs every population',
- 'reward': 'auto selects signed rank for rl-eda or raw fitness standardized using prior populations for joint-ratio',
+ 'reward': 'auto selects signed rank for rl-eda and raw fitness for joint-ratio and diffusion',
  'instance_source': 'generated, file, or rl-eda',
  'instance_path': 'Local instance file/directory; rl-eda QUBO defaults to instances/QUBO',
  'seed': 'Initialization and sampling seed',

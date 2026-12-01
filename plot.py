@@ -42,12 +42,12 @@ def read_runs(inputs):
     for path in sorted(paths):
         config = json.loads(path.read_text(encoding='utf-8'))
         architecture = config.get('architecture_id',config.get('architecture'))
-        if architecture != 'continuous-ar-v1':
+        if architecture not in ('continuous-ar-v1','masked-diffusion-v1'):
             legacy += 1
             continue
-        config.setdefault('policy_arch','continuous-ar')
+        config.setdefault('policy_arch',architecture.removesuffix('-v1'))
         config.setdefault('objective','rl-eda')
-        if config['objective']=='rl-eda' and 'objective_id' not in config and config.get('reward') in (None,'raw'):
+        if architecture=='continuous-ar-v1' and config['objective']=='rl-eda' and 'objective_id' not in config and config.get('reward') in (None,'raw'):
             config['reward']='rank'
         config.setdefault('objective_id',OBJECTIVE_IDS.get(config['objective'],config['objective']))
         if not (path.parent/'metrics.csv').is_file():
@@ -64,6 +64,8 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('policy_arch')=='masked-diffusion':
+        return f"{config['objective']}/{config['trajectory_training']}/refresh={config['trajectory_refresh_every']}"
     if config.get('objective')=='joint-ratio':
         return (f"joint-ratio/{config['reward']}/prior/reverse-KL={config['ppo_kl_coef']:g}"
                 f"/refresh={config['latent_refresh_every']}/floor={config['probability_floor']:g}")
@@ -90,6 +92,13 @@ def problem_group(config):
           'ppo_epochs','ppo_kl_coef','latent_dim','hidden','layers','embedding_dim','reward','adam_state','objective_id')
     defaults={'reward':'rank','adam_state':'reset','ppo_kl_coef':1.,'latent_dim':4,
               'objective_id':OBJECTIVE_IDS['rl-eda']}
+    if config.get('policy_arch')=='masked-diffusion':
+        keys = tuple(key for key in keys if key not in ('latent_dim','embedding_dim'))
+        keys += ('diffusion_steps','attention_heads','ffn_dim')
+        if config['objective']=='diffusion-path-ratio':
+            keys += ('utility_scale',)
+        else:
+            keys = tuple(key for key in keys if key!='ppo_kl_coef') + ('reward_temperature',)
     return json.dumps([(k,config.get(k,defaults.get(k))) for k in keys],sort_keys=True)
 
 

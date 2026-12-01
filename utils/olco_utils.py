@@ -2,10 +2,14 @@
 from .continuous_policy import ContinuousARPolicy
 from main_olco import OBJECTIVE_IDS
 
-ARCHITECTURES = {'continuous-ar':'continuous-ar-v1'}
+ARCHITECTURES = {'continuous-ar':'continuous-ar-v1','masked-diffusion':'masked-diffusion-v1'}
 
 
 def make_policy(config,alphabet_size,device='cpu'):
+    if config.policy_arch=='masked-diffusion':
+        from .diffusion_policy import MaskedDiffusionPolicy
+        return MaskedDiffusionPolicy(config.n,alphabet_size,config.diffusion_steps,config.hidden,
+            config.layers,config.attention_heads,config.ffn_dim).to(device)
     if config.policy_arch!='continuous-ar' or alphabet_size!=2:
         raise ValueError('OLCO supports continuous-ar with a binary alphabet only')
     return ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
@@ -13,6 +17,30 @@ def make_policy(config,alphabet_size,device='cpu'):
 
 
 def policy_metadata(policy,config):
+    if policy.policy_arch=='masked-diffusion':
+        ratio = config.objective=='diffusion-path-ratio'
+        counts = policy.parameter_counts()
+        return {
+            'architecture_id':ARCHITECTURES[policy.policy_arch], 'policy_arch':policy.policy_arch,
+            'objective_id':OBJECTIVE_IDS[config.objective], 'optimizer':'adam',
+            'parameter_counts':counts, 'parameter_count':counts['total'], 'latent_dim':None,
+            'alphabet_size':policy.alphabet_size, 'mask_token':policy.mask_token,
+            'diffusion_steps':policy.steps, 'hidden':config.hidden, 'layers':config.layers,
+            'attention_heads':config.attention_heads, 'ffn_dim':config.ffn_dim,
+            'trajectory_training':config.trajectory_training,
+            'trajectory_refresh_every':config.trajectory_refresh_every,
+            'trajectory_prior':'iid uniform reveal steps in [1,T]',
+            'likelihood_scope':'endpoint-and-trajectory',
+            'surrogate':('importance-weighted trajectory reward with reverse KL' if ratio else
+                         'reward-softmax weighted full-path negative log-likelihood'),
+            'effective_reward':'raw',
+            'effective_baseline':'prior-population-mean' if ratio else 'none',
+            **({'ratio_scope':'joint-path','ppo_ratio_reference':'generation-path',
+                'ppo_kl_reference':'training-path','kl_direction':'live||old',
+                'utility_scale':config.utility_scale} if ratio else
+               {'reward_temperature':config.reward_temperature,
+                'terminal_elbo_proposal':'uniform-reveal-prior' if config.trajectory_training=='cross' else None}),
+        }
     if policy.policy_arch=='continuous-ar' and config.objective=='joint-ratio':
         counts = policy.parameter_counts()
         return {

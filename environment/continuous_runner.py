@@ -19,6 +19,19 @@ METRICS=['policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalt
          'grad_norm','generator_updates','population_unique_fraction','elapsed']
 
 def train_continuous(config):
+    fields = []
+    if config.objective=='joint-ratio':
+        fields.extend((*JOINT_RATIO_FIELDS,*HISTORICAL_UTILITY_FIELDS))
+    if config.mi_coef>0:
+        fields.extend(MI_FIELDS)
+    if config.latent_pairing=='lookahead':
+        fields.extend(LOOKAHEAD_FIELDS)
+    if config.latent_pairing=='sinkhorn-soft':
+        fields.extend((*SOFT_FIELDS,'pairing_marginal_error','pairing_iters','pairing_seconds','pairing_live_pairs','policy_term'))
+    return run_populations(config,fields)
+
+
+def run_populations(config,extra_fields):
     started_at = run_start_time()
     device = resolve_device(config.device)
     torch.set_num_threads(config.threads)
@@ -30,22 +43,13 @@ def train_continuous(config):
     out = output_directory(config,started_at)
     metadata = {**policy_metadata(policy,config),'started_at':started_at.isoformat(),'time_zone':'Asia/Saigon'}
     architecture = metadata['architecture_id']
-    joint = config.objective=='joint-ratio'
     run_config = {**config.to_dict(),**metadata,'architecture':architecture,
         'parameters':policy.parameter_counts(),'resolved_device':str(device),'out':str(out),
         'instance_id':benchmark.instance_id,'instance_metadata':benchmark.instance_metadata,
         'full_batch_updates':True,'adam_reset':'once per population',
         'budget_convention':'one evaluation per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
-    fields = [*counter.state(),*METRICS]
-    if joint:
-        fields.extend((*JOINT_RATIO_FIELDS,*HISTORICAL_UTILITY_FIELDS))
-    if config.mi_coef>0:
-        fields.extend(MI_FIELDS)
-    if config.latent_pairing=='lookahead':
-        fields.extend(LOOKAHEAD_FIELDS)
-    if config.latent_pairing=='sinkhorn-soft':
-        fields.extend((*SOFT_FIELDS,'pairing_marginal_error','pairing_iters','pairing_seconds','pairing_live_pairs','policy_term'))
+    fields = [*counter.state(),*METRICS,*extra_fields]
     logger = CSVLogger(out/'metrics.csv',fields)
     terminal = out/'metrics.txt'
     line('CONFIG',config_log_values(run_config,out),path=terminal)
@@ -57,8 +61,7 @@ def train_continuous(config):
             'policy':policy.state_dict(),'generator_optimizer':strategy.optimizer.state_dict(),
             'benchmark':benchmark,'instance_id':benchmark.instance_id,'instance_metadata':benchmark.instance_metadata,
             'counter':counter,'step':step,'generator_updates':strategy.generator_updates,
-            **({'lookahead_virtual_steps_total':strategy.virtual_steps} if config.latent_pairing=='lookahead' else {}),
-            **({'reward_history':strategy.processor.state_dict()} if joint else {'baseline':strategy.processor.value}),
+            **strategy.checkpoint_state(),
             'best':best,'best_solution':best_solution,**rng_state()})
     try:
         while counter.remaining:
@@ -69,7 +72,7 @@ def train_continuous(config):
             if rewards[index].item()>best:
                 best,best_solution = rewards[index].item(),X[index].cpu().tolist()
             update = strategy.updateDistribution(X,rewards)
-            row = {**counter.state(),'policy_arch':'continuous-ar','step':step,'best':best,
+            row = {**counter.state(),'policy_arch':config.policy_arch,'step':step,'best':best,
                    'mean_reward':rewards.mean().item(),**update,'elapsed':perf_counter()-start}
             logger.write(row)
             if strategy.latent_records:

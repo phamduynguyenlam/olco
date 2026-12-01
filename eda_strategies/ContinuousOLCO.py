@@ -51,6 +51,14 @@ class ContinuousOLCO(Abstract_EDA):
         seed = (self.config.seed+104729*self.population+1000000007*stream+1000000000039*(epoch+1))%(2**63-1)
         return torch.Generator(device='cpu').manual_seed(seed)
 
+    def checkpoint_state(self):
+        if self.config.objective=='joint-ratio':
+            return {'reward_history':self.processor.state_dict()}
+        state = {'baseline':self.processor.value}
+        if self.config.latent_pairing=='lookahead':
+            state['lookahead_virtual_steps_total'] = self.virtual_steps
+        return state
+
     def sample_solutions(self, batch_size=None):
         B = self.config.batch_size if batch_size is None else batch_size
         self._behavior = copy.deepcopy(self.policy).eval().requires_grad_(False)

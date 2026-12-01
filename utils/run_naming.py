@@ -39,6 +39,12 @@ def problem_label(problem, n, epistasis, source, instance=None, seed=None):
 
 
 def run_directory_name(config, started_at=None):
+    if config.policy_arch=='masked-diffusion':
+        algorithm = f'olco-{config.objective}-t{config.diffusion_steps}-{config.trajectory_training}'
+        if config.trajectory_training=='cross':
+            algorithm += f'-r{config.trajectory_refresh_every}'
+        return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
+            config.instance_source,config.instance,config.seed),started_at)
     if config.objective=='joint-ratio':
         algorithm = (f'olco-joint-ratio-d{config.latent_dim}-kl{config.ppo_kl_coef:g}'
                      f'-r{config.latent_refresh_every}-pf{config.probability_floor:g}')
@@ -83,7 +89,7 @@ def run_directory_name(config, started_at=None):
             algorithm=f'olco-mi{config.mi_coef:g}-d{config.latent_dim}-kl{ref}-pf{config.probability_floor:g}'
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
-    raise ValueError('Run naming supports continuous-ar only')
+    raise ValueError(f'Unsupported policy architecture: {config.policy_arch}')
 
 
 def rl_eda_algorithm(config):
