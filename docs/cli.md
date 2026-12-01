@@ -1,9 +1,9 @@
-# Continuous OLCO CLI
+# OLCO CLI
 
 `python run.py --help` is the current full option list. The main entry point
 supports continuous-ar and masked diffusion. Adam resets once per population.
 `--mode train` is retained. Structural diagnostics, graph/gate flags,
-posterior MH, PPO/REINFORCE and minibatch/reduction flags have been removed.
+and the legacy DAG optimizer flags have been removed.
 Their historical instructions are archived at [history/cli_dag_legacy.md](history/cli_dag_legacy.md).
 
 | Options | Meaning |
@@ -11,20 +11,23 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --problem qubo or nk; --n; --epistasis | Binary benchmark; QUBO type / NK K |
 | --instance-source; --instance; --instance-path; --instance-seed | Existing benchmark loaders |
 | --latent-dim 16 | One fixed-prior Gaussian vector per solution |
-| --objective rl-eda/joint-ratio/diffusion-path-ratio/diffusion-weighted-elbo | Per-bit RL-EDA (default), continuous joint ratio, or one of the two diffusion objectives |
+| --objective | `continuous-posterior-ppo` and `diffusion-posterior-ppo` select the posterior pilots. `rl-eda` remains the CLI default. Joint ratio, diffusion path ratio and weighted ELBO are available as controls |
 | --policy-arch continuous-ar/masked-diffusion | Generator architecture. Pair masked diffusion with a diffusion objective |
 | --diffusion-steps 16; --attention-heads 4; --ffn-dim 128 | Reveal stages and bidirectional Transformer settings |
-| --trajectory-training same/cross; --trajectory-refresh-every 5 | Reuse the generation schedule or draw a fresh schedule for the evaluated endpoint |
+| --trajectory-training auto/same/cross/posterior | Generation schedule, independent redraw or posterior MH. Auto selects by objective |
+| --posterior-refresh-every 5; --posterior-mh-steps 4 | Updates between posterior refreshes and MH steps per refresh |
+| --posterior-pcn-beta 0.3; --posterior-reveal-block 8 | Continuous proposal noise and diffusion block size |
+| --ppo-clip 0.2; --ppo-entropy-coef 0.01; --ppo-uniform-mix 0.02 | Local PPO clip, entropy bonus and probability mixture for the posterior objectives |
 | --utility-scale 200; --reward-temperature 200 | Fixed reward scale for path ratio and fitness softmax temperature for weighted ELBO |
 | --mi-coef 0 | Optional batch contrastive MI weight, added after fitness rank; requires cross-training none and fixed order |
 | --permutation-mode fixed/independent | Natural order (default), or fresh uniform generation/training permutations; independent requires prior/random and refreshes training orders every epoch |
-| --cross-training auto/none/prior/low-pop-likelihood | Auto resolves to none for rl-eda and prior for joint-ratio |
+| --cross-training auto/none/prior/low-pop-likelihood/posterior | Auto resolves to none for rl-eda, prior for joint-ratio and posterior for continuous-posterior-ppo |
 | --latent-candidates 40; --latent-refresh-every 5 | Training bank size and refresh epochs |
 | --latent-pairing random/hungarian/lookahead/sinkhorn-soft | Hard matching, finite-step selection, or detached soft coupling after bank selection |
 | --ot-eps 0.1; --ot-max-iters 200 | Soft Sinkhorn temperature and iteration limit; residual tolerance 1e-6 |
 | --soft-coupling-chunk-size 1 | Bank columns per backward chunk, one optimizer step per epoch |
 | --latent-pairing-cost logprob/alignment | Reverse-NLL or projected gradient cost |
-| --kl-reference generation/training | Old-policy KL context for rl-eda. Joint-ratio uses training |
+| --kl-reference generation/training | Old-policy KL context for rl-eda. Joint-ratio and posterior PPO use training |
 | --probability-floor 0 | Optional hard probability clamp, e.g. 0.001 |
 | --ppo-epochs 4 | Retained CLI name; full-batch real Adam updates; specify 50 for research |
 | --ppo-kl-coef 1 | KL coefficient |
@@ -47,3 +50,5 @@ include population_unique_fraction and cumulative duplicate_rate, not DAG stats.
 [Full pilot, floor, KL, alignment and finite-step details](continuous_pilot.md).
 
 [Masked diffusion objectives and 5,000 FE commands](masked_diffusion.md).
+
+[Posterior PPO objectives and 10,000 FE commands](posterior_ppo.md).

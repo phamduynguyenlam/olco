@@ -57,7 +57,8 @@ def load_checkpoint(path,device='cpu'):
     if architecture==ARCHITECTURE:
         saved.setdefault('policy_arch','continuous-ar')
         for name in RETIRED_CONFIG_FIELDS:
-            saved.pop(name,None)
+            if name not in Config.__dataclass_fields__:
+                saved.pop(name,None)
     if ARCHITECTURES.get(saved.get('policy_arch'))!=architecture:
         raise ValueError('Checkpoint policy_arch does not match its architecture')
     # Only known retired fields are ignored, only after verifying the architecture.

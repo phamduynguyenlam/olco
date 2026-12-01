@@ -4,6 +4,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 from .masked_network import MaskedConditionalNetwork
+from .posterior_ppo import mix_categorical_logits
 
 
 class ContinuousARPolicy(nn.Module):
@@ -12,7 +13,7 @@ class ContinuousARPolicy(nn.Module):
     combiner_type = 'shared-prefix-mlp+variable-linear-latent'
 
     def __init__(self, dimension, latent_dim=16, hidden=64, layers=2,
-                 embedding_dim=16, likelihood_chunk_size=128, probability_floor=0.):
+                 embedding_dim=16, likelihood_chunk_size=128, probability_floor=0., uniform_mix=0.):
         super().__init__()
         self.dimension, self.latent_dim = dimension, latent_dim
         self.alphabet_size = 2
@@ -20,6 +21,9 @@ class ContinuousARPolicy(nn.Module):
         if not math.isfinite(probability_floor) or not 0 <= probability_floor < .5:
             raise ValueError('probability_floor must be finite and in [0,0.5)')
         self.probability_floor = probability_floor
+        if not 0<=uniform_mix<1 or (uniform_mix and probability_floor):
+            raise ValueError('Continuous uniform mixture must be in [0,1) and separate from the hard floor')
+        self.uniform_mix = uniform_mix
         self.backbone = MaskedConditionalNetwork(dimension,2,hidden,layers,embedding_dim)
         self.latent_weight = nn.Parameter(torch.empty(dimension,latent_dim).normal_(std=.01))
 
@@ -35,7 +39,7 @@ class ContinuousARPolicy(nn.Module):
             p = F.threshold(p,self.probability_floor,self.probability_floor)
             p = -F.threshold(-p,-1+self.probability_floor,-1+self.probability_floor)
             return torch.stack((torch.log1p(-p),p.log()),-1)
-        return torch.stack((torch.zeros_like(bit_logit),bit_logit),-1)
+        return mix_categorical_logits(torch.stack((torch.zeros_like(bit_logit),bit_logit),-1),self.uniform_mix)
 
     def _validate_orders(self, orders, batch_size, device):
         if orders.shape != (batch_size,self.dimension) or orders.device != device or orders.dtype != torch.long:

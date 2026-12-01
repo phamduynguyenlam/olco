@@ -7,7 +7,7 @@ import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from main_olco import OBJECTIVE_IDS
+from main_olco import OBJECTIVE_IDS,POSTERIOR_OBJECTIVES
 
 
 def bootstrap_interval(values, instances, seeds, samples=1000, confidence=.95):
@@ -64,6 +64,8 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('objective') in POSTERIOR_OBJECTIVES:
+        return f"{config['objective']}/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}"
     if config.get('policy_arch')=='masked-diffusion':
         return f"{config['objective']}/{config['trajectory_training']}/refresh={config['trajectory_refresh_every']}"
     if config.get('objective')=='joint-ratio':
@@ -95,10 +97,13 @@ def problem_group(config):
     if config.get('policy_arch')=='masked-diffusion':
         keys = tuple(key for key in keys if key not in ('latent_dim','embedding_dim'))
         keys += ('diffusion_steps','attention_heads','ffn_dim')
-        if config['objective']=='diffusion-path-ratio':
+        if config['objective'] in ('diffusion-path-ratio','diffusion-posterior-ppo'):
             keys += ('utility_scale',)
         else:
             keys = tuple(key for key in keys if key!='ppo_kl_coef') + ('reward_temperature',)
+    if config.get('objective') in POSTERIOR_OBJECTIVES:
+        keys += ('ppo_clip','ppo_entropy_coef','ppo_uniform_mix','posterior_mh_steps','posterior_refresh_every')
+        keys += ('posterior_reveal_block',) if config.get('policy_arch')=='masked-diffusion' else ('utility_scale','posterior_pcn_beta')
     return json.dumps([(k,config.get(k,defaults.get(k))) for k in keys],sort_keys=True)
 
 

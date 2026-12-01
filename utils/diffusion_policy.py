@@ -4,13 +4,14 @@ from numbers import Integral
 
 import torch
 from torch import nn
+from .posterior_ppo import mix_categorical_logits
 
 
 class MaskedDiffusionPolicy(nn.Module):
     policy_arch = 'masked-diffusion'
 
     def __init__(self, dimension, alphabet_size=2, steps=16, hidden=64, layers=2,
-                 heads=4, ffn_dim=128):
+                 heads=4, ffn_dim=128, uniform_mix=0.):
         super().__init__()
         if min(dimension,alphabet_size,steps,hidden,layers,heads,ffn_dim)<1 or hidden%heads:
             raise ValueError('Invalid masked diffusion model dimensions or attention heads')
@@ -18,6 +19,9 @@ class MaskedDiffusionPolicy(nn.Module):
         self.alphabet_size = alphabet_size
         self.steps = steps
         self.mask_token = alphabet_size
+        if not 0<=uniform_mix<1:
+            raise ValueError('Diffusion uniform mixture must be in [0,1)')
+        self.uniform_mix = uniform_mix
         self.token_embedding = nn.Embedding(alphabet_size+1,hidden)
         self.variable_embedding = nn.Embedding(dimension,hidden)
         self.time_embedding = nn.Linear(1,hidden)
@@ -33,7 +37,7 @@ class MaskedDiffusionPolicy(nn.Module):
         hidden = (self.token_embedding(state) + self.variable_embedding.weight
                   + self.time_embedding(time))
         self.denoiser_forwards += 1
-        return self.head(self.encoder(hidden))
+        return mix_categorical_logits(self.head(self.encoder(hidden)),self.uniform_mix)
 
     def _validate_endpoint(self, endpoint):
         if (endpoint.ndim!=2 or endpoint.shape[1]!=self.dimension or not len(endpoint)
@@ -69,8 +73,8 @@ class MaskedDiffusionPolicy(nn.Module):
             return state,reveal,token_logs.sum(-1)-self.dimension*math.log(self.steps)
         return (state,reveal) if return_trajectory else state
 
-    def score_path(self, endpoint, reveal_steps, *, entropy=False):
-        """Teacher force the whole path, batching time as independent encoder inputs."""
+    def path_action_log_probs(self, endpoint, reveal_steps):
+        """Return one categorical log distribution per token, at its reveal step."""
         self._validate_endpoint(endpoint)
         if (reveal_steps.shape!=endpoint.shape or reveal_steps.dtype!=torch.long
                 or reveal_steps.device!=endpoint.device
@@ -83,7 +87,11 @@ class MaskedDiffusionPolicy(nn.Module):
         logits = logits.reshape(len(endpoint),self.steps,self.dimension,self.alphabet_size)
         opening_logits = logits.gather(1,(reveal_steps-1)[:,None,:,None].expand(
             -1,1,-1,self.alphabet_size)).squeeze(1)
-        log_probs = opening_logits.log_softmax(-1)
+        return opening_logits.log_softmax(-1)
+
+    def score_path(self, endpoint, reveal_steps, *, entropy=False):
+        """Teacher force the whole path, batching time as independent encoder inputs."""
+        log_probs = self.path_action_log_probs(endpoint,reveal_steps)
         chosen = log_probs.gather(-1,endpoint.unsqueeze(-1)).squeeze(-1)
         token_entropy = None
         if entropy:

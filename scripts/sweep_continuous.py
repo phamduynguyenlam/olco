@@ -14,7 +14,7 @@ def main():
     cli.add_argument('--instances',nargs='+')
     cli.add_argument('--seeds',nargs='+',type=int)
     cli.add_argument('--objectives',nargs='+',choices=OBJECTIVE_IDS)
-    cli.add_argument('--cross-training-modes',nargs='+',choices=['none','prior','low-pop-likelihood'])
+    cli.add_argument('--cross-training-modes',nargs='+',choices=['none','prior','low-pop-likelihood','posterior'])
     cli.add_argument('--latent-pairings',nargs='+',choices=['random','hungarian','lookahead'])
     cli.add_argument('--dry-run',action='store_true')
     values=vars(cli.parse_args())

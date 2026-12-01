@@ -8,8 +8,11 @@ OBJECTIVE_IDS = {
     'joint-ratio': 'joint-ratio-reverse-kl-v1',
     'diffusion-path-ratio': 'diffusion-path-ratio-v1',
     'diffusion-weighted-elbo': 'diffusion-weighted-elbo-v1',
+    'continuous-posterior-ppo': 'continuous-posterior-ppo-v1',
+    'diffusion-posterior-ppo': 'diffusion-posterior-ppo-v1',
 }
-DIFFUSION_OBJECTIVES = ('diffusion-path-ratio','diffusion-weighted-elbo')
+POSTERIOR_OBJECTIVES = ('continuous-posterior-ppo','diffusion-posterior-ppo')
+DIFFUSION_OBJECTIVES = ('diffusion-path-ratio','diffusion-weighted-elbo','diffusion-posterior-ppo')
 
 
 @dataclass
@@ -48,11 +51,18 @@ class Config:
     diffusion_steps: int = 16
     attention_heads: int = 4
     ffn_dim: int = 128
-    trajectory_training: str = "same"
+    trajectory_training: str = "auto"
     trajectory_refresh_every: int = 5
     utility_scale: float = 200.
     reward_temperature: float = 200.
     ppo_kl_coef: float = 1.0
+    ppo_clip: float = .2
+    ppo_entropy_coef: float = .01
+    ppo_uniform_mix: float = .02
+    posterior_refresh_every: int = 5
+    posterior_mh_steps: int = 4
+    posterior_pcn_beta: float = .3
+    posterior_reveal_block: int = 8
     ppo_epochs: int = 4
     hidden: int = 64
     layers: int = 2
@@ -77,10 +87,10 @@ class Config:
             'adam_state':('reset',), 'policy_arch':('continuous-ar','masked-diffusion'),
             'objective':tuple(OBJECTIVE_IDS), 'reward':('auto','rank','raw'),
             'permutation_mode':('fixed','independent'),
-            'cross_training':('auto','none','prior','low-pop-likelihood'),
+            'cross_training':('auto','none','prior','low-pop-likelihood','posterior'),
             'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear'),
-            'trajectory_training':('same','cross')}
+            'trajectory_training':('auto','same','cross','posterior')}
         for name,options in choices.items():
             if getattr(self,name) not in options:
                 raise ValueError(f'{name} must be one of {options}')
@@ -89,6 +99,25 @@ class Config:
         diffusion = self.policy_arch=='masked-diffusion'
         if diffusion!=(self.objective in DIFFUSION_OBJECTIVES):
             raise ValueError('Diffusion objectives require --policy-arch masked-diffusion and vice versa')
+        if (self.resolved_cross_training=='posterior')!=(self.objective=='continuous-posterior-ppo'):
+            raise ValueError('Posterior latent training requires continuous-posterior-ppo and vice versa')
+        if (self.resolved_trajectory_training=='posterior')!=(self.objective=='diffusion-posterior-ppo'):
+            raise ValueError('Posterior trajectory training requires diffusion-posterior-ppo and vice versa')
+        if self.uses_posterior_ppo:
+            if (self.resolved_reward!='raw' or self.permutation_mode!='fixed' or self.mi_coef!=0
+                    or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'
+                    or self.probability_floor!=0):
+                raise ValueError('Posterior PPO requires raw reward and the uniform mixture; leave permutation, MI, pairing and hard floor at their defaults')
+            if not 0<self.ppo_clip<1 or not 0<self.ppo_uniform_mix<1:
+                raise ValueError('Posterior PPO clip and uniform mixture must be in (0,1)')
+            if not math.isfinite(self.ppo_entropy_coef) or self.ppo_entropy_coef<0:
+                raise ValueError('ppo-entropy-coef must be finite and nonnegative')
+            if not math.isfinite(self.utility_scale) or self.utility_scale<=0:
+                raise ValueError('utility-scale must be finite and positive')
+            if min(self.posterior_refresh_every,self.posterior_mh_steps,self.posterior_reveal_block)<1:
+                raise ValueError('Posterior refresh interval, MH steps and reveal block must be positive')
+            if not 0<self.posterior_pcn_beta<=1:
+                raise ValueError('posterior-pcn-beta must be in (0,1]')
         if diffusion:
             if (self.resolved_cross_training!='none' or self.permutation_mode!='fixed' or self.mi_coef!=0
                     or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'
@@ -110,7 +139,7 @@ class Config:
                 raise ValueError('joint-ratio requires fixed order and independent prior training latents')
             if self.latent_pairing!='random' or self.latent_pairing_cost!='logprob' or self.mi_coef!=0:
                 raise ValueError('joint-ratio uses direct Gaussian draws; leave pairing, pairing cost and MI at their defaults')
-        elif self.resolved_reward!='rank':
+        elif not self.uses_posterior_ppo and self.resolved_reward!='rank':
             raise ValueError('The rl-eda objective requires --reward rank (or auto)')
         if not math.isfinite(self.mi_coef) or self.mi_coef<0:
             raise ValueError('mi-coef must be finite and nonnegative')
@@ -165,7 +194,19 @@ class Config:
     def resolved_cross_training(self):
         if self.cross_training!='auto':
             return self.cross_training
+        if self.objective=='continuous-posterior-ppo':
+            return 'posterior'
         return 'prior' if self.objective=='joint-ratio' else 'none'
+
+    @property
+    def uses_posterior_ppo(self):
+        return self.objective in POSTERIOR_OBJECTIVES
+
+    @property
+    def resolved_trajectory_training(self):
+        if self.trajectory_training!='auto':
+            return self.trajectory_training
+        return 'posterior' if self.objective=='diffusion-posterior-ppo' else 'same'
 
     @property
     def resolved_reward(self):
@@ -175,18 +216,26 @@ class Config:
 
     def to_dict(self):
         return {**asdict(self),'cross_training':self.resolved_cross_training,'reward':self.resolved_reward,
+                'trajectory_training':self.resolved_trajectory_training,
                 'latent_dim':None if self.policy_arch=='masked-diffusion' else self.latent_dim,
-                'kl_reference':'training' if self.objective=='joint-ratio' else self.kl_reference}
+                'kl_reference':'training' if self.objective=='joint-ratio' or self.uses_posterior_ppo else self.kl_reference}
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
- 'objective': 'rl-eda, joint-ratio, diffusion-path-ratio, or diffusion-weighted-elbo',
+ 'objective': ', '.join(OBJECTIVE_IDS),
  'diffusion_steps': 'Number of monotone reveal steps for masked diffusion',
  'attention_heads': 'Masked diffusion Transformer attention heads',
  'ffn_dim': 'Masked diffusion Transformer feedforward width',
- 'trajectory_training': 'Diffusion: reuse the generation schedule (same) or draw an independent schedule (cross)',
+ 'trajectory_training': 'Diffusion schedule: same, cross (independent), posterior (MH), or auto by objective',
  'trajectory_refresh_every': 'Adam epochs between cross-trajectory schedule draws',
- 'utility_scale': 'Fixed fitness scale for diffusion-path-ratio',
+ 'utility_scale': 'Fixed fitness scale for posterior PPO or diffusion-path-ratio',
+ 'ppo_clip': 'Per-position PPO ratio clip radius for posterior objectives',
+ 'ppo_entropy_coef': 'Categorical entropy bonus coefficient for posterior PPO',
+ 'ppo_uniform_mix': 'Uniform probability mass mixed into every conditional in posterior PPO',
+ 'posterior_refresh_every': 'Adam epochs between posterior MH refreshes',
+ 'posterior_mh_steps': 'MH steps per refresh for each evaluated endpoint',
+ 'posterior_pcn_beta': 'pCN proposal noise coefficient for continuous latent MH',
+ 'posterior_reveal_block': 'Number of reveal times resampled per diffusion MH proposal',
  'reward_temperature': 'Raw fitness softmax temperature for diffusion-weighted-elbo',
  'mi_coef': 'Batch contrastive MI bonus added AFTER signed fitness rank; v1 requires none/fixed; 0 disables',
  'ot_eps': 'Soft Sinkhorn entropic temperature in the units of the selected cost',
@@ -220,7 +269,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'latent_pairing': 'continuous-ar assignment: random, hungarian, sinkhorn-soft, or finite-step lookahead (alignment '
                    'proposals); optimized matchers require prior/filter',
  'save_every': 'Checkpoint interval in populations',
- 'ppo_kl_coef': 'KL coefficient for rl-eda, joint-ratio, and diffusion-path-ratio',
+ 'ppo_kl_coef': 'KL coefficient for ratio and PPO objectives',
  'epistasis': 'NK epistasis K; RL-EDA QUBO type t',
  'cross_training': 'auto: none for rl-eda, prior for joint-ratio; prior draws Gaussian training latents',
  'lookahead_steps': 'Virtual full-policy Adam horizon H; does not count as real generator updates',
@@ -232,7 +281,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
         'rejected',
  'lr': 'Generator Adam learning rate',
  'lookahead_bestof': 'In-sample SNIS expected best-of-K proxy; v1 requires K=2',
- 'kl_reference': 'rl-eda KL reference: generation or training; joint-ratio always uses training',
+ 'kl_reference': 'rl-eda KL reference: generation or training; joint-ratio and posterior PPO use training',
  'threads': 'PyTorch CPU thread count',
  'log_every': 'Terminal and metrics.txt interval in populations; CSV always logs every population',
  'reward': 'auto selects signed rank for rl-eda and raw fitness for joint-ratio and diffusion',

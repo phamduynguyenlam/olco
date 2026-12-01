@@ -9,6 +9,7 @@ from utils.diffusion_estimators import diffusion_target_weights,path_ratio_loss,
 from utils.estimators import clip_joint_grad_norm
 from utils.olco_utils import make_policy
 from utils.rewards import HistoricalFitness
+from utils.posterior_ppo import PosteriorChain,propose_reveals,train_posterior_ppo
 
 
 class DiffusionOLCO(Abstract_EDA):
@@ -33,12 +34,16 @@ class DiffusionOLCO(Abstract_EDA):
         start = perf_counter()
         # Dropout is zero. Preserve training mode so the snapshot can use the
         # same encoder path for scoring as the live network.
-        behavior = copy.deepcopy(self.policy).requires_grad_(False) if self.path_ratio else None
+        posterior = self.config.uses_posterior_ppo
+        behavior = copy.deepcopy(self.policy).requires_grad_(False) if self.path_ratio or posterior else None
         sampler = self.policy if behavior is None else behavior
         before = sampler.denoiser_forwards
         endpoint,reveal = sampler.sample(self.config.batch_size if batch_size is None else batch_size)
         with torch.no_grad():
-            old_gen = behavior.path_token_log_prob(endpoint,reveal) if self.path_ratio else None
+            if posterior:
+                old_gen = behavior.path_action_log_probs(endpoint,reveal)
+            else:
+                old_gen = behavior.path_token_log_prob(endpoint,reveal) if self.path_ratio else None
             active = self._active_steps(reveal)
         self._sync()
         generation = {
@@ -54,17 +59,46 @@ class DiffusionOLCO(Abstract_EDA):
         # Count nonempty stages per trajectory and average across the population.
         return (reveal[:,:,None]==steps).any(dim=1).sum(dim=1).double().mean().item()
 
+    def _update_posterior(self,endpoint,rewards,reveal,behavior,old_logs,generation):
+        config = self.config
+        self._sync()
+        start = perf_counter()
+        live_before,old_before = self.policy.denoiser_forwards,behavior.denoiser_forwards
+        chain = PosteriorChain(endpoint,reveal,old_logs,
+            lambda schedule:behavior.path_action_log_probs(endpoint,schedule),
+            lambda schedule,generator:propose_reveals(schedule,generator,config.diffusion_steps,
+                                                       config.posterior_reveal_block),
+            self._trajectory_rng)
+        self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
+        metrics = train_posterior_ppo(self.policy,self.optimizer,endpoint,rewards,chain,
+            lambda schedule:self.policy.path_action_log_probs(endpoint,schedule),config)
+        self.generator_updates += config.ppo_epochs
+        update_forwards = self.policy.denoiser_forwards-live_before + behavior.denoiser_forwards-old_before
+        changed = (chain.context!=reveal).float().mean().item()
+        active = self._active_steps(chain.context)
+        unique = len(torch.unique(endpoint,dim=0))/len(endpoint)
+        return {
+            **metrics, **generation, 'generator_updates':self.generator_updates,
+            'population_unique_fraction':unique, 'token_entropy':metrics['ppo_entropy'],
+            'posterior_reveal_changed_fraction':changed,
+            'update_denoiser_forwards':update_forwards,
+            'denoiser_forwards':generation['generation_denoiser_forwards']+update_forwards,
+            'training_active_steps':active, 'update_seconds':perf_counter()-start,
+        }
+
     def updateDistribution(self,endpoint,rewards):
         if self._rollout is None or endpoint is not self._rollout[0]:
             raise ValueError('Diffusion update requires the freshly sampled population')
         _,reveal,behavior,old_gen,generation = self._rollout
         self._rollout = None
         config = self.config
+        if config.uses_posterior_ppo:
+            return self._update_posterior(endpoint,rewards,reveal,behavior,old_gen,generation)
         self._sync()
         start = perf_counter()
         live_before = self.policy.denoiser_forwards
         old_before = behavior.denoiser_forwards if self.path_ratio else 0
-        refresh = config.trajectory_training=='cross'
+        refresh = config.resolved_trajectory_training=='cross'
         if self.path_ratio:
             utility,stats = self.processor.utility(rewards,fixed_scale=config.utility_scale)
         else:

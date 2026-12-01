@@ -39,9 +39,17 @@ def problem_label(problem, n, epistasis, source, instance=None, seed=None):
 
 
 def run_directory_name(config, started_at=None):
+    if config.uses_posterior_ppo:
+        model = (f'diffusion-t{config.diffusion_steps}-b{config.posterior_reveal_block}'
+                 if config.policy_arch=='masked-diffusion' else
+                 f'continuous-d{config.latent_dim}-pcn{config.posterior_pcn_beta:g}')
+        algorithm = f'olco-post-ppo-{model}-mh{config.posterior_mh_steps}-r{config.posterior_refresh_every}'
+        return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
+            config.instance_source,config.instance,config.seed),started_at)
     if config.policy_arch=='masked-diffusion':
-        algorithm = f'olco-{config.objective}-t{config.diffusion_steps}-{config.trajectory_training}'
-        if config.trajectory_training=='cross':
+        training = config.resolved_trajectory_training
+        algorithm = f'olco-{config.objective}-t{config.diffusion_steps}-{training}'
+        if training=='cross':
             algorithm += f'-r{config.trajectory_refresh_every}'
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)

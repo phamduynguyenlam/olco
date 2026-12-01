@@ -1,0 +1,124 @@
+"""Frozen-context posterior resampling and clipped categorical PPO."""
+import math
+
+import torch
+
+from .estimators import clip_joint_grad_norm
+
+
+POSTERIOR_PPO_FIELDS = (
+    'posterior_mh_acceptance','posterior_refreshes','posterior_proposals',
+    'ppo_clip_fraction','ppo_entropy','ppo_actor_loss','advantage_mean','advantage_std',
+)
+
+
+def mix_categorical_logits(logits, epsilon):
+    """Return logits for (1-epsilon) * softmax(logits) + epsilon / K."""
+    if not epsilon:
+        return logits
+    uniform_log_mass = logits.new_tensor(math.log(epsilon / logits.shape[-1]))
+    return torch.logaddexp(logits.log_softmax(-1)+math.log1p(-epsilon),uniform_log_mass)
+
+
+def leave_one_out_advantage(rewards, scale):
+    rewards = rewards.detach().double()
+    size = rewards.numel()
+    if size==1:
+        return torch.zeros_like(rewards)
+    return (rewards-rewards.mean()) * (size / ((size-1)*scale))
+
+
+def categorical_ppo(live, old, endpoint, advantage, clip, kl_coef, entropy_coef):
+    """Average the clipped surrogate, forward KL and entropy over positions."""
+    old = old.detach()
+    actions = endpoint.long().unsqueeze(-1)
+    log_ratio = (live-old).gather(-1,actions).squeeze(-1)
+    ratio = log_ratio.exp()
+    clipped = ratio.clamp(1-clip,1+clip)
+    advantage = advantage.detach().to(ratio.dtype)[:,None]
+    actor = -torch.minimum(ratio*advantage,clipped*advantage).mean()
+    kl = (old.exp()*(old-live)).sum(-1).mean()
+    entropy = -(live.exp()*live).sum(-1).mean()
+    return actor+kl_coef*kl-entropy_coef*entropy, {
+        'ppo_actor_loss':actor.detach(), 'kl':kl.detach(), 'kl_penalty':(kl_coef*kl).detach(),
+        'ppo_entropy':entropy.detach(), 'ppo_clip_fraction':(ratio!=clipped).float().mean().detach(),
+    }
+
+
+def propose_pcn(context, generator, beta):
+    noise = torch.randn(context.shape,generator=generator,device=generator.device,dtype=context.dtype)
+    return math.sqrt(1-beta**2)*context + beta*noise.to(context.device)
+
+
+def propose_reveals(context, generator, steps, block_size):
+    batch, dimension = context.shape
+    width = min(dimension,block_size)
+    columns = torch.multinomial(torch.ones(batch,dimension,device=generator.device),
+                                width,replacement=False,generator=generator)
+    draws = torch.randint(1,steps+1,(batch,width),device=generator.device,generator=generator)
+    return context.scatter(1,columns.to(context.device),draws.to(context.device))
+
+
+class PosteriorChain:
+    """A row-wise MH chain initialized from the actual generation context.
+
+    Proposals are reversible under the context prior. Acceptance therefore
+    depends only on the frozen endpoint likelihood ratio.
+    """
+
+    def __init__(self, endpoint, context, old_logs, score, propose, generator):
+        self.actions = endpoint.long().unsqueeze(-1)
+        self.context = context.detach()
+        self.old_logs = old_logs.detach()
+        self.logp = self._observed_log_prob(self.old_logs)
+        self.score = score
+        self.propose = propose
+        self.generator = generator
+
+    def _observed_log_prob(self, logs):
+        return logs.gather(-1,self.actions).squeeze(-1).sum(-1,dtype=torch.double)
+
+    @torch.no_grad()
+    def advance(self, steps):
+        accepted = torch.zeros((),device=self.context.device,dtype=torch.long)
+        for _ in range(steps):
+            proposal = self.propose(self.context,self.generator)
+            proposed_logs = self.score(proposal)
+            proposed_logp = self._observed_log_prob(proposed_logs)
+            log_u = torch.rand(self.logp.shape,device=self.generator.device,
+                               dtype=torch.double,generator=self.generator).to(self.logp.device).log()
+            accept = log_u < (proposed_logp-self.logp).clamp(max=0.)
+            self.context = torch.where(accept[:,None],proposal,self.context)
+            self.old_logs = torch.where(accept[:,None,None],proposed_logs,self.old_logs)
+            self.logp = torch.where(accept,proposed_logp,self.logp)
+            accepted += accept.sum()
+        return accepted
+
+
+def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score, config):
+    """Run one population with persistent MH state and frozen rewards."""
+    advantage = leave_one_out_advantage(rewards,config.utility_scale)
+    accepted = refreshes = 0
+    for epoch in range(config.ppo_epochs):
+        if epoch%config.posterior_refresh_every==0:
+            accepted += chain.advance(config.posterior_mh_steps)
+            refreshes += 1
+        optimizer.zero_grad(set_to_none=True)
+        loss,_ = categorical_ppo(live_score(chain.context),chain.old_logs,endpoint,advantage,
+                                 config.ppo_clip,config.ppo_kl_coef,config.ppo_entropy_coef)
+        if not torch.isfinite(loss):
+            raise FloatingPointError('Nonfinite posterior PPO loss')
+        loss.backward()
+        norm = clip_joint_grad_norm(policy.parameters(),config.grad_clip)
+        optimizer.step()
+    with torch.no_grad():
+        loss,diagnostics = categorical_ppo(live_score(chain.context),chain.old_logs,endpoint,advantage,
+                                           config.ppo_clip,config.ppo_kl_coef,config.ppo_entropy_coef)
+    proposals = refreshes*config.posterior_mh_steps*len(endpoint)
+    return {
+        'policy_loss':loss.item(), **{key:value.item() for key,value in diagnostics.items()},
+        'grad_norm':norm.item(), 'advantage_mean':advantage.mean().item(),
+        'advantage_std':advantage.std(unbiased=False).item(),
+        'posterior_mh_acceptance':accepted.item()/proposals, 'posterior_proposals':proposals,
+        'posterior_refreshes':refreshes,
+    }

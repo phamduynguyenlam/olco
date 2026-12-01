@@ -1,0 +1,65 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 10000
+unique_solutions: 8138
+duplicates: 1862
+duplicate_rate: 0.1862
+policy_arch: "continuous-ar"
+step: 1000
+best: 764.0
+mean_reward: 471.3999938964844
+policy_loss: -0.06006566062569618
+ppo_actor_loss: -0.06240338832139969
+kl: 0.004537296947091818
+kl_penalty: 0.004537296947091818
+ppo_entropy: 0.219956636428833
+ppo_clip_fraction: 0.05859375
+grad_norm: 0.30412795932198605
+advantage_mean: -1.7763568394002506e-16
+advantage_std: 1.902383495240369
+posterior_mh_acceptance: 0.8775
+posterior_proposals: 400
+posterior_refreshes: 10
+generator_updates: 50000
+population_unique_fraction: 0.8
+posterior_latent_l2: 4.797886371612549
+elapsed: 831.7941354999966
+architecture_id: "continuous-ar-v1"
+objective_id: "continuous-posterior-ppo-v1"
+optimizer: "adam"
+parameter_counts:
+  backbone: 32002
+  latent: 2048
+  total: 34050
+parameter_count: 34050
+latent_dim: 16
+alphabet_size: 2
+effective_reward: "raw"
+effective_baseline: "leave-one-out"
+utility_scale: 200.0
+surrogate: "clipped local categorical PPO with frozen training-context reference"
+ratio_scope: "per-bit"
+kl_direction: "old||live"
+ppo_ratio_reference: "training"
+ppo_kl_reference: "training"
+ppo_clip: 0.2
+ppo_kl_coef: 1.0
+ppo_entropy_coef: 0.01
+ppo_uniform_mix: 0.005
+probability_convention: "softmax plus uniform mixture"
+posterior_refresh_every: 5
+posterior_mh_steps: 4
+order: "fixed-natural"
+latent_prior: "N(0,I)"
+posterior_proposal: "pCN"
+posterior_pcn_beta: 0.3
+cross_training: "posterior"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "shared-prefix-mlp+variable-linear-latent"
+started_at: "2026-12-01T18:53:16.105320+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+out: "runs\\olco-post-ppo-continuous-d16-pcn0.3-mh4-r5_qubo128-t5-puboi-i1-s0_20261201-185316-105320"
+best_solution: [1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0]
+native_objective_score: 764.0
+instance_id: "puboi_evo_n_128_t_5_i_1"

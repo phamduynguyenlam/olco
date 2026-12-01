@@ -12,6 +12,7 @@ from utils.continuous_alignment import reference_gradient,alignment_matrix
 from utils.continuous_lookahead import select_assignment,LOOKAHEAD_FIELDS
 from utils.soft_coupling import sinkhorn,normalize_plan,SOFT_FIELDS
 from utils.latent_specialization import specialization_bonus
+from utils.posterior_ppo import PosteriorChain,propose_pcn,train_posterior_ppo
 
 
 def select_latents(ell, batch_size, mode):
@@ -52,6 +53,8 @@ class ContinuousOLCO(Abstract_EDA):
         return torch.Generator(device='cpu').manual_seed(seed)
 
     def checkpoint_state(self):
+        if self.config.uses_posterior_ppo:
+            return {'posterior_population':self.population}
         if self.config.objective=='joint-ratio':
             return {'reward_history':self.processor.state_dict()}
         state = {'baseline':self.processor.value}
@@ -188,10 +191,31 @@ class ContinuousOLCO(Abstract_EDA):
                 'grad_norm':norm.item(),'generator_updates':self.generator_updates,
                 'population_unique_fraction':len(torch.unique(X,dim=0))/len(X)}
 
+    def _update_posterior(self, X, rewards):
+        _,generation_latent,_,old_logs,_ = self._rollout
+        config = self.config
+        chain = PosteriorChain(X,generation_latent,old_logs,
+            lambda latent:self._behavior.action_logits(X,latent).log_softmax(-1),
+            lambda latent,generator:propose_pcn(latent,generator,config.posterior_pcn_beta),
+            self.rng(4,-1))
+        self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
+        self.latent_records = []
+        metrics = train_posterior_ppo(self.policy,self.optimizer,X,rewards,chain,
+            lambda latent:self.policy.action_logits(X,latent).log_softmax(-1),config)
+        self.generator_updates += config.ppo_epochs
+        self.population += 1
+        return {
+            **metrics, 'generator_updates':self.generator_updates,
+            'population_unique_fraction':len(torch.unique(X,dim=0))/len(X),
+            'posterior_latent_l2':(chain.context-generation_latent).norm(dim=1).mean().item(),
+        }
+
     def updateDistribution(self, X, rewards):
         if self._rollout is None or X is not self._rollout[0]:
             raise ValueError('Update requires the freshly sampled population')
         try:
+            if self.config.uses_posterior_ppo:
+                return self._update_posterior(X,rewards)
             if self.config.objective=='joint-ratio':
                 return self._update_joint_ratio(X,rewards)
             _,U_gen,old_actions,old_all,_ = self._rollout

@@ -6,17 +6,44 @@ ARCHITECTURES = {'continuous-ar':'continuous-ar-v1','masked-diffusion':'masked-d
 
 
 def make_policy(config,alphabet_size,device='cpu'):
+    uniform_mix = config.ppo_uniform_mix if config.uses_posterior_ppo else 0.
     if config.policy_arch=='masked-diffusion':
         from .diffusion_policy import MaskedDiffusionPolicy
         return MaskedDiffusionPolicy(config.n,alphabet_size,config.diffusion_steps,config.hidden,
-            config.layers,config.attention_heads,config.ffn_dim).to(device)
+            config.layers,config.attention_heads,config.ffn_dim,uniform_mix=uniform_mix).to(device)
     if config.policy_arch!='continuous-ar' or alphabet_size!=2:
         raise ValueError('OLCO supports continuous-ar with a binary alphabet only')
     return ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
-        config.embedding_dim,config.likelihood_chunk_size,config.probability_floor).to(device)
+        config.embedding_dim,config.likelihood_chunk_size,config.probability_floor,uniform_mix=uniform_mix).to(device)
 
 
 def policy_metadata(policy,config):
+    if config.uses_posterior_ppo:
+        diffusion = policy.policy_arch=='masked-diffusion'
+        counts = policy.parameter_counts()
+        return {
+            'architecture_id':ARCHITECTURES[policy.policy_arch], 'policy_arch':policy.policy_arch,
+            'objective_id':OBJECTIVE_IDS[config.objective], 'optimizer':'adam',
+            'parameter_counts':counts, 'parameter_count':counts['total'],
+            'latent_dim':None if diffusion else config.latent_dim,
+            'alphabet_size':policy.alphabet_size, 'effective_reward':'raw',
+            'effective_baseline':'leave-one-out', 'utility_scale':config.utility_scale,
+            'surrogate':'clipped local categorical PPO with frozen training-context reference',
+            'ratio_scope':'per-token' if diffusion else 'per-bit', 'kl_direction':'old||live',
+            'ppo_ratio_reference':'training', 'ppo_kl_reference':'training',
+            'ppo_clip':config.ppo_clip, 'ppo_kl_coef':config.ppo_kl_coef,
+            'ppo_entropy_coef':config.ppo_entropy_coef, 'ppo_uniform_mix':policy.uniform_mix,
+            'probability_convention':'softmax plus uniform mixture',
+            'posterior_refresh_every':config.posterior_refresh_every, 'posterior_mh_steps':config.posterior_mh_steps,
+            **({'diffusion_steps':policy.steps, 'hidden':config.hidden, 'layers':config.layers,
+                'attention_heads':config.attention_heads, 'ffn_dim':config.ffn_dim,
+                'mask_token':policy.mask_token, 'trajectory_training':'posterior',
+                'trajectory_prior':'iid uniform reveal steps in [1,T]', 'posterior_proposal':'uniform block redraw',
+                'posterior_reveal_block':config.posterior_reveal_block} if diffusion else
+               {'order':'fixed-natural', 'latent_prior':'N(0,I)', 'posterior_proposal':'pCN',
+                'posterior_pcn_beta':config.posterior_pcn_beta, 'cross_training':'posterior',
+                'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type}),
+        }
     if policy.policy_arch=='masked-diffusion':
         ratio = config.objective=='diffusion-path-ratio'
         counts = policy.parameter_counts()
@@ -27,7 +54,7 @@ def policy_metadata(policy,config):
             'alphabet_size':policy.alphabet_size, 'mask_token':policy.mask_token,
             'diffusion_steps':policy.steps, 'hidden':config.hidden, 'layers':config.layers,
             'attention_heads':config.attention_heads, 'ffn_dim':config.ffn_dim,
-            'trajectory_training':config.trajectory_training,
+            'trajectory_training':config.resolved_trajectory_training,
             'trajectory_refresh_every':config.trajectory_refresh_every,
             'trajectory_prior':'iid uniform reveal steps in [1,T]',
             'likelihood_scope':'endpoint-and-trajectory',
@@ -39,7 +66,7 @@ def policy_metadata(policy,config):
                 'ppo_kl_reference':'training-path','kl_direction':'live||old',
                 'utility_scale':config.utility_scale} if ratio else
                {'reward_temperature':config.reward_temperature,
-                'terminal_elbo_proposal':'uniform-reveal-prior' if config.trajectory_training=='cross' else None}),
+                'terminal_elbo_proposal':'uniform-reveal-prior' if config.resolved_trajectory_training=='cross' else None}),
         }
     if policy.policy_arch=='continuous-ar' and config.objective=='joint-ratio':
         counts = policy.parameter_counts()

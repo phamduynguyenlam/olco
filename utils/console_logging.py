@@ -21,7 +21,13 @@ def config_log_values(config,out):
     if config.get('permutation_mode')=='independent':
         values.update(permutation_mode='independent',training_permutation_refresh_every=1)
     joint = config.get('objective')=='joint-ratio'
-    if diffusion:
+    posterior = config.get('objective') in ('continuous-posterior-ppo','diffusion-posterior-ppo')
+    if posterior:
+        model = ('diffusion_steps','hidden','layers','attention_heads','ffn_dim','trajectory_training',
+                 'posterior_reveal_block') if diffusion else ('latent_dim','posterior_pcn_beta')
+        settings = (*model,'posterior_refresh_every','posterior_mh_steps','utility_scale',
+                    'ppo_clip','ppo_entropy_coef','ppo_uniform_mix','ppo_epochs','lr','grad_clip')
+    elif diffusion:
         settings = ('diffusion_steps','hidden','layers','attention_heads','ffn_dim',
                     'trajectory_training','trajectory_refresh_every','utility_scale'
                     if config['objective']=='diffusion-path-ratio' else 'reward_temperature','ppo_epochs')
@@ -34,7 +40,7 @@ def config_log_values(config,out):
     if 'ppo_kl_coef' in config and config.get('objective')!='diffusion-weighted-elbo':
         values['kl_coef']=config['ppo_kl_coef']
     if config.get('mi_coef',0)>0:values['mi_coef']=config['mi_coef']
-    if config.get('policy_arch')=='continuous-ar':
+    if config.get('policy_arch')=='continuous-ar' and not posterior:
         values['probability_floor']=config.get('probability_floor',0.)
         if not joint:
             values.update(latent_pairing=config.get('latent_pairing','random'),
@@ -66,6 +72,9 @@ def train_log_values(row,gate_name=None):
                      'generation_denoiser_forwards','update_denoiser_forwards','generation_active_steps',
                      'training_active_steps','target_weight_ess')
         values.update({key:row[key] for key in diffusion if key in row})
+    if 'posterior_mh_acceptance' in row:
+        values['unique_solutions'] = row['unique_solutions']
+        values.update({key:value for key,value in row.items() if key.startswith(('posterior_','ppo_','advantage_'))})
     return values
 
 
