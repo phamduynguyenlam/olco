@@ -36,20 +36,25 @@ class ReplayContext:
     solutions: torch.Tensor
     rewards: torch.Tensor
     bank: torch.Tensor
-    assignment: torch.Tensor
+    assignment: torch.Tensor | None
     nll_before: float
     ot_metrics: dict = field(default_factory=dict)
 
     @classmethod
     @torch.no_grad()
-    def prepare(cls, behavior, replay_x, replay_rewards, config, generator):
+    def prepare(cls, behavior, replay_x, replay_rewards, config, generator=None, *, generation_latents=None):
         parameter = next(behavior.parameters())
+        replay_x = replay_x.detach().to(parameter.device)
+        rewards = replay_rewards.detach().double().cpu()
+        if generation_latents is not None:
+            contexts = generation_latents.detach().to(parameter)
+            nll = -behavior.log_prob(replay_x,contexts).mean()/behavior.dimension
+            return cls(replay_x,rewards,contexts,None,nll.item())
         if config.latent_off:
             bank = parameter.new_zeros(1,config.latent_dim)
         else:
             bank = torch.randn(config.replay_latent_candidates,config.latent_dim,
                                generator=generator,device=generator.device,dtype=parameter.dtype).to(parameter.device)
-        replay_x = replay_x.detach().to(parameter.device)
         scores = joint_log_prob_matrix(behavior,replay_x,bank)
         ot_metrics = {}
         if config.replay_variant=='balanced':
@@ -68,10 +73,12 @@ class ReplayContext:
         else:
             assignment = scores.softmax(dim=1)
         nll = -(assignment*scores).sum(dim=1).mean()/behavior.dimension
-        return cls(replay_x,replay_rewards.detach().double().cpu(),bank,assignment.cpu(),nll.item(),ot_metrics)
+        return cls(replay_x,rewards,bank,assignment.cpu(),nll.item(),ot_metrics)
 
     def loss(self, policy, generator):
-        if len(self.bank)==1:
+        if self.assignment is None:
+            train_z = self.bank
+        elif len(self.bank)==1:
             train_z = self.bank.expand(len(self.solutions),-1)
         else:
             columns = torch.multinomial(self.assignment,1,replacement=True,generator=generator).squeeze(1)
@@ -80,10 +87,15 @@ class ReplayContext:
 
     @torch.no_grad()
     def diagnostics(self, policy):
-        scores = joint_log_prob_matrix(policy,self.solutions,self.bank)
-        nll = -(self.assignment.to(scores.device)*scores).sum(dim=1).mean()/policy.dimension
+        if self.assignment is None:
+            nll = self.loss(policy,None)
+            latent_ess = 1.
+        else:
+            scores = joint_log_prob_matrix(policy,self.solutions,self.bank)
+            nll = -(self.assignment.to(scores.device)*scores).sum(dim=1).mean()/policy.dimension
+            latent_ess = self.assignment.square().sum(dim=1).reciprocal().mean().item()
         return {**self.ot_metrics,'replay_nll_after':nll.item(),
-                'replay_latent_ess':self.assignment.square().sum(dim=1).reciprocal().mean().item(),
+                'replay_latent_ess':latent_ess,
                 'replay_fitness_mean':self.rewards.mean().item(),
                 'replay_fitness_best':self.rewards.max().item()}
 

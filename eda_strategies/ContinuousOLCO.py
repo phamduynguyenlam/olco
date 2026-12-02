@@ -235,10 +235,14 @@ class ContinuousOLCO(Abstract_EDA):
                     count = len(preference.rows)
                     replay_metrics.update(replay_enabled=True,replay_batch_size=count,replay_valid_pairs=count)
             else:
-                replay_x,replay_rewards,sampling_ess = buffer.sample(
-                    config.replay_batch_size,config.replay_temperature,self.rng(21,-1))
-                replay = ReplayContext.prepare(self._behavior,replay_x,replay_rewards,config,self.rng(22,-1))
-                replay_rng = self.rng(23,-1)
+                use_saved_latents = config.replay_variant=='replay-generation'
+                sample_kwargs = {'include_latents':True} if use_saved_latents else {}
+                replay_x,replay_rewards,sampling_ess,*saved_latents = buffer.sample(
+                    config.replay_batch_size,config.replay_temperature,self.rng(21,-1),**sample_kwargs)
+                bank_rng = None if use_saved_latents else self.rng(22,-1)
+                replay_rng = None if use_saved_latents else self.rng(23,-1)
+                replay = ReplayContext.prepare(self._behavior,replay_x,replay_rewards,config,bank_rng,
+                                                generation_latents=saved_latents[0] if saved_latents else None)
                 replay_metrics.update(replay_enabled=True,replay_batch_size=len(replay_x),
                                       replay_sampling_ess=sampling_ess,replay_nll_before=replay.nll_before)
 
@@ -261,7 +265,8 @@ class ContinuousOLCO(Abstract_EDA):
         self.latent_records = []
         metrics = train_posterior_ppo(self.policy,self.optimizer,X,rewards,chain,
             lambda latent:self.policy.action_logits(X,latent).log_softmax(-1),config,
-            auxiliary_loss_fn=auxiliary,advance_posterior=not config.latent_off)
+            auxiliary_loss_fn=auxiliary,
+            advance_posterior=config.replay_variant not in ('latent-off','fresh-generation'))
         if config.uses_replay:
             if buffer is not None:
                 start = replay_clock()

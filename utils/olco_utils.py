@@ -29,6 +29,8 @@ def replay_metadata(config):
         'latent-off':'zero latent for all contexts',
         'balanced':'frozen balanced Sinkhorn coupling on a Gaussian bank',
         'preference-transfer':'fresh posterior context shared by historical winner and fresh loser',
+        'fresh-generation':'frozen behavior posterior on a Gaussian bank',
+        'replay-generation':'stored generation latent paired with each historical endpoint',
     }[variant]
     return {
         **{key:getattr(config,key) for key in REPLAY_SETTINGS},
@@ -36,6 +38,8 @@ def replay_metadata(config):
         'replay_target':('strictly fitter historical elite sampled by softmax fitness per fresh endpoint'
                          if variant=='preference-transfer' else 'past unique elites sampled by softmax fitness'),
         'replay_assignment':assignment,
+        'fresh_training_context':('generation' if variant=='fresh-generation' else
+                                  'zero' if config.latent_off else 'posterior'),
         'replay_likelihood':('negative logsigmoid of the reference-relative joint preference margin per bit'
                              if variant=='preference-transfer' else 'mean negative joint log-likelihood per bit'),
         'surrogate':f'clipped local categorical PPO plus {variant} replay',
@@ -55,7 +59,8 @@ def policy_metadata(policy,config):
             'effective_baseline':'leave-one-out', 'utility_scale':config.utility_scale,
             'surrogate':'clipped local categorical PPO with frozen training-context reference',
             'ratio_scope':'per-token' if diffusion else 'per-bit', 'kl_direction':'old||live',
-            'ppo_ratio_reference':'training', 'ppo_kl_reference':'training',
+            'ppo_ratio_reference':'generation' if config.replay_variant=='fresh-generation' else 'training',
+            'ppo_kl_reference':'generation' if config.replay_variant=='fresh-generation' else 'training',
             'ppo_clip':config.ppo_clip, 'ppo_kl_coef':config.ppo_kl_coef,
             'ppo_entropy_coef':config.ppo_entropy_coef, 'ppo_uniform_mix':policy.uniform_mix,
             'probability_convention':'softmax plus uniform mixture',
@@ -67,8 +72,8 @@ def policy_metadata(policy,config):
                 'trajectory_prior':'iid uniform reveal steps in [1,T]', 'posterior_proposal':'uniform block redraw',
                 'posterior_reveal_block':config.posterior_reveal_block} if diffusion else
                {'order':'fixed-natural', 'latent_prior':'zero' if config.latent_off else 'N(0,I)',
-                'posterior_proposal':'none' if config.latent_off else 'pCN',
-                'effective_cross_training':'none' if config.latent_off else 'posterior',
+                'posterior_proposal':'none' if config.replay_variant in ('latent-off','fresh-generation') else 'pCN',
+                'effective_cross_training':'none' if config.replay_variant in ('latent-off','fresh-generation') else 'posterior',
                 'posterior_pcn_beta':config.posterior_pcn_beta, 'cross_training':'posterior',
                 'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type}),
         }

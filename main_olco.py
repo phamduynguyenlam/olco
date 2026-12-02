@@ -103,7 +103,8 @@ class Config:
             'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear'),
             'trajectory_training':('auto','same','cross','posterior'),
-            'replay_variant':('baseline','latent-off','balanced','preference-transfer')}
+            'replay_variant':('baseline','latent-off','balanced','preference-transfer',
+                              'fresh-generation','replay-generation')}
         for name,options in choices.items():
             if getattr(self,name) not in options:
                 raise ValueError(f'{name} must be one of {options}')
@@ -277,7 +278,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'replay_latent_candidates': 'Gaussian candidates for the frozen replay latent assignment',
  'replay_temperature': 'Softmax fitness temperature for sampling historical endpoints',
  'replay_coef': 'Coefficient of the auxiliary weighted likelihood loss; zero bypasses replay',
- 'replay_variant': 'Continuous PPO replay mode: baseline, latent-off, balanced, or preference-transfer',
+ 'replay_variant': 'Continuous PPO replay mode: baseline, latent-off, balanced, preference-transfer, fresh-generation, or replay-generation',
  'replay_ot_eps': 'Balanced replay Sinkhorn epsilon on full-solution NLL',
  'replay_ot_iters': 'Maximum Sinkhorn iterations for balanced replay',
  'reward_temperature': 'Raw fitness softmax temperature for diffusion-weighted-elbo',

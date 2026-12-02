@@ -22,6 +22,8 @@ and `--replay-coef 0.1`.
 | --- | --- | --- |
 | `baseline` | pCN posterior | Joint NLL with an independent posterior assignment per replay row |
 | `latent-off` | Zero latent, no MH | Joint NLL at zero latent with the latent weights frozen at zero |
+| `fresh-generation` | Each fresh sample's generation latent, no MH | Baseline independent posterior assignment |
+| `replay-generation` | pCN posterior | Joint NLL at each archived sample's stored generation latent |
 | `balanced` | pCN posterior | Joint NLL with a frozen rectangular Sinkhorn plan on full-solution NLL |
 | `preference-transfer` | pCN posterior | Reference-relative joint log preference of a strictly fitter historical winner over each eligible fresh endpoint |
 

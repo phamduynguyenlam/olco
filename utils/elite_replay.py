@@ -65,7 +65,7 @@ class EliteReplayBuffer:
         self._elites = tuple(ranked[index] for index in selected)
         return self._elites
 
-    def sample(self, batch_size, temperature, generator):
+    def sample(self, batch_size, temperature, generator, *, include_latents=False):
         if batch_size<1 or not math.isfinite(temperature) or temperature<=0:
             raise ValueError('Replay batch size and temperature must be positive')
         elites = self.select_elites()
@@ -74,8 +74,12 @@ class EliteReplayBuffer:
         fitness = torch.tensor([entry['fitness'] for entry in elites],dtype=torch.double)
         weights = ((fitness-fitness.max())/temperature).softmax(0)
         indices = torch.multinomial(weights,batch_size,replacement=True,generator=generator)
-        solutions = torch.stack([elites[index]['solution'] for index in indices.tolist()])
-        return solutions,fitness[indices],weights.square().sum().reciprocal().item()
+        entries = [elites[index] for index in indices.tolist()]
+        solutions = torch.stack([entry['solution'] for entry in entries])
+        result = solutions,fitness[indices],weights.square().sum().reciprocal().item()
+        if include_latents:
+            return (*result,torch.stack([entry['generation_latent'] for entry in entries]))
+        return result
 
     def state_dict(self):
         entries = [{**entry,'solution':entry['solution'].clone(),

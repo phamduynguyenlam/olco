@@ -65,7 +65,7 @@ def test_preference_uses_only_strict_winners_and_joint_margin():
     torch.testing.assert_close(context.loss(live),-torch.nn.functional.logsigmoid(pref).mean()/cfg.n)
 
 
-@pytest.mark.parametrize('variant',['latent-off','balanced','preference-transfer'])
+@pytest.mark.parametrize('variant',['latent-off','balanced','preference-transfer','fresh-generation','replay-generation'])
 def test_replay_variant_end_to_end(variant,tmp_path):
     out = tmp_path/variant
     cfg = config(out=str(out),budget=7,batch_size=3,ppo_epochs=50,replay_variant=variant)
@@ -83,9 +83,34 @@ def test_replay_variant_end_to_end(variant,tmp_path):
         assert all(not entry['generation_latent'].count_nonzero() for entry in payload['replay_buffer']['entries'])
     elif variant=='balanced':
         assert all(float(row['replay_ot_marginal_error'])<=1e-5 for row in later)
+    elif variant=='fresh-generation':
+        assert summary['posterior_proposals']==0 and summary['posterior_latent_l2']==0
+        assert policy.latent_weight.requires_grad and policy.latent_weight.count_nonzero()
+        assert all(float(row['replay_latent_ess'])>1 for row in later)
+    elif variant=='replay-generation':
+        assert summary['posterior_proposals']>0 and summary['posterior_latent_l2']>0
+        assert all(float(row['replay_latent_ess'])==1 for row in later)
     else:
         assert all(0<=int(row['replay_valid_pairs'])<=size for row,size in zip(later,(3,1)))
         assert all(not row['replay_nll_after'] for row in later)
+
+
+def test_generation_replay_keeps_sampled_rows_paired_with_saved_latents():
+    cfg = config(replay_variant='replay-generation')
+    policy = make_policy(cfg,2)
+    buffer = EliteReplayBuffer(4,4,2)
+    x = torch.tensor([[0,1,0,1],[1,0,1,0]])
+    z = torch.tensor([[1.,2.],[3.,4.]])
+    buffer.add(x,torch.tensor([10.,20.]),z,0)
+    baseline = buffer.sample(5,10.,seeded())
+    replay_x,rewards,ess,latents = buffer.sample(5,10.,seeded(),include_latents=True)
+    torch.testing.assert_close(replay_x,baseline[0])
+    torch.testing.assert_close(rewards,baseline[1])
+    assert ess==baseline[2]
+    torch.testing.assert_close(latents,z[replay_x[:,0]])
+    context = ReplayContext.prepare(policy,replay_x,rewards,cfg,generation_latents=latents)
+    assert context.assignment is None
+    torch.testing.assert_close(context.loss(policy,None),-policy.log_prob(replay_x,latents).mean()/cfg.n)
 
 
 def test_dedup_and_elite_selection_keep_top_fitness_and_break_ties_deterministically():

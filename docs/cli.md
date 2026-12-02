@@ -14,7 +14,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --objective | `continuous-posterior-ppo` and `diffusion-posterior-ppo` select the posterior pilots. `continuous-posterior-ppo-replay` adds elite replay. `rl-eda` remains the CLI default |
 | --replay-pool-size; --replay-capacity; --replay-topk | Limits for the historical candidate pool, replay view, and mandatory highest-fitness entries |
 | --replay-batch-size; --replay-latent-candidates; --replay-temperature; --replay-coef | Replay sampling, frozen latent bank and auxiliary loss settings |
-| --replay-variant; --replay-ot-eps; --replay-ot-iters | Replay mode and balanced replay Sinkhorn controls. Modes are `baseline`, `latent-off`, `balanced`, and `preference-transfer` |
+| --replay-variant; --replay-ot-eps; --replay-ot-iters | Replay mode and balanced replay Sinkhorn controls. Modes are `baseline`, `latent-off`, `balanced`, `preference-transfer`, `fresh-generation`, and `replay-generation` |
 | --policy-arch continuous-ar/masked-diffusion | Generator architecture. Pair masked diffusion with a diffusion objective |
 | --diffusion-steps 16; --attention-heads 4; --ffn-dim 128 | Reveal stages and bidirectional Transformer settings |
 | --trajectory-training auto/same/cross/posterior | Generation schedule, independent redraw or posterior MH. Auto selects by objective |
