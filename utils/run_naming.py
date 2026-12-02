@@ -44,6 +44,10 @@ def run_directory_name(config, started_at=None):
                  if config.policy_arch=='masked-diffusion' else
                  f'continuous-d{config.latent_dim}-pcn{config.posterior_pcn_beta:g}')
         algorithm = f'olco-post-ppo-{model}-mh{config.posterior_mh_steps}-r{config.posterior_refresh_every}'
+        if config.uses_replay:
+            settings = tuple((key,value) for key,value in config.to_dict().items() if key.startswith('replay_'))
+            tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
+            algorithm = f'olco-replay-{config.replay_variant}-d{config.latent_dim}-{tag}'
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     if config.policy_arch=='masked-diffusion':

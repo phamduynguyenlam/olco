@@ -10,6 +10,7 @@ from utils.latent_specialization import MI_FIELDS
 from utils.estimators import JOINT_RATIO_FIELDS
 from utils.rewards import HISTORICAL_UTILITY_FIELDS
 from utils.posterior_ppo import POSTERIOR_PPO_FIELDS
+from utils.replay_weighted_likelihood import REPLAY_FIELDS
 from utils.run_naming import run_start_time
 from utils.console_logging import config_log_values,train_log_values,done_log_values
 from utils.logging_utils import (EvaluationCounter,CSVLogger,output_directory,seed_all,
@@ -23,6 +24,8 @@ def train_continuous(config):
     fields = []
     if config.uses_posterior_ppo:
         fields.extend((*POSTERIOR_PPO_FIELDS,'posterior_latent_l2'))
+    if config.uses_replay:
+        fields.extend(REPLAY_FIELDS)
     if config.objective=='joint-ratio':
         fields.extend((*JOINT_RATIO_FIELDS,*HISTORICAL_UTILITY_FIELDS))
     if config.mi_coef>0:

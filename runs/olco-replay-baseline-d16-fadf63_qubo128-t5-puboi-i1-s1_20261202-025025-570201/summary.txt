@@ -1,0 +1,100 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 10000
+unique_solutions: 7046
+duplicates: 2954
+duplicate_rate: 0.2954
+policy_arch: "continuous-ar"
+step: 1000
+best: 876.0
+mean_reward: 855.6000366210938
+policy_loss: 0.005155812752785749
+ppo_actor_loss: -0.00010281426511937752
+kl: 9.366957237944007e-05
+kl_penalty: 9.366957237944007e-05
+ppo_entropy: 0.06227613613009453
+ppo_clip_fraction: 0.0015625000232830644
+grad_norm: 0.019941447235155677
+advantage_mean: -1.2767564783189302e-16
+advantage_std: 0.10781786196185071
+posterior_mh_acceptance: 0.9625
+posterior_proposals: 400
+posterior_refreshes: 10
+fresh_policy_loss: -0.0006319060339592397
+replay_enabled: true
+replay_pool_size: 512
+replay_buffer_size: 128
+replay_batch_size: 10
+replay_fitness_mean: 868.0
+replay_fitness_best: 874.0
+replay_sampling_ess: 103.23443319750032
+replay_latent_ess: 29.472981086606353
+replay_nll_before: 0.060660605176263926
+replay_nll_after: 0.05787718786744988
+replay_loss_weighted: 0.0057877187867449885
+replay_seconds: 0.12183350003033411
+replay_ot_marginal_error: null
+replay_ot_iterations: null
+replay_assignment_entropy: null
+replay_latent_logp_std: null
+replay_valid_pairs: null
+replay_fitness_gap_mean: null
+replay_preference_margin_before: null
+replay_preference_margin_after: null
+replay_preference_loss_after: null
+generator_updates: 50000
+population_unique_fraction: 1.0
+posterior_latent_l2: 5.431443691253662
+elapsed: 811.4580750000023
+architecture_id: "continuous-ar-v1"
+objective_id: "continuous-posterior-ppo-replay-v1"
+optimizer: "adam"
+parameter_counts:
+  backbone: 32002
+  latent: 2048
+  total: 34050
+parameter_count: 34050
+latent_dim: 16
+alphabet_size: 2
+effective_reward: "raw"
+effective_baseline: "leave-one-out"
+utility_scale: 200.0
+surrogate: "clipped local categorical PPO plus baseline replay"
+ratio_scope: "per-bit"
+kl_direction: "old||live"
+ppo_ratio_reference: "training"
+ppo_kl_reference: "training"
+ppo_clip: 0.2
+ppo_kl_coef: 1.0
+ppo_entropy_coef: 0.01
+ppo_uniform_mix: 0.005
+probability_convention: "softmax plus uniform mixture"
+posterior_refresh_every: 5
+posterior_mh_steps: 4
+replay_capacity: 128
+replay_topk: 64
+replay_latent_candidates: 32
+replay_temperature: 10.0
+replay_coef: 0.1
+replay_variant: "baseline"
+replay_ot_eps: 0.25
+replay_ot_iters: 1000
+replay_ot_tolerance: 1e-05
+replay_target: "past unique elites sampled by softmax fitness"
+replay_assignment: "frozen behavior posterior on a Gaussian bank"
+replay_likelihood: "mean negative joint log-likelihood per bit"
+order: "fixed-natural"
+latent_prior: "N(0,I)"
+posterior_proposal: "pCN"
+effective_cross_training: "posterior"
+posterior_pcn_beta: 0.3
+cross_training: "posterior"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "shared-prefix-mlp+variable-linear-latent"
+started_at: "2026-12-02T02:50:25.570201+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+out: "runs\\olco-replay-baseline-d16-fadf63_qubo128-t5-puboi-i1-s1_20261202-025025-570201"
+best_solution: [0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1]
+native_objective_score: 876.0
+instance_id: "puboi_evo_n_128_t_5_i_1"

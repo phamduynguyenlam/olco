@@ -21,7 +21,7 @@ def config_log_values(config,out):
     if config.get('permutation_mode')=='independent':
         values.update(permutation_mode='independent',training_permutation_refresh_every=1)
     joint = config.get('objective')=='joint-ratio'
-    posterior = config.get('objective') in ('continuous-posterior-ppo','diffusion-posterior-ppo')
+    posterior = config.get('objective','').endswith(('-posterior-ppo','-posterior-ppo-replay'))
     if posterior:
         model = ('diffusion_steps','hidden','layers','attention_heads','ffn_dim','trajectory_training',
                  'posterior_reveal_block') if diffusion else ('latent_dim','posterior_pcn_beta')
@@ -37,6 +37,9 @@ def config_log_values(config,out):
         settings = ('latent_dim','latent_candidates','latent_refresh_every','ppo_epochs')
     for key in settings:
         if key in config:values[key]=config[key]
+    if config.get('objective')=='continuous-posterior-ppo-replay':
+        values.update({key:value for key,value in config.items()
+                       if key=='replay_variant' or key.startswith('replay_') and isinstance(value,(int,float))})
     if 'ppo_kl_coef' in config and config.get('objective')!='diffusion-weighted-elbo':
         values['kl_coef']=config['ppo_kl_coef']
     if config.get('mi_coef',0)>0:values['mi_coef']=config['mi_coef']
@@ -75,6 +78,9 @@ def train_log_values(row,gate_name=None):
     if 'posterior_mh_acceptance' in row:
         values['unique_solutions'] = row['unique_solutions']
         values.update({key:value for key,value in row.items() if key.startswith(('posterior_','ppo_','advantage_'))})
+    if 'replay_enabled' in row:
+        values['fresh_policy_loss'] = row['fresh_policy_loss']
+        values.update({key:value for key,value in row.items() if key.startswith('replay_')})
     return values
 
 

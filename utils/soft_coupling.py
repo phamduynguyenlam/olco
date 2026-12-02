@@ -9,20 +9,19 @@ SOFT_FIELDS = ('pairing_expected_cost','alpha_row_error','alpha_column_error',
 
 @torch.no_grad()
 def sinkhorn(cost, epsilon=.1, max_iters=200, tol=1e-6):
-    if cost.ndim!=2 or not len(cost) or cost.shape[0]!=cost.shape[1] or not torch.isfinite(cost).all():
-        raise ValueError('Sinkhorn expects a finite nonempty square cost matrix')
+    if cost.ndim!=2 or not cost.numel() or not torch.isfinite(cost).all():
+        raise ValueError('Sinkhorn expects a finite nonempty cost matrix')
     if not math.isfinite(epsilon) or epsilon<=0 or not isinstance(max_iters,int) or max_iters<1:
         raise ValueError('Invalid Sinkhorn epsilon/iteration limit')
-    n=len(cost)
+    rows,columns=cost.shape
     kernel=-cost.double()/epsilon
-    log_r=torch.zeros(n,device=cost.device,dtype=torch.double)
-    log_s=torch.zeros_like(log_r)
-    mass=-math.log(n)
+    log_s=kernel.new_zeros(columns)
+    row_mass,column_mass=-math.log(rows),-math.log(columns)
     for iteration in range(1,max_iters+1):
-        log_r=mass-torch.logsumexp(kernel+log_s[None,:],dim=1)
-        log_s=mass-torch.logsumexp(kernel+log_r[:,None],dim=0)
+        log_r=row_mass-torch.logsumexp(kernel+log_s[None,:],dim=1)
+        log_s=column_mass-torch.logsumexp(kernel+log_r[:,None],dim=0)
         plan=(kernel+log_r[:,None]+log_s[None,:]).exp()
-        error=max((plan.sum(0)-1/n).abs().max().item(),(plan.sum(1)-1/n).abs().max().item())
+        error=max((plan.sum(0)-1/columns).abs().max().item(),(plan.sum(1)-1/rows).abs().max().item())
         if error<=tol:
             break
     return plan,error,iteration

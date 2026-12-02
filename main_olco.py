@@ -9,9 +9,11 @@ OBJECTIVE_IDS = {
     'diffusion-path-ratio': 'diffusion-path-ratio-v1',
     'diffusion-weighted-elbo': 'diffusion-weighted-elbo-v1',
     'continuous-posterior-ppo': 'continuous-posterior-ppo-v1',
+    'continuous-posterior-ppo-replay': 'continuous-posterior-ppo-replay-v1',
     'diffusion-posterior-ppo': 'diffusion-posterior-ppo-v1',
 }
-POSTERIOR_OBJECTIVES = ('continuous-posterior-ppo','diffusion-posterior-ppo')
+CONTINUOUS_POSTERIOR_OBJECTIVES = ('continuous-posterior-ppo','continuous-posterior-ppo-replay')
+POSTERIOR_OBJECTIVES = (*CONTINUOUS_POSTERIOR_OBJECTIVES,'diffusion-posterior-ppo')
 DIFFUSION_OBJECTIVES = ('diffusion-path-ratio','diffusion-weighted-elbo','diffusion-posterior-ppo')
 
 
@@ -63,6 +65,16 @@ class Config:
     posterior_mh_steps: int = 4
     posterior_pcn_beta: float = .3
     posterior_reveal_block: int = 8
+    replay_pool_size: int = 512
+    replay_capacity: int = 128
+    replay_topk: int = 64
+    replay_batch_size: int = 10
+    replay_latent_candidates: int = 32
+    replay_temperature: float = 200.
+    replay_coef: float = .1
+    replay_variant: str = 'baseline'
+    replay_ot_eps: float = .25
+    replay_ot_iters: int = 1000
     ppo_epochs: int = 4
     hidden: int = 64
     layers: int = 2
@@ -90,7 +102,8 @@ class Config:
             'cross_training':('auto','none','prior','low-pop-likelihood','posterior'),
             'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear'),
-            'trajectory_training':('auto','same','cross','posterior')}
+            'trajectory_training':('auto','same','cross','posterior'),
+            'replay_variant':('baseline','latent-off','balanced','preference-transfer')}
         for name,options in choices.items():
             if getattr(self,name) not in options:
                 raise ValueError(f'{name} must be one of {options}')
@@ -99,8 +112,8 @@ class Config:
         diffusion = self.policy_arch=='masked-diffusion'
         if diffusion!=(self.objective in DIFFUSION_OBJECTIVES):
             raise ValueError('Diffusion objectives require --policy-arch masked-diffusion and vice versa')
-        if (self.resolved_cross_training=='posterior')!=(self.objective=='continuous-posterior-ppo'):
-            raise ValueError('Posterior latent training requires continuous-posterior-ppo and vice versa')
+        if (self.resolved_cross_training=='posterior')!=(self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES):
+            raise ValueError('Posterior latent training requires a continuous posterior PPO objective and vice versa')
         if (self.resolved_trajectory_training=='posterior')!=(self.objective=='diffusion-posterior-ppo'):
             raise ValueError('Posterior trajectory training requires diffusion-posterior-ppo and vice versa')
         if self.uses_posterior_ppo:
@@ -118,6 +131,19 @@ class Config:
                 raise ValueError('Posterior refresh interval, MH steps and reveal block must be positive')
             if not 0<self.posterior_pcn_beta<=1:
                 raise ValueError('posterior-pcn-beta must be in (0,1]')
+        if self.objective!='continuous-posterior-ppo-replay' and self.replay_variant!='baseline':
+            raise ValueError('Replay variants require --objective continuous-posterior-ppo-replay')
+        if self.uses_replay:
+            if not self.replay_pool_size>=self.replay_capacity>=self.replay_topk>=1:
+                raise ValueError('Replay requires pool size >= capacity >= topk >= 1')
+            if self.replay_batch_size<1 or self.replay_latent_candidates<1:
+                raise ValueError('Replay batch size and latent candidates must be positive')
+            if not math.isfinite(self.replay_temperature) or self.replay_temperature<=0:
+                raise ValueError('Replay temperature must be finite and positive')
+            if not math.isfinite(self.replay_coef) or self.replay_coef<0:
+                raise ValueError('Replay coefficient must be finite and nonnegative')
+            if not math.isfinite(self.replay_ot_eps) or self.replay_ot_eps<=0 or self.replay_ot_iters<1:
+                raise ValueError('Replay OT epsilon and iteration limit must be positive')
         if diffusion:
             if (self.resolved_cross_training!='none' or self.permutation_mode!='fixed' or self.mi_coef!=0
                     or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'
@@ -194,13 +220,21 @@ class Config:
     def resolved_cross_training(self):
         if self.cross_training!='auto':
             return self.cross_training
-        if self.objective=='continuous-posterior-ppo':
+        if self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES:
             return 'posterior'
         return 'prior' if self.objective=='joint-ratio' else 'none'
 
     @property
     def uses_posterior_ppo(self):
         return self.objective in POSTERIOR_OBJECTIVES
+
+    @property
+    def uses_replay(self):
+        return self.objective=='continuous-posterior-ppo-replay'
+
+    @property
+    def latent_off(self):
+        return self.uses_replay and self.replay_variant=='latent-off'
 
     @property
     def resolved_trajectory_training(self):
@@ -236,6 +270,16 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'posterior_mh_steps': 'MH steps per refresh for each evaluated endpoint',
  'posterior_pcn_beta': 'pCN proposal noise coefficient for continuous latent MH',
  'posterior_reveal_block': 'Number of reveal times resampled per diffusion MH proposal',
+ 'replay_pool_size': 'Maximum unique historical candidates for continuous PPO replay',
+ 'replay_capacity': 'Size of the replay view after selecting fitness and Hamming-diverse elites',
+ 'replay_topk': 'Mandatory highest-fitness entries in the replay view',
+ 'replay_batch_size': 'Historical endpoints drawn per round, with replacement',
+ 'replay_latent_candidates': 'Gaussian candidates for the frozen replay latent assignment',
+ 'replay_temperature': 'Softmax fitness temperature for sampling historical endpoints',
+ 'replay_coef': 'Coefficient of the auxiliary weighted likelihood loss; zero bypasses replay',
+ 'replay_variant': 'Continuous PPO replay mode: baseline, latent-off, balanced, or preference-transfer',
+ 'replay_ot_eps': 'Balanced replay Sinkhorn epsilon on full-solution NLL',
+ 'replay_ot_iters': 'Maximum Sinkhorn iterations for balanced replay',
  'reward_temperature': 'Raw fitness softmax temperature for diffusion-weighted-elbo',
  'mi_coef': 'Batch contrastive MI bonus added AFTER signed fitness rank; v1 requires none/fixed; 0 disables',
  'ot_eps': 'Soft Sinkhorn entropic temperature in the units of the selected cost',

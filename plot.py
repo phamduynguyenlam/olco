@@ -64,6 +64,13 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('objective')=='continuous-posterior-ppo-replay':
+        variant = config.get('replay_variant','baseline')
+        label = (f"{config['objective']}/{variant}/capacity={config['replay_capacity']}/coef={config['replay_coef']}"
+                 f"/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}")
+        if variant=='balanced':
+            label += f"/eps={config['replay_ot_eps']:g}/iters={config['replay_ot_iters']}"
+        return label
     if config.get('objective') in POSTERIOR_OBJECTIVES:
         return f"{config['objective']}/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}"
     if config.get('policy_arch')=='masked-diffusion':
@@ -104,6 +111,8 @@ def problem_group(config):
     if config.get('objective') in POSTERIOR_OBJECTIVES:
         keys += ('ppo_clip','ppo_entropy_coef','ppo_uniform_mix','posterior_mh_steps','posterior_refresh_every')
         keys += ('posterior_reveal_block',) if config.get('policy_arch')=='masked-diffusion' else ('utility_scale','posterior_pcn_beta')
+    if config.get('objective')=='continuous-posterior-ppo-replay':
+        keys += ('replay_pool_size','replay_topk','replay_batch_size','replay_latent_candidates','replay_temperature')
     return json.dumps([(k,config.get(k,defaults.get(k))) for k in keys],sort_keys=True)
 
 

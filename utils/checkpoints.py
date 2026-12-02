@@ -74,8 +74,17 @@ def load_checkpoint(path,device='cpu'):
         label = 'continuous' if architecture==ARCHITECTURE else 'diffusion'
         raise ValueError(f'Unknown {label} checkpoint config fields: {sorted(unknown)}')
     config=Config(**saved).validate()
+    if config.uses_replay and config.replay_coef>0:
+        replay = payload.get('replay_buffer')
+        if not isinstance(replay,dict) or 'posterior_population' not in payload:
+            raise ValueError('Replay checkpoint is missing the candidate pool or population state')
+        limits = ('pool_size','capacity','topk')
+        if replay.get('version')!=1 or any(replay.get(key)!=getattr(config,'replay_'+key) for key in limits):
+            raise ValueError('Replay checkpoint candidate pool does not match its config')
     policy=make_policy(config,payload['benchmark'].alphabet_size,device)
     policy.load_state_dict(payload['policy'],strict=True)
+    if config.latent_off and policy.latent_weight.detach().count_nonzero().item():
+        raise ValueError('Latent-off checkpoint must have zero latent weights')
     payload['structural_distribution'],payload['resolved_config']=None,config
     payload['policy_metadata']=policy_metadata(policy,config)
     return policy,payload

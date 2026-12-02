@@ -11,7 +11,10 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --problem qubo or nk; --n; --epistasis | Binary benchmark; QUBO type / NK K |
 | --instance-source; --instance; --instance-path; --instance-seed | Existing benchmark loaders |
 | --latent-dim 16 | One fixed-prior Gaussian vector per solution |
-| --objective | `continuous-posterior-ppo` and `diffusion-posterior-ppo` select the posterior pilots. `rl-eda` remains the CLI default. Joint ratio, diffusion path ratio and weighted ELBO are available as controls |
+| --objective | `continuous-posterior-ppo` and `diffusion-posterior-ppo` select the posterior pilots. `continuous-posterior-ppo-replay` adds elite replay. `rl-eda` remains the CLI default |
+| --replay-pool-size; --replay-capacity; --replay-topk | Limits for the historical candidate pool, replay view, and mandatory highest-fitness entries |
+| --replay-batch-size; --replay-latent-candidates; --replay-temperature; --replay-coef | Replay sampling, frozen latent bank and auxiliary loss settings |
+| --replay-variant; --replay-ot-eps; --replay-ot-iters | Replay mode and balanced replay Sinkhorn controls. Modes are `baseline`, `latent-off`, `balanced`, and `preference-transfer` |
 | --policy-arch continuous-ar/masked-diffusion | Generator architecture. Pair masked diffusion with a diffusion objective |
 | --diffusion-steps 16; --attention-heads 4; --ffn-dim 128 | Reveal stages and bidirectional Transformer settings |
 | --trajectory-training auto/same/cross/posterior | Generation schedule, independent redraw or posterior MH. Auto selects by objective |
@@ -52,3 +55,5 @@ include population_unique_fraction and cumulative duplicate_rate, not DAG stats.
 [Masked diffusion objectives and 5,000 FE commands](masked_diffusion.md).
 
 [Posterior PPO objectives and 10,000 FE commands](posterior_ppo.md).
+
+[Continuous posterior PPO with weighted-likelihood replay](continuous_replay.md).

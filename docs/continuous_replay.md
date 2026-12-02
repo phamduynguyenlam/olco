@@ -1,0 +1,71 @@
+# Continuous posterior PPO with weighted-likelihood replay
+
+The `continuous-posterior-ppo-replay` objective adds historical fitting to
+continuous posterior PPO. Each round still evaluates only the fresh population
+and computes PPO advantages and pCN-MH contexts from those fresh samples.
+
+The archive has up to 512 unique candidates ordered by fitness. Each replay
+view keeps the top 64, then uses farthest-point selection by Hamming distance
+until it reaches 128 entries or exhausts the pool. Distance ties prefer higher
+fitness, then the lexicographic bitstring. Repeated observations of a bitstring
+keep its original entry. Each round draws 10 endpoints with replacement by
+softmax fitness at temperature 200. The current population is appended only
+after its optimizer updates, so the first round uses PPO alone.
+
+## Replay variants
+
+Use `--replay-variant` with `--objective continuous-posterior-ppo-replay`.
+The benchmark with best-so-far 866 uses `baseline`, `--replay-temperature 10`
+and `--replay-coef 0.1`.
+
+| Mode | Fresh PPO context | Auxiliary loss |
+| --- | --- | --- |
+| `baseline` | pCN posterior | Joint NLL with an independent posterior assignment per replay row |
+| `latent-off` | Zero latent, no MH | Joint NLL at zero latent with the latent weights frozen at zero |
+| `balanced` | pCN posterior | Joint NLL with a frozen rectangular Sinkhorn plan on full-solution NLL |
+| `preference-transfer` | pCN posterior | Reference-relative joint log preference of a strictly fitter historical winner over each eligible fresh endpoint |
+
+Balanced replay uses uniform row and column marginals with
+`--replay-ot-eps 0.25 --replay-ot-iters 1000` and a marginal tolerance of
+`1e-5`. It samples one latent per row from the plan each step. The diagnostics
+include marginal residual, row entropy in nats and mean within-row standard
+deviation of the joint log-likelihood across the bank.
+
+Preference transfer draws at most one winner per fresh endpoint from the
+existing elite view. It holds the winners fixed and recomputes both frozen
+reference log-likelihoods at each fresh posterior refresh. It logs the number
+of pairs, their mean fitness gap and the reference-relative preference
+margin between the frozen snapshot and final live policy at the final
+training contexts. Each mode uses the same fresh oracle budget and number
+of optimizer steps.
+
+## Baseline replay
+
+The frozen behavior policy scores each selected replay endpoint against 32
+Gaussian latents. The softmax over joint log-likelihoods defines the assignment
+for the round. Every epoch samples one latent per endpoint from that assignment
+and minimizes mean negative joint log-likelihood per bit. Endpoint sampling
+already incorporates fitness weights. The replay term is multiplied by 0.1 and
+added to PPO before the shared backward pass and gradient clip.
+
+The finite-bank negative log marginal is bounded by expected conditional NLL
+plus KL of the assignment to uniform, with equality at the bank posterior of
+the reference policy. This KL is constant during the round. Logged replay NLL
+is the conditional term averaged exactly over the fixed assignment, before and
+after training. `policy_loss` is the final fresh loss plus the weighted final
+replay NLL. PPO actor, KL and entropy refer to the fresh batch. Replay sizes
+refer to the past data available at the start of the round. `replay_seconds`
+includes replay sampling, scoring and buffer maintenance. Shared backward and
+Adam time are included in overall elapsed time.
+
+Replay uses private RNG streams for endpoints, bank and assignment draws. The
+checkpoint stores the full candidate pool and the population index. The replay
+view can be rebuilt with `EliteReplayBuffer.load_state_dict`. Setting
+`--replay-coef 0` bypasses the buffer and all replay draws.
+
+Run from the repository root in PowerShell with QUBO128 type 5, instance 1,
+seed 0 and 10,000 FE.
+
+```powershell
+python run.py --objective continuous-posterior-ppo-replay --policy-arch continuous-ar --cross-training posterior --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --hidden 64 --layers 2 --embedding-dim 16 --posterior-pcn-beta 0.3 --posterior-mh-steps 4 --posterior-refresh-every 5 --ppo-epochs 50 --ppo-clip 0.2 --ppo-kl-coef 1 --ppo-entropy-coef 0.01 --ppo-uniform-mix 0.005 --utility-scale 200 --lr 0.0001 --grad-clip 10 --replay-pool-size 512 --replay-capacity 128 --replay-topk 64 --replay-batch-size 10 --replay-latent-candidates 32 --replay-temperature 10 --replay-coef 0.1 --replay-variant baseline --device cuda:0 --log-every 1 --seed 0
+```

@@ -95,17 +95,20 @@ class PosteriorChain:
         return accepted
 
 
-def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score, config):
+def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score, config,
+                        auxiliary_loss_fn=None, *, advance_posterior=True):
     """Run one population with persistent MH state and frozen rewards."""
     advantage = leave_one_out_advantage(rewards,config.utility_scale)
     accepted = refreshes = 0
     for epoch in range(config.ppo_epochs):
-        if epoch%config.posterior_refresh_every==0:
+        if advance_posterior and epoch%config.posterior_refresh_every==0:
             accepted += chain.advance(config.posterior_mh_steps)
             refreshes += 1
         optimizer.zero_grad(set_to_none=True)
         loss,_ = categorical_ppo(live_score(chain.context),chain.old_logs,endpoint,advantage,
                                  config.ppo_clip,config.ppo_kl_coef,config.ppo_entropy_coef)
+        if auxiliary_loss_fn is not None:
+            loss = loss+auxiliary_loss_fn(epoch)
         if not torch.isfinite(loss):
             raise FloatingPointError('Nonfinite posterior PPO loss')
         loss.backward()
@@ -119,6 +122,7 @@ def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score,
         'policy_loss':loss.item(), **{key:value.item() for key,value in diagnostics.items()},
         'grad_norm':norm.item(), 'advantage_mean':advantage.mean().item(),
         'advantage_std':advantage.std(unbiased=False).item(),
-        'posterior_mh_acceptance':accepted.item()/proposals, 'posterior_proposals':proposals,
+        'posterior_mh_acceptance':accepted.item()/proposals if proposals else None,
+        'posterior_proposals':proposals,
         'posterior_refreshes':refreshes,
     }

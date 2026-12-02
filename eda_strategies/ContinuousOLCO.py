@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import math
+from time import perf_counter
 import torch
 from .Abstract_EDA import Abstract_EDA
 from utils.olco_utils import make_policy
@@ -13,6 +14,8 @@ from utils.continuous_lookahead import select_assignment,LOOKAHEAD_FIELDS
 from utils.soft_coupling import sinkhorn,normalize_plan,SOFT_FIELDS
 from utils.latent_specialization import specialization_bonus
 from utils.posterior_ppo import PosteriorChain,propose_pcn,train_posterior_ppo
+from utils.elite_replay import EliteReplayBuffer
+from utils.replay_weighted_likelihood import REPLAY_FIELDS,PreferenceReplay,ReplayContext
 
 
 def select_latents(ell, batch_size, mode):
@@ -47,6 +50,8 @@ class ContinuousOLCO(Abstract_EDA):
         self._alignment_context = None
         self._lookahead_context = None
         self.virtual_steps = 0
+        self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk)
+                              if config.uses_replay and config.replay_coef>0 else None)
 
     def rng(self, stream, epoch):
         seed = (self.config.seed+104729*self.population+1000000007*stream+1000000000039*(epoch+1))%(2**63-1)
@@ -54,7 +59,10 @@ class ContinuousOLCO(Abstract_EDA):
 
     def checkpoint_state(self):
         if self.config.uses_posterior_ppo:
-            return {'posterior_population':self.population}
+            state = {'posterior_population':self.population}
+            if self.replay_buffer is not None:
+                state['replay_buffer'] = self.replay_buffer.state_dict()
+            return state
         if self.config.objective=='joint-ratio':
             return {'reward_history':self.processor.state_dict()}
         state = {'baseline':self.processor.value}
@@ -66,6 +74,8 @@ class ContinuousOLCO(Abstract_EDA):
         B = self.config.batch_size if batch_size is None else batch_size
         self._behavior = copy.deepcopy(self.policy).eval().requires_grad_(False)
         U = torch.randn(B,self.config.latent_dim,device=self.device)
+        if self.config.latent_off:
+            U.zero_()  # Preserve the generation RNG draw schedule of the matched baseline.
         hybrid = self.config.permutation_mode=='independent'
         self._generation_orders = self.sample_orders(B,3,-1) if hybrid else None
         sample_kwargs = {'orders':self._generation_orders} if hybrid else {}
@@ -194,14 +204,79 @@ class ContinuousOLCO(Abstract_EDA):
     def _update_posterior(self, X, rewards):
         _,generation_latent,_,old_logs,_ = self._rollout
         config = self.config
+        buffer = self.replay_buffer
+        replay = None
+        preference = None
+        auxiliary = None
+        seconds = 0.
+        if config.uses_replay:
+            replay_metrics = dict.fromkeys(REPLAY_FIELDS)
+            replay_metrics.update(replay_enabled=False,replay_pool_size=0,replay_buffer_size=0,
+                                  replay_batch_size=0,replay_loss_weighted=0.)
+            if config.replay_variant=='preference-transfer':
+                replay_metrics['replay_valid_pairs'] = 0
+        # Synchronize only timed replay work. Shared backward and Adam are timed by the runner.
+        def replay_clock():
+            if X.is_cuda:
+                torch.cuda.synchronize(X.device)
+            return perf_counter()
+
         chain = PosteriorChain(X,generation_latent,old_logs,
             lambda latent:self._behavior.action_logits(X,latent).log_softmax(-1),
             lambda latent,generator:propose_pcn(latent,generator,config.posterior_pcn_beta),
             self.rng(4,-1))
+        if buffer:
+            start = replay_clock()
+            elites = buffer.select_elites()
+            replay_metrics.update(replay_pool_size=len(buffer),replay_buffer_size=len(elites))
+            if config.replay_variant=='preference-transfer':
+                preference = PreferenceReplay.prepare(X,rewards,elites,config.replay_temperature,self.rng(21,-1))
+                if preference is not None:
+                    count = len(preference.rows)
+                    replay_metrics.update(replay_enabled=True,replay_batch_size=count,replay_valid_pairs=count)
+            else:
+                replay_x,replay_rewards,sampling_ess = buffer.sample(
+                    config.replay_batch_size,config.replay_temperature,self.rng(21,-1))
+                replay = ReplayContext.prepare(self._behavior,replay_x,replay_rewards,config,self.rng(22,-1))
+                replay_rng = self.rng(23,-1)
+                replay_metrics.update(replay_enabled=True,replay_batch_size=len(replay_x),
+                                      replay_sampling_ess=sampling_ess,replay_nll_before=replay.nll_before)
+
+            def auxiliary(epoch):
+                nonlocal seconds
+                start = replay_clock()
+                if preference is None:
+                    loss = replay.loss(self.policy,replay_rng)
+                else:
+                    if epoch%config.posterior_refresh_every==0:
+                        preference.refresh(self._behavior,chain.context)
+                    loss = preference.loss(self.policy)
+                seconds += replay_clock()-start
+                return config.replay_coef*loss
+
+            if replay is None and preference is None:
+                auxiliary = None
+            seconds += replay_clock()-start
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         self.latent_records = []
         metrics = train_posterior_ppo(self.policy,self.optimizer,X,rewards,chain,
-            lambda latent:self.policy.action_logits(X,latent).log_softmax(-1),config)
+            lambda latent:self.policy.action_logits(X,latent).log_softmax(-1),config,
+            auxiliary_loss_fn=auxiliary,advance_posterior=not config.latent_off)
+        if config.uses_replay:
+            if buffer is not None:
+                start = replay_clock()
+                if replay is not None:
+                    replay_metrics.update(replay.diagnostics(self.policy))
+                    replay_metrics['replay_loss_weighted'] = config.replay_coef*replay_metrics['replay_nll_after']
+                elif preference is not None:
+                    replay_metrics.update(preference.diagnostics(self.policy))
+                    replay_metrics['replay_loss_weighted'] = config.replay_coef*replay_metrics['replay_preference_loss_after']
+                buffer.add(X,rewards,generation_latent,self.population)
+                seconds += replay_clock()-start
+            replay_metrics['fresh_policy_loss'] = metrics['policy_loss']
+            replay_metrics['replay_seconds'] = seconds
+            metrics['policy_loss'] += replay_metrics['replay_loss_weighted']
+            metrics.update(replay_metrics)
         self.generator_updates += config.ppo_epochs
         self.population += 1
         return {

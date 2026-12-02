@@ -1,6 +1,7 @@
 """Continuous AR factory and versioned metadata."""
 from .continuous_policy import ContinuousARPolicy
 from main_olco import OBJECTIVE_IDS
+from .replay_weighted_likelihood import REPLAY_OT_TOL,REPLAY_SETTINGS
 
 ARCHITECTURES = {'continuous-ar':'continuous-ar-v1','masked-diffusion':'masked-diffusion-v1'}
 
@@ -13,8 +14,32 @@ def make_policy(config,alphabet_size,device='cpu'):
             config.layers,config.attention_heads,config.ffn_dim,uniform_mix=uniform_mix).to(device)
     if config.policy_arch!='continuous-ar' or alphabet_size!=2:
         raise ValueError('OLCO supports continuous-ar with a binary alphabet only')
-    return ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
+    policy = ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
         config.embedding_dim,config.likelihood_chunk_size,config.probability_floor,uniform_mix=uniform_mix).to(device)
+    if config.latent_off:
+        policy.latent_weight.detach().zero_()
+        policy.latent_weight.requires_grad_(False)
+    return policy
+
+
+def replay_metadata(config):
+    variant = config.replay_variant
+    assignment = {
+        'baseline':'frozen behavior posterior on a Gaussian bank',
+        'latent-off':'zero latent for all contexts',
+        'balanced':'frozen balanced Sinkhorn coupling on a Gaussian bank',
+        'preference-transfer':'fresh posterior context shared by historical winner and fresh loser',
+    }[variant]
+    return {
+        **{key:getattr(config,key) for key in REPLAY_SETTINGS},
+        'replay_ot_tolerance':REPLAY_OT_TOL,
+        'replay_target':('strictly fitter historical elite sampled by softmax fitness per fresh endpoint'
+                         if variant=='preference-transfer' else 'past unique elites sampled by softmax fitness'),
+        'replay_assignment':assignment,
+        'replay_likelihood':('negative logsigmoid of the reference-relative joint preference margin per bit'
+                             if variant=='preference-transfer' else 'mean negative joint log-likelihood per bit'),
+        'surrogate':f'clipped local categorical PPO plus {variant} replay',
+    }
 
 
 def policy_metadata(policy,config):
@@ -35,12 +60,15 @@ def policy_metadata(policy,config):
             'ppo_entropy_coef':config.ppo_entropy_coef, 'ppo_uniform_mix':policy.uniform_mix,
             'probability_convention':'softmax plus uniform mixture',
             'posterior_refresh_every':config.posterior_refresh_every, 'posterior_mh_steps':config.posterior_mh_steps,
+            **(replay_metadata(config) if config.uses_replay else {}),
             **({'diffusion_steps':policy.steps, 'hidden':config.hidden, 'layers':config.layers,
                 'attention_heads':config.attention_heads, 'ffn_dim':config.ffn_dim,
                 'mask_token':policy.mask_token, 'trajectory_training':'posterior',
                 'trajectory_prior':'iid uniform reveal steps in [1,T]', 'posterior_proposal':'uniform block redraw',
                 'posterior_reveal_block':config.posterior_reveal_block} if diffusion else
-               {'order':'fixed-natural', 'latent_prior':'N(0,I)', 'posterior_proposal':'pCN',
+               {'order':'fixed-natural', 'latent_prior':'zero' if config.latent_off else 'N(0,I)',
+                'posterior_proposal':'none' if config.latent_off else 'pCN',
+                'effective_cross_training':'none' if config.latent_off else 'posterior',
                 'posterior_pcn_beta':config.posterior_pcn_beta, 'cross_training':'posterior',
                 'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type}),
         }
