@@ -23,7 +23,7 @@ METRICS=['policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalt
 def train_continuous(config):
     fields = []
     if config.uses_posterior_ppo:
-        fields.extend((*POSTERIOR_PPO_FIELDS,'posterior_latent_l2'))
+        fields.extend((*POSTERIOR_PPO_FIELDS,'posterior_latent_l2','latent_context_sensitivity'))
     if config.uses_replay:
         fields.extend(REPLAY_FIELDS)
     if config.objective=='joint-ratio':

@@ -11,13 +11,14 @@ class MaskedDiffusionPolicy(nn.Module):
     policy_arch = 'masked-diffusion'
 
     def __init__(self, dimension, alphabet_size=2, steps=16, hidden=64, layers=2,
-                 heads=4, ffn_dim=128, uniform_mix=0.):
+                 heads=4, ffn_dim=128, uniform_mix=0., likelihood_chunk_size=128):
         super().__init__()
         if min(dimension,alphabet_size,steps,hidden,layers,heads,ffn_dim)<1 or hidden%heads:
             raise ValueError('Invalid masked diffusion model dimensions or attention heads')
         self.dimension = dimension
         self.alphabet_size = alphabet_size
         self.steps = steps
+        self.likelihood_chunk_size = likelihood_chunk_size
         self.mask_token = alphabet_size
         if not 0<=uniform_mix<1:
             raise ValueError('Diffusion uniform mixture must be in [0,1)')
@@ -101,6 +102,10 @@ class MaskedDiffusionPolicy(nn.Module):
 
     def path_token_log_prob(self, endpoint, reveal_steps):
         return self.score_path(endpoint,reveal_steps)[0]
+
+    def log_prob(self, endpoint, reveal_steps):
+        """Conditional endpoint log likelihood given the reveal schedule."""
+        return self.path_token_log_prob(endpoint,reveal_steps)
 
     def path_log_prob(self, endpoint, reveal_steps):
         return self.path_token_log_prob(endpoint,reveal_steps)-self.dimension*math.log(self.steps)

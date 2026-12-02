@@ -13,7 +13,8 @@ class ContinuousARPolicy(nn.Module):
     combiner_type = 'shared-prefix-mlp+variable-linear-latent'
 
     def __init__(self, dimension, latent_dim=16, hidden=64, layers=2,
-                 embedding_dim=16, likelihood_chunk_size=128, probability_floor=0., uniform_mix=0.):
+                 embedding_dim=16, likelihood_chunk_size=128, probability_floor=0., uniform_mix=0.,
+                 *, latent_conditioning='linear', latent_interaction_rank=4, conditioning_seed=0):
         super().__init__()
         self.dimension, self.latent_dim = dimension, latent_dim
         self.alphabet_size = 2
@@ -26,11 +27,44 @@ class ContinuousARPolicy(nn.Module):
         self.uniform_mix = uniform_mix
         self.backbone = MaskedConditionalNetwork(dimension,2,hidden,layers,embedding_dim)
         self.latent_weight = nn.Parameter(torch.empty(dimension,latent_dim).normal_(std=.01))
+        if latent_conditioning not in ('linear','bilinear') or latent_interaction_rank<1:
+            raise ValueError('Invalid latent conditioning or interaction rank')
+        self.latent_conditioning = latent_conditioning
+        self.latent_interaction_rank = latent_interaction_rank
+        if latent_conditioning=='bilinear':
+            rank = latent_interaction_rank
+            generator = torch.Generator(device=self.latent_weight.device)
+            generator.manual_seed((conditioning_seed+1000000007)%(2**63-1))
+            self.latent_interaction = nn.Parameter(self.latent_weight.new_zeros(dimension,rank,latent_dim))
+            self.context_projection = nn.Parameter(
+                self.latent_weight.new_empty(rank,hidden).normal_(std=hidden**-.5,generator=generator))
+            self.combiner_type = 'shared-prefix-mlp+variable-linear-latent+bilinear-adapter'
+            self.input_encoding = 'masked-onehot+visibility+target-embedding+bilinear-latent'
+
+    def latent_parameters(self):
+        if self.latent_conditioning=='bilinear':
+            return self.latent_weight,self.latent_interaction,self.context_projection
+        return (self.latent_weight,)
+
+    def _bit_logits(self, X, U, visibility, variables):
+        latent = (self.latent_weight[variables]*U).sum(-1)
+        if self.latent_conditioning=='bilinear':
+            raw,hidden = self.backbone(X,visibility,variables,return_hidden=True)
+            if visibility.ndim==3:
+                # Teacher forcing is indexed by natural variable ID for every row.
+                projected = torch.einsum('nrd,bd->bnr',self.latent_interaction,U[:,0])
+            else:
+                projected = (self.latent_interaction[variables]@U.unsqueeze(-1)).squeeze(-1)
+            interaction = (projected*F.linear(hidden,self.context_projection)).sum(-1)
+            latent = latent+interaction/math.sqrt(self.latent_interaction_rank)
+        else:
+            raw = self.backbone(X,visibility,variables)
+        return raw[...,1]-raw[...,0]+latent
 
     def _logits(self, X, U, visibility, variables):
-        raw = self.backbone(X,visibility,variables)
-        latent = (self.latent_weight[variables]*U).sum(-1)
-        bit_logit = raw[...,1]-raw[...,0]+latent
+        return self._categorical_logits(self._bit_logits(X,U,visibility,variables))
+
+    def _categorical_logits(self, bit_logit):
         if self.probability_floor:
             # Same hard thresholds (including zero boundary gradients) as
             # RL-EDA. Return normalized log probabilities as categorical logits
@@ -48,20 +82,40 @@ class ContinuousARPolicy(nn.Module):
             raise ValueError('Each order must be a permutation of 0,...,n-1')
 
     def action_logits(self, X, U, orders=None):
+        return self._categorical_logits(self._action_bit_logits(X,U,orders))
+
+    def _natural_prefix(self, X):
+        prefix = torch.ones(self.dimension,self.dimension,device=X.device,dtype=torch.bool).tril(-1)
+        return prefix.expand(len(X),-1,-1)
+
+    def _action_bit_logits(self, X, U, orders=None):
         if X.shape != (len(U),self.dimension) or U.shape != (len(X),self.latent_dim):
             raise ValueError('Incompatible continuous solution/latent shapes')
         if not ((X==0)|(X==1)).all():
             raise ValueError('continuous-ar requires binary solutions')
         variables = torch.arange(self.dimension,device=X.device).expand(len(X),-1)
         if orders is None:
-            prefix = torch.ones(self.dimension,self.dimension,device=X.device,dtype=torch.bool).tril(-1)
-            prefix = prefix.expand(len(X),-1,-1)
+            prefix = self._natural_prefix(X)
         else:
             self._validate_orders(orders,len(X),X.device)
             positions = orders.argsort(-1)
             # Output remains indexed by variable, not by generation step.
             prefix = positions[:,None,:] < positions[:,:,None]
-        return self._logits(X,U[:,None,:],prefix,variables)
+        return self._bit_logits(X,U[:,None,:],prefix,variables)
+
+    @torch.no_grad()
+    def latent_context_sensitivity(self, X, Z):
+        """Mean over variables of the prefix-wise std of a raw logit contrast."""
+        if Z.shape!=(2,self.latent_dim):
+            raise ValueError('Expected one latent pair for the prefix panel')
+        if self.latent_conditioning=='linear':
+            return 0.
+        # The backbone cancels in the contrast; the linear bias is constant across prefixes.
+        variables = torch.arange(self.dimension,device=X.device).expand(len(X),-1)
+        _,hidden = self.backbone(X,self._natural_prefix(X),variables,return_hidden=True)
+        projected = self.latent_interaction@(Z[0]-Z[1])
+        contrast = (F.linear(hidden,self.context_projection)*projected).sum(-1)
+        return contrast.double().std(dim=0,unbiased=False).mean().item()/math.sqrt(self.latent_interaction_rank)
 
     @torch.no_grad()
     def sample(self, U, return_action_log_probs=False, orders=None):
@@ -105,4 +159,7 @@ class ContinuousARPolicy(nn.Module):
 
     def parameter_counts(self):
         return {'backbone':sum(p.numel() for p in self.backbone.parameters()),
-                'latent':self.latent_weight.numel(), 'total':sum(p.numel() for p in self.parameters())}
+                'latent':self.latent_weight.numel(),
+                **({'latent_adapter':self.latent_interaction.numel()+self.context_projection.numel()}
+                   if self.latent_conditioning=='bilinear' else {}),
+                'total':sum(p.numel() for p in self.parameters())}

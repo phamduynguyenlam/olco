@@ -11,14 +11,18 @@ def make_policy(config,alphabet_size,device='cpu'):
     if config.policy_arch=='masked-diffusion':
         from .diffusion_policy import MaskedDiffusionPolicy
         return MaskedDiffusionPolicy(config.n,alphabet_size,config.diffusion_steps,config.hidden,
-            config.layers,config.attention_heads,config.ffn_dim,uniform_mix=uniform_mix).to(device)
+            config.layers,config.attention_heads,config.ffn_dim,uniform_mix=uniform_mix,
+            likelihood_chunk_size=config.likelihood_chunk_size).to(device)
     if config.policy_arch!='continuous-ar' or alphabet_size!=2:
         raise ValueError('OLCO supports continuous-ar with a binary alphabet only')
     policy = ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
-        config.embedding_dim,config.likelihood_chunk_size,config.probability_floor,uniform_mix=uniform_mix).to(device)
+        config.embedding_dim,config.likelihood_chunk_size,config.probability_floor,uniform_mix=uniform_mix,
+        latent_conditioning=config.latent_conditioning,latent_interaction_rank=config.latent_interaction_rank,
+        conditioning_seed=config.seed).to(device)
     if config.latent_off:
-        policy.latent_weight.detach().zero_()
-        policy.latent_weight.requires_grad_(False)
+        for parameter in policy.latent_parameters():
+            parameter.detach().zero_()
+            parameter.requires_grad_(False)
     return policy
 
 
@@ -31,24 +35,33 @@ def replay_metadata(config):
         'preference-transfer':'fresh posterior context shared by historical winner and fresh loser',
         'fresh-generation':'frozen behavior posterior on a Gaussian bank',
         'replay-generation':'stored generation latent paired with each historical endpoint',
+        'both-generation':'stored generation latent paired with each historical endpoint',
+        'replay-only':'frozen behavior posterior on a Gaussian bank',
     }[variant]
+    if config.policy_arch=='masked-diffusion':
+        assignment = 'frozen behavior posterior on a uniform reveal schedule bank'
     return {
         **{key:getattr(config,key) for key in REPLAY_SETTINGS},
         'replay_ot_tolerance':REPLAY_OT_TOL,
         'replay_target':('strictly fitter historical elite sampled by softmax fitness per fresh endpoint'
                          if variant=='preference-transfer' else 'past unique elites sampled by softmax fitness'),
         'replay_assignment':assignment,
-        'fresh_training_context':('generation' if variant=='fresh-generation' else
+        'fresh_training_context':('none' if variant=='replay-only' else
+                                  'generation' if config.fresh_generation_latent else
                                   'zero' if config.latent_off else 'posterior'),
         'replay_likelihood':('negative logsigmoid of the reference-relative joint preference margin per bit'
                              if variant=='preference-transfer' else 'mean negative joint log-likelihood per bit'),
-        'surrogate':f'clipped local categorical PPO plus {variant} replay',
+        'surrogate':('fitness-weighted historical likelihood replay only' if variant=='replay-only'
+                     else f'clipped local categorical PPO plus {variant} replay'),
     }
 
 
 def policy_metadata(policy,config):
     if config.uses_posterior_ppo:
         diffusion = policy.policy_arch=='masked-diffusion'
+        replay_only = config.replay_variant=='replay-only'
+        reference = 'none' if replay_only else 'generation' if config.fresh_generation_latent else 'training'
+        has_mh = not (replay_only or config.latent_off or config.fresh_generation_latent)
         counts = policy.parameter_counts()
         return {
             'architecture_id':ARCHITECTURES[policy.policy_arch], 'policy_arch':policy.policy_arch,
@@ -56,11 +69,11 @@ def policy_metadata(policy,config):
             'parameter_counts':counts, 'parameter_count':counts['total'],
             'latent_dim':None if diffusion else config.latent_dim,
             'alphabet_size':policy.alphabet_size, 'effective_reward':'raw',
-            'effective_baseline':'leave-one-out', 'utility_scale':config.utility_scale,
+            'effective_baseline':'none' if replay_only else 'leave-one-out', 'utility_scale':config.utility_scale,
             'surrogate':'clipped local categorical PPO with frozen training-context reference',
-            'ratio_scope':'per-token' if diffusion else 'per-bit', 'kl_direction':'old||live',
-            'ppo_ratio_reference':'generation' if config.replay_variant=='fresh-generation' else 'training',
-            'ppo_kl_reference':'generation' if config.replay_variant=='fresh-generation' else 'training',
+            'ratio_scope':'none' if replay_only else 'per-token' if diffusion else 'per-bit',
+            'kl_direction':'none' if replay_only else 'old||live',
+            'ppo_ratio_reference':reference, 'ppo_kl_reference':reference,
             'ppo_clip':config.ppo_clip, 'ppo_kl_coef':config.ppo_kl_coef,
             'ppo_entropy_coef':config.ppo_entropy_coef, 'ppo_uniform_mix':policy.uniform_mix,
             'probability_convention':'softmax plus uniform mixture',
@@ -72,10 +85,12 @@ def policy_metadata(policy,config):
                 'trajectory_prior':'iid uniform reveal steps in [1,T]', 'posterior_proposal':'uniform block redraw',
                 'posterior_reveal_block':config.posterior_reveal_block} if diffusion else
                {'order':'fixed-natural', 'latent_prior':'zero' if config.latent_off else 'N(0,I)',
-                'posterior_proposal':'none' if config.replay_variant in ('latent-off','fresh-generation') else 'pCN',
-                'effective_cross_training':'none' if config.replay_variant in ('latent-off','fresh-generation') else 'posterior',
+                'posterior_proposal':'pCN' if has_mh else 'none',
+                'effective_cross_training':'posterior' if has_mh else 'none',
                 'posterior_pcn_beta':config.posterior_pcn_beta, 'cross_training':'posterior',
-                'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type}),
+                'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
+                'latent_conditioning':policy.latent_conditioning,
+                'latent_interaction_rank':policy.latent_interaction_rank}),
         }
     if policy.policy_arch=='masked-diffusion':
         ratio = config.objective=='diffusion-path-ratio'

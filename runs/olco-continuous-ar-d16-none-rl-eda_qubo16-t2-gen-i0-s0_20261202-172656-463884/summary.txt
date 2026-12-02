@@ -1,0 +1,50 @@
+fe: 1024
+queries: 1024
+objective_evaluations: 1024
+unique_solutions: 603
+duplicates: 421
+duplicate_rate: 0.4111328125
+policy_arch: "continuous-ar"
+step: 32
+best: 55.79170608520508
+mean_reward: 55.407958984375
+policy_loss: -0.0015982408076524734
+kl: 0.0004014396690763533
+kl_penalty: 0.0004014396690763533
+grad_norm: 0.13449567556381226
+generator_updates: 128
+population_unique_fraction: 0.0625
+elapsed: 2.009423200001038
+architecture_id: "continuous-ar-v1"
+objective_id: "rl-eda-per-bit-v1"
+parameter_counts:
+  backbone: 12098
+  latent: 256
+  total: 12354
+parameter_count: 12354
+latent_dim: 16
+latent_prior: "N(0,I)"
+order: "fixed-natural"
+permutation_mode: "fixed"
+training_permutation_refresh_every: null
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "shared-prefix-mlp+variable-linear-latent"
+probability_convention: "categorical softmax; no probability floor"
+probability_floor: 0.0
+latent_pairing: "random"
+pairing_cost: null
+latent_pairing_cost: "logprob"
+pairing_cost_reference: null
+surrogate: "unclipped per-bit RL-EDA ratio + old-generation||live-training Bernoulli KL"
+ppo_ratio_reference: "generation"
+ppo_kl_reference: "generation"
+effective_reward: "rank"
+effective_baseline: "none"
+cross_training_unbiased_importance_sampling: false
+started_at: "2026-12-02T17:26:56.463884+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+out: "runs\\olco-continuous-ar-d16-none-rl-eda_qubo16-t2-gen-i0-s0_20261202-172656-463884"
+best_solution: [1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 1, 1, 1]
+native_objective_score: 55.79170608520508
+instance_id: "qubo-n16-s1726737626"

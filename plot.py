@@ -7,7 +7,7 @@ import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from main_olco import OBJECTIVE_IDS,POSTERIOR_OBJECTIVES
+from main_olco import DIFFUSION_POSTERIOR_OBJECTIVES,OBJECTIVE_IDS,POSTERIOR_OBJECTIVES,REPLAY_OBJECTIVES
 
 
 def bootstrap_interval(values, instances, seeds, samples=1000, confidence=.95):
@@ -64,10 +64,15 @@ def read_runs(inputs):
 
 
 def method(config):
-    if config.get('objective')=='continuous-posterior-ppo-replay':
+    if config.get('objective') in REPLAY_OBJECTIVES:
         variant = config.get('replay_variant','baseline')
         label = (f"{config['objective']}/{variant}/capacity={config['replay_capacity']}/coef={config['replay_coef']}"
                  f"/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}")
+        if config.get('policy_arch')=='continuous-ar':
+            conditioning = config.get('latent_conditioning','linear')
+            label += f"/{conditioning}/width={config.get('hidden',64)}"
+            if conditioning=='bilinear':
+                label += f"/rank={config.get('latent_interaction_rank',4)}"
         if variant=='balanced':
             label += f"/eps={config['replay_ot_eps']:g}/iters={config['replay_ot_iters']}"
         return label
@@ -104,15 +109,17 @@ def problem_group(config):
     if config.get('policy_arch')=='masked-diffusion':
         keys = tuple(key for key in keys if key not in ('latent_dim','embedding_dim'))
         keys += ('diffusion_steps','attention_heads','ffn_dim')
-        if config['objective'] in ('diffusion-path-ratio','diffusion-posterior-ppo'):
+        if config['objective'] in ('diffusion-path-ratio',*DIFFUSION_POSTERIOR_OBJECTIVES):
             keys += ('utility_scale',)
         else:
             keys = tuple(key for key in keys if key!='ppo_kl_coef') + ('reward_temperature',)
     if config.get('objective') in POSTERIOR_OBJECTIVES:
         keys += ('ppo_clip','ppo_entropy_coef','ppo_uniform_mix','posterior_mh_steps','posterior_refresh_every')
         keys += ('posterior_reveal_block',) if config.get('policy_arch')=='masked-diffusion' else ('utility_scale','posterior_pcn_beta')
-    if config.get('objective')=='continuous-posterior-ppo-replay':
+    if config.get('objective') in REPLAY_OBJECTIVES:
         keys += ('replay_pool_size','replay_topk','replay_batch_size','replay_latent_candidates','replay_temperature')
+    if config.get('objective')=='continuous-posterior-ppo-replay':
+        keys = tuple(key for key in keys if key!='hidden')
     return json.dumps([(k,config.get(k,defaults.get(k))) for k in keys],sort_keys=True)
 
 

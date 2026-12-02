@@ -24,6 +24,8 @@ and `--replay-coef 0.1`.
 | `latent-off` | Zero latent, no MH | Joint NLL at zero latent with the latent weights frozen at zero |
 | `fresh-generation` | Each fresh sample's generation latent, no MH | Baseline independent posterior assignment |
 | `replay-generation` | pCN posterior | Joint NLL at each archived sample's stored generation latent |
+| `both-generation` | Each fresh sample's generation latent, no MH | Joint NLL at each archived sample's stored generation latent |
+| `replay-only` | Archive collection only, no PPO or MH | Baseline independent posterior assignment and joint NLL |
 | `balanced` | pCN posterior | Joint NLL with a frozen rectangular Sinkhorn plan on full-solution NLL |
 | `preference-transfer` | pCN posterior | Reference-relative joint log preference of a strictly fitter historical winner over each eligible fresh endpoint |
 
@@ -39,7 +41,36 @@ reference log-likelihoods at each fresh posterior refresh. It logs the number
 of pairs, their mean fitness gap and the reference-relative preference
 margin between the frozen snapshot and final live policy at the final
 training contexts. Each mode uses the same fresh oracle budget and number
-of optimizer steps.
+of optimizer steps once a past archive is available. The first round of
+`replay-only` only populates the archive and performs zero updates.
+
+## Prefix-dependent continuous latent conditioning
+
+The default `--latent-conditioning linear` adds a variable-specific latent
+bias. `--latent-conditioning bilinear --latent-interaction-rank 4` also
+contracts the variable-specific projected latent with a shared projection of
+the masked backbone's final hidden layer, scaled by the inverse square root
+of the rank. The variable-specific adapter starts at zero. The shared
+projection is Gaussian with variance equal to the inverse hidden width and
+uses an independent RNG. Rollout, posterior MH, PPO and replay use the same
+conditional distribution.
+
+`latent_context_sensitivity` measures how a fixed latent pair's raw logit
+contrast varies over 16 fixed synthetic prefixes per variable. The run seed
+sets the probes independently of rollout and training draws. On QUBO128, the
+64-wide linear and rank-4 bilinear models have 34,050 and 42,498 parameters.
+A linear control with `--hidden 80` has 42,818 parameters.
+
+## Masked diffusion replay
+
+`--policy-arch masked-diffusion --objective diffusion-posterior-ppo-replay`
+uses the same historical buffer, elite selection and fitness sampling as
+continuous baseline replay. For each replay batch, it draws a bank of uniform
+reveal schedules and freezes the behavior posterior assignment computed from
+the conditional endpoint likelihood. Each optimizer step samples a schedule
+per historical endpoint, adds the mean per-token replay NLL to fresh PPO, and
+uses the same shared gradient clip. Historical endpoints are never evaluated
+again. Only the baseline replay variant is supported for diffusion.
 
 ## Baseline replay
 

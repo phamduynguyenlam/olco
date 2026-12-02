@@ -24,7 +24,8 @@ def config_log_values(config,out):
     posterior = config.get('objective','').endswith(('-posterior-ppo','-posterior-ppo-replay'))
     if posterior:
         model = ('diffusion_steps','hidden','layers','attention_heads','ffn_dim','trajectory_training',
-                 'posterior_reveal_block') if diffusion else ('latent_dim','posterior_pcn_beta')
+                 'posterior_reveal_block') if diffusion else ('latent_dim','latent_conditioning',
+                     'latent_interaction_rank','hidden','posterior_pcn_beta')
         settings = (*model,'posterior_refresh_every','posterior_mh_steps','utility_scale',
                     'ppo_clip','ppo_entropy_coef','ppo_uniform_mix','ppo_epochs','lr','grad_clip')
     elif diffusion:
@@ -37,9 +38,11 @@ def config_log_values(config,out):
         settings = ('latent_dim','latent_candidates','latent_refresh_every','ppo_epochs')
     for key in settings:
         if key in config:values[key]=config[key]
-    if config.get('objective')=='continuous-posterior-ppo-replay':
+    if config.get('objective','').endswith('-posterior-ppo-replay'):
         values.update({key:value for key,value in config.items()
                        if key=='replay_variant' or key.startswith('replay_') and isinstance(value,(int,float))})
+        if diffusion and 'likelihood_chunk_size' in config:
+            values['likelihood_chunk_size'] = config['likelihood_chunk_size']
     if 'ppo_kl_coef' in config and config.get('objective')!='diffusion-weighted-elbo':
         values['kl_coef']=config['ppo_kl_coef']
     if config.get('mi_coef',0)>0:values['mi_coef']=config['mi_coef']
@@ -64,7 +67,8 @@ def config_log_values(config,out):
 
 def train_log_values(row,gate_name=None):
     fields=('fe','objective_evaluations','best','mean_reward','policy_loss','policy_term','loss','kl','kl_penalty',
-            'grad_norm','generator_updates','population_unique_fraction','duplicate_rate','elapsed')
+            'grad_norm','generator_updates','population_unique_fraction','duplicate_rate','elapsed',
+            'latent_context_sensitivity')
     values={key:row[key] for key in fields if key in row}
     values.update({k:v for k,v in row.items() if k.startswith('lookahead_')})
     values.update({k:v for k,v in row.items() if k.startswith(('pairing_','alpha_'))})

@@ -16,10 +16,15 @@ class MaskedConditionalNetwork(nn.Module):
             width = hidden
         self.net = nn.Sequential(*blocks, nn.Linear(width, alphabet_size))
 
-    def forward(self, X, visibility, variable):
+    def forward(self, X, visibility, variable, *, return_hidden=False):
         values = F.one_hot(X.long(), self.alphabet_size).to(self.variable_embedding.weight.dtype)
         if visibility.ndim == 3:
             values = values[:, None]
         masked_values = values * visibility.unsqueeze(-1)
         features = torch.cat([masked_values.flatten(-2), visibility.to(values.dtype), self.variable_embedding(variable)], -1)
-        return self.net(features)
+        if not return_hidden:
+            return self.net(features)
+        hidden = features
+        for index in range(len(self.net)-1):
+            hidden = self.net[index](hidden)
+        return self.net[-1](hidden),hidden

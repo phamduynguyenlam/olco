@@ -83,8 +83,8 @@ def load_checkpoint(path,device='cpu'):
             raise ValueError('Replay checkpoint candidate pool does not match its config')
     policy=make_policy(config,payload['benchmark'].alphabet_size,device)
     policy.load_state_dict(payload['policy'],strict=True)
-    if config.latent_off and policy.latent_weight.detach().count_nonzero().item():
-        raise ValueError('Latent-off checkpoint must have zero latent weights')
+    if config.latent_off and any(parameter.detach().count_nonzero().item() for parameter in policy.latent_parameters()):
+        raise ValueError('Latent-off checkpoint must have zero latent parameters')
     payload['structural_distribution'],payload['resolved_config']=None,config
     payload['policy_metadata']=policy_metadata(policy,config)
     return policy,payload

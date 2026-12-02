@@ -52,6 +52,10 @@ class ContinuousOLCO(Abstract_EDA):
         self.virtual_steps = 0
         self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk)
                               if config.uses_replay and config.replay_coef>0 else None)
+        if config.uses_posterior_ppo:
+            probe_rng = self.rng(5,-1)
+            self._probe_solutions = torch.randint(2,(16,config.n),generator=probe_rng).to(device)
+            self._probe_latents = torch.randn(2,config.latent_dim,generator=probe_rng).to(device)
 
     def rng(self, stream, epoch):
         seed = (self.config.seed+104729*self.population+1000000007*stream+1000000000039*(epoch+1))%(2**63-1)
@@ -201,6 +205,20 @@ class ContinuousOLCO(Abstract_EDA):
                 'grad_norm':norm.item(),'generator_updates':self.generator_updates,
                 'population_unique_fraction':len(torch.unique(X,dim=0))/len(X)}
 
+    def _train_replay_only(self, auxiliary):
+        norm = None
+        steps = 0 if auxiliary is None else self.config.ppo_epochs
+        for epoch in range(steps):
+            self.optimizer.zero_grad(set_to_none=True)
+            loss = auxiliary(epoch)
+            if not torch.isfinite(loss):
+                raise FloatingPointError('Nonfinite replay NLL loss')
+            loss.backward()
+            norm = clip_joint_grad_norm(self.policy.parameters(),self.config.grad_clip)
+            self.optimizer.step()
+        return steps, {'policy_loss':0.,'grad_norm':norm.item() if norm is not None else 0.,'posterior_mh_acceptance':None,
+                       'posterior_proposals':0,'posterior_refreshes':0}
+
     def _update_posterior(self, X, rewards):
         _,generation_latent,_,old_logs,_ = self._rollout
         config = self.config
@@ -221,10 +239,13 @@ class ContinuousOLCO(Abstract_EDA):
                 torch.cuda.synchronize(X.device)
             return perf_counter()
 
-        chain = PosteriorChain(X,generation_latent,old_logs,
-            lambda latent:self._behavior.action_logits(X,latent).log_softmax(-1),
-            lambda latent,generator:propose_pcn(latent,generator,config.posterior_pcn_beta),
-            self.rng(4,-1))
+        replay_only = config.replay_variant=='replay-only'
+        chain = None
+        if not replay_only:
+            chain = PosteriorChain(X,generation_latent,old_logs,
+                lambda latent:self._behavior.action_logits(X,latent).log_softmax(-1),
+                lambda latent,generator:propose_pcn(latent,generator,config.posterior_pcn_beta),
+                self.rng(4,-1))
         if buffer:
             start = replay_clock()
             elites = buffer.select_elites()
@@ -235,7 +256,7 @@ class ContinuousOLCO(Abstract_EDA):
                     count = len(preference.rows)
                     replay_metrics.update(replay_enabled=True,replay_batch_size=count,replay_valid_pairs=count)
             else:
-                use_saved_latents = config.replay_variant=='replay-generation'
+                use_saved_latents = config.replay_variant in ('replay-generation','both-generation')
                 sample_kwargs = {'include_latents':True} if use_saved_latents else {}
                 replay_x,replay_rewards,sampling_ess,*saved_latents = buffer.sample(
                     config.replay_batch_size,config.replay_temperature,self.rng(21,-1),**sample_kwargs)
@@ -263,10 +284,14 @@ class ContinuousOLCO(Abstract_EDA):
             seconds += replay_clock()-start
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         self.latent_records = []
-        metrics = train_posterior_ppo(self.policy,self.optimizer,X,rewards,chain,
-            lambda latent:self.policy.action_logits(X,latent).log_softmax(-1),config,
-            auxiliary_loss_fn=auxiliary,
-            advance_posterior=config.replay_variant not in ('latent-off','fresh-generation'))
+        if replay_only:
+            steps,metrics = self._train_replay_only(auxiliary)
+        else:
+            steps = config.ppo_epochs
+            metrics = train_posterior_ppo(self.policy,self.optimizer,X,rewards,chain,
+                lambda latent:self.policy.action_logits(X,latent).log_softmax(-1),config,
+                auxiliary_loss_fn=auxiliary,
+                advance_posterior=not (config.latent_off or config.fresh_generation_latent))
         if config.uses_replay:
             if buffer is not None:
                 start = replay_clock()
@@ -278,16 +303,17 @@ class ContinuousOLCO(Abstract_EDA):
                     replay_metrics['replay_loss_weighted'] = config.replay_coef*replay_metrics['replay_preference_loss_after']
                 buffer.add(X,rewards,generation_latent,self.population)
                 seconds += replay_clock()-start
-            replay_metrics['fresh_policy_loss'] = metrics['policy_loss']
+            replay_metrics['fresh_policy_loss'] = None if replay_only else metrics['policy_loss']
             replay_metrics['replay_seconds'] = seconds
             metrics['policy_loss'] += replay_metrics['replay_loss_weighted']
             metrics.update(replay_metrics)
-        self.generator_updates += config.ppo_epochs
+        self.generator_updates += steps
         self.population += 1
         return {
             **metrics, 'generator_updates':self.generator_updates,
             'population_unique_fraction':len(torch.unique(X,dim=0))/len(X),
-            'posterior_latent_l2':(chain.context-generation_latent).norm(dim=1).mean().item(),
+            'posterior_latent_l2':(chain.context-generation_latent).norm(dim=1).mean().item() if chain else None,
+            'latent_context_sensitivity':self.policy.latent_context_sensitivity(self._probe_solutions,self._probe_latents),
         }
 
     def updateDistribution(self, X, rewards):

@@ -48,6 +48,13 @@ def run_directory_name(config, started_at=None):
             settings = tuple((key,value) for key,value in config.to_dict().items() if key.startswith('replay_'))
             tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
             algorithm = f'olco-replay-{config.replay_variant}-d{config.latent_dim}-{tag}'
+            if config.policy_arch=='masked-diffusion':
+                algorithm = f'olco-diffusion-replay-t{config.diffusion_steps}-{tag}'
+        if config.policy_arch=='continuous-ar':
+            if config.latent_conditioning=='bilinear':
+                algorithm += f'-bilin-r{config.latent_interaction_rank}'
+            if config.hidden!=64:
+                algorithm += f'-h{config.hidden}'
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     if config.policy_arch=='masked-diffusion':

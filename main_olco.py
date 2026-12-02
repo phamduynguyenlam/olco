@@ -11,10 +11,13 @@ OBJECTIVE_IDS = {
     'continuous-posterior-ppo': 'continuous-posterior-ppo-v1',
     'continuous-posterior-ppo-replay': 'continuous-posterior-ppo-replay-v1',
     'diffusion-posterior-ppo': 'diffusion-posterior-ppo-v1',
+    'diffusion-posterior-ppo-replay': 'diffusion-posterior-ppo-replay-v1',
 }
 CONTINUOUS_POSTERIOR_OBJECTIVES = ('continuous-posterior-ppo','continuous-posterior-ppo-replay')
-POSTERIOR_OBJECTIVES = (*CONTINUOUS_POSTERIOR_OBJECTIVES,'diffusion-posterior-ppo')
-DIFFUSION_OBJECTIVES = ('diffusion-path-ratio','diffusion-weighted-elbo','diffusion-posterior-ppo')
+DIFFUSION_POSTERIOR_OBJECTIVES = ('diffusion-posterior-ppo','diffusion-posterior-ppo-replay')
+POSTERIOR_OBJECTIVES = (*CONTINUOUS_POSTERIOR_OBJECTIVES,*DIFFUSION_POSTERIOR_OBJECTIVES)
+DIFFUSION_OBJECTIVES = ('diffusion-path-ratio','diffusion-weighted-elbo',*DIFFUSION_POSTERIOR_OBJECTIVES)
+REPLAY_OBJECTIVES = ('continuous-posterior-ppo-replay','diffusion-posterior-ppo-replay')
 
 
 @dataclass
@@ -32,6 +35,8 @@ class Config:
     adam_state: str = "reset"
     cross_training: str = "auto"
     latent_dim: int = 16
+    latent_conditioning: str = 'linear'
+    latent_interaction_rank: int = 4
     mi_coef: float = 0.0
     permutation_mode: str = "fixed"
     latent_candidates: int = 40
@@ -98,25 +103,29 @@ class Config:
             'instance_source':('generated','file','rl-eda'), 'optimizer':('rl-eda',),
             'adam_state':('reset',), 'policy_arch':('continuous-ar','masked-diffusion'),
             'objective':tuple(OBJECTIVE_IDS), 'reward':('auto','rank','raw'),
-            'permutation_mode':('fixed','independent'),
+            'permutation_mode':('fixed','independent'), 'latent_conditioning':('linear','bilinear'),
             'cross_training':('auto','none','prior','low-pop-likelihood','posterior'),
             'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear'),
             'trajectory_training':('auto','same','cross','posterior'),
             'replay_variant':('baseline','latent-off','balanced','preference-transfer',
-                              'fresh-generation','replay-generation')}
+                              'fresh-generation','replay-generation','both-generation','replay-only')}
         for name,options in choices.items():
             if getattr(self,name) not in options:
                 raise ValueError(f'{name} must be one of {options}')
         if self.cache:
             raise ValueError('Training requires cache=False: evaluate each generated solution once')
         diffusion = self.policy_arch=='masked-diffusion'
+        if self.latent_interaction_rank<1:
+            raise ValueError('latent-interaction-rank must be positive')
+        if self.latent_conditioning=='bilinear' and self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES:
+            raise ValueError('Bilinear latent conditioning requires a continuous posterior PPO objective')
         if diffusion!=(self.objective in DIFFUSION_OBJECTIVES):
             raise ValueError('Diffusion objectives require --policy-arch masked-diffusion and vice versa')
         if (self.resolved_cross_training=='posterior')!=(self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES):
             raise ValueError('Posterior latent training requires a continuous posterior PPO objective and vice versa')
-        if (self.resolved_trajectory_training=='posterior')!=(self.objective=='diffusion-posterior-ppo'):
-            raise ValueError('Posterior trajectory training requires diffusion-posterior-ppo and vice versa')
+        if (self.resolved_trajectory_training=='posterior')!=(self.objective in DIFFUSION_POSTERIOR_OBJECTIVES):
+            raise ValueError('Posterior trajectory training requires a diffusion posterior PPO objective and vice versa')
         if self.uses_posterior_ppo:
             if (self.resolved_reward!='raw' or self.permutation_mode!='fixed' or self.mi_coef!=0
                     or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'
@@ -143,6 +152,8 @@ class Config:
                 raise ValueError('Replay temperature must be finite and positive')
             if not math.isfinite(self.replay_coef) or self.replay_coef<0:
                 raise ValueError('Replay coefficient must be finite and nonnegative')
+            if self.replay_variant=='replay-only' and self.replay_coef==0:
+                raise ValueError('replay-only requires a positive replay coefficient')
             if not math.isfinite(self.replay_ot_eps) or self.replay_ot_eps<=0 or self.replay_ot_iters<1:
                 raise ValueError('Replay OT epsilon and iteration limit must be positive')
         if diffusion:
@@ -231,17 +242,21 @@ class Config:
 
     @property
     def uses_replay(self):
-        return self.objective=='continuous-posterior-ppo-replay'
+        return self.objective in REPLAY_OBJECTIVES
 
     @property
     def latent_off(self):
         return self.uses_replay and self.replay_variant=='latent-off'
 
     @property
+    def fresh_generation_latent(self):
+        return self.replay_variant in ('fresh-generation','both-generation')
+
+    @property
     def resolved_trajectory_training(self):
         if self.trajectory_training!='auto':
             return self.trajectory_training
-        return 'posterior' if self.objective=='diffusion-posterior-ppo' else 'same'
+        return 'posterior' if self.objective in DIFFUSION_POSTERIOR_OBJECTIVES else 'same'
 
     @property
     def resolved_reward(self):
@@ -257,6 +272,8 @@ class Config:
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
+ 'latent_conditioning': 'Continuous latent conditioning: linear or context-dependent bilinear',
+ 'latent_interaction_rank': 'Rank of the bilinear continuous latent adapter',
  'objective': ', '.join(OBJECTIVE_IDS),
  'diffusion_steps': 'Number of monotone reveal steps for masked diffusion',
  'attention_heads': 'Masked diffusion Transformer attention heads',
@@ -278,7 +295,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'replay_latent_candidates': 'Gaussian candidates for the frozen replay latent assignment',
  'replay_temperature': 'Softmax fitness temperature for sampling historical endpoints',
  'replay_coef': 'Coefficient of the auxiliary weighted likelihood loss; zero bypasses replay',
- 'replay_variant': 'Continuous PPO replay mode: baseline, latent-off, balanced, preference-transfer, fresh-generation, or replay-generation',
+ 'replay_variant': 'Continuous replay mode: baseline, latent-off, balanced, preference-transfer, fresh-generation, replay-generation, both-generation, or replay-only',
  'replay_ot_eps': 'Balanced replay Sinkhorn epsilon on full-solution NLL',
  'replay_ot_iters': 'Maximum Sinkhorn iterations for balanced replay',
  'reward_temperature': 'Raw fitness softmax temperature for diffusion-weighted-elbo',

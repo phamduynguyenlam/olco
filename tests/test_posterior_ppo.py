@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 
 import pytest
 import torch
@@ -103,3 +104,50 @@ def test_posterior_runner_and_checkpoint(tmp_path,arch,objective,changed):
     assert payload['ppo_ratio_reference']==payload['ppo_kl_reference']=='training'
     if arch=='masked-diffusion':
         assert summary['update_denoiser_forwards']==15 and payload['config']['latent_dim'] is None
+
+
+def test_diffusion_replay_uses_past_elites_and_preserves_fe(tmp_path,monkeypatch):
+    import csv
+    from environment.runner import train
+    from utils.checkpoints import load_checkpoint
+    from utils.elite_replay import EliteReplayBuffer
+
+    cfg = Config(policy_arch='masked-diffusion',objective='diffusion-posterior-ppo-replay',
+        n=4,hidden=8,layers=1,diffusion_steps=3,ppo_epochs=2,budget=7,batch_size=3,
+        replay_batch_size=2,replay_latent_candidates=3,likelihood_chunk_size=2,device='cpu')
+    original_sample = EliteReplayBuffer.sample
+    sampled = []
+
+    def sample(buffer,*args):
+        rounds = {entry['round_found'] for entry in buffer.select_elites()}
+        assert max(rounds)==len(sampled)
+        sampled.append(rounds)
+        return original_sample(buffer,*args)
+
+    monkeypatch.setattr(EliteReplayBuffer,'sample',sample)
+    out = tmp_path/'replay'
+    summary = train(replace(cfg,out=str(out)))
+    assert sampled==[{0},{0,1}]
+    assert summary['fe']==summary['objective_evaluations']==7 and summary['generator_updates']==6
+    assert summary['posterior_proposals']==4
+    assert summary['replay_loss_weighted']==pytest.approx(cfg.replay_coef*summary['replay_nll_after'])
+    assert summary['policy_loss']==pytest.approx(summary['fresh_policy_loss']+summary['replay_loss_weighted'])
+    with (out/'metrics.csv').open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [int(row['replay_batch_size']) for row in rows]==[0,2,2]
+    _,checkpoint = load_checkpoint(out/'checkpoint.pt')
+    assert checkpoint['posterior_population']==3
+    for entry in checkpoint['replay_buffer']['entries']:
+        schedule = entry['generation_latent']
+        assert schedule.dtype==torch.long and ((schedule>=1)&(schedule<=cfg.diffusion_steps)).all()
+
+    # A zero replay coefficient preserves the fresh rollout and updates.
+    root = tmp_path/'no-replay'
+    zero = train(replace(cfg,out=str(root),replay_coef=0.))
+    reference = tmp_path/'reference'
+    plain = train(replace(cfg,out=str(reference),objective='diffusion-posterior-ppo'))
+    assert zero['policy_loss']==plain['policy_loss']
+    zero_policy,_ = load_checkpoint(root/'checkpoint.pt')
+    plain_policy,_ = load_checkpoint(reference/'checkpoint.pt')
+    for a,b in zip(zero_policy.parameters(),plain_policy.parameters()):
+        torch.testing.assert_close(a,b,rtol=0,atol=0)

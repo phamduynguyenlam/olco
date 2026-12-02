@@ -10,6 +10,8 @@ from utils.estimators import clip_joint_grad_norm
 from utils.olco_utils import make_policy
 from utils.rewards import HistoricalFitness
 from utils.posterior_ppo import PosteriorChain,propose_reveals,train_posterior_ppo
+from utils.elite_replay import EliteReplayBuffer
+from utils.replay_weighted_likelihood import REPLAY_FIELDS,ReplayContext
 
 
 class DiffusionOLCO(Abstract_EDA):
@@ -20,9 +22,16 @@ class DiffusionOLCO(Abstract_EDA):
         self.path_ratio = config.objective=='diffusion-path-ratio'
         self.processor = HistoricalFitness() if self.path_ratio else None
         self.generator_updates = 0
+        self.population = 0
         self.latent_records = ()
         self._rollout = None
         self._trajectory_rng = torch.Generator(device='cpu').manual_seed(config.seed+2**32)
+        self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk)
+                              if config.uses_replay and config.replay_coef>0 else None)
+
+    def _replay_rng(self,stream):
+        seed = (self.config.seed+104729*self.population+1000000007*stream)%(2**63-1)
+        return torch.Generator(device='cpu').manual_seed(seed)
 
     def _sync(self):
         device = self.policy.token_embedding.weight.device
@@ -69,9 +78,53 @@ class DiffusionOLCO(Abstract_EDA):
             lambda schedule,generator:propose_reveals(schedule,generator,config.diffusion_steps,
                                                        config.posterior_reveal_block),
             self._trajectory_rng)
+        buffer = self.replay_buffer
+        replay = auxiliary = None
+        replay_seconds = 0.
+        if config.uses_replay:
+            replay_metrics = dict.fromkeys(REPLAY_FIELDS)
+            replay_metrics.update(replay_enabled=False,replay_pool_size=0,replay_buffer_size=0,
+                                  replay_batch_size=0,replay_loss_weighted=0.)
+        if buffer:
+            replay_start = perf_counter()
+            replay_x,replay_rewards,ess = buffer.sample(config.replay_batch_size,config.replay_temperature,
+                                                        self._replay_rng(21))
+            bank = torch.randint(1,config.diffusion_steps+1,(config.replay_latent_candidates,config.n),
+                                 generator=self._replay_rng(22))
+            replay = ReplayContext.prepare(behavior,replay_x,replay_rewards,config,candidate_bank=bank)
+            latent_rng = self._replay_rng(23)
+            replay_metrics.update(replay_enabled=True,replay_pool_size=len(buffer),
+                                  replay_buffer_size=len(buffer.select_elites()),replay_batch_size=len(replay_x),
+                                  replay_sampling_ess=ess,replay_nll_before=replay.nll_before)
+            self._sync()
+            replay_seconds += perf_counter()-replay_start
+
+            def auxiliary(epoch):
+                nonlocal replay_seconds
+                self._sync()
+                started = perf_counter()
+                loss = config.replay_coef*replay.loss(self.policy,latent_rng)
+                self._sync()
+                replay_seconds += perf_counter()-started
+                return loss
+
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         metrics = train_posterior_ppo(self.policy,self.optimizer,endpoint,rewards,chain,
-            lambda schedule:self.policy.path_action_log_probs(endpoint,schedule),config)
+            lambda schedule:self.policy.path_action_log_probs(endpoint,schedule),config,auxiliary_loss_fn=auxiliary)
+        if config.uses_replay:
+            if buffer is not None:
+                self._sync()
+                replay_start = perf_counter()
+                if replay is not None:
+                    replay_metrics.update(replay.diagnostics(self.policy))
+                    replay_metrics['replay_loss_weighted'] = config.replay_coef*replay_metrics['replay_nll_after']
+                buffer.add(endpoint,rewards,reveal,self.population)
+                self._sync()
+                replay_seconds += perf_counter()-replay_start
+            replay_metrics.update(fresh_policy_loss=metrics['policy_loss'],replay_seconds=replay_seconds)
+            metrics['policy_loss'] += replay_metrics['replay_loss_weighted']
+            metrics.update(replay_metrics)
+        self.population += 1
         self.generator_updates += config.ppo_epochs
         update_forwards = self.policy.denoiser_forwards-live_before + behavior.denoiser_forwards-old_before
         changed = (chain.context!=reveal).float().mean().item()
@@ -147,4 +200,6 @@ class DiffusionOLCO(Abstract_EDA):
         state = {'trajectory_rng':self._trajectory_rng.get_state()}
         if self.path_ratio:
             state['reward_history'] = self.processor.state_dict()
+        if self.replay_buffer is not None:
+            state.update(replay_buffer=self.replay_buffer.state_dict(),posterior_population=self.population)
         return state

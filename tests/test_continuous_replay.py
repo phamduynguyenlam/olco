@@ -65,12 +65,16 @@ def test_preference_uses_only_strict_winners_and_joint_margin():
     torch.testing.assert_close(context.loss(live),-torch.nn.functional.logsigmoid(pref).mean()/cfg.n)
 
 
-@pytest.mark.parametrize('variant',['latent-off','balanced','preference-transfer','fresh-generation','replay-generation'])
+@pytest.mark.parametrize('variant',[
+    'latent-off','balanced','preference-transfer','fresh-generation','replay-generation',
+    'both-generation','replay-only',
+])
 def test_replay_variant_end_to_end(variant,tmp_path):
     out = tmp_path/variant
     cfg = config(out=str(out),budget=7,batch_size=3,ppo_epochs=50,replay_variant=variant)
     summary = train(cfg)
-    assert summary['fe']==summary['objective_evaluations']==7 and summary['generator_updates']==150
+    assert summary['fe']==summary['objective_evaluations']==7
+    assert summary['generator_updates']==(100 if variant=='replay-only' else 150)
     policy,payload = load_checkpoint(out/'checkpoint.pt')
     assert payload['resolved_config'].replay_variant==variant
     assert payload['policy_metadata']['replay_variant']==variant
@@ -87,9 +91,20 @@ def test_replay_variant_end_to_end(variant,tmp_path):
         assert summary['posterior_proposals']==0 and summary['posterior_latent_l2']==0
         assert policy.latent_weight.requires_grad and policy.latent_weight.count_nonzero()
         assert all(float(row['replay_latent_ess'])>1 for row in later)
-    elif variant=='replay-generation':
-        assert summary['posterior_proposals']>0 and summary['posterior_latent_l2']>0
+    elif variant in ('replay-generation','both-generation'):
+        if variant=='both-generation':
+            assert summary['posterior_proposals']==0 and summary['posterior_latent_l2']==0
+            assert policy.latent_weight.requires_grad and policy.latent_weight.count_nonzero()
+        else:
+            assert summary['posterior_proposals']>0 and summary['posterior_latent_l2']>0
         assert all(float(row['replay_latent_ess'])==1 for row in later)
+    elif variant=='replay-only':
+        assert int(first['generator_updates'])==0
+        assert [int(row['generator_updates']) for row in later]==[50,100]
+        assert all(not row['fresh_policy_loss'] and not row['kl'] and int(row['posterior_proposals'])==0
+                   for row in (first,*later))
+        assert all(float(row['policy_loss'])==float(row['replay_loss_weighted'])
+                   and float(row['replay_latent_ess'])>1 for row in later)
     else:
         assert all(0<=int(row['replay_valid_pairs'])<=size for row,size in zip(later,(3,1)))
         assert all(not row['replay_nll_after'] for row in later)

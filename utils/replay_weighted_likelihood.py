@@ -42,7 +42,8 @@ class ReplayContext:
 
     @classmethod
     @torch.no_grad()
-    def prepare(cls, behavior, replay_x, replay_rewards, config, generator=None, *, generation_latents=None):
+    def prepare(cls, behavior, replay_x, replay_rewards, config, generator=None, *,
+                generation_latents=None, candidate_bank=None):
         parameter = next(behavior.parameters())
         replay_x = replay_x.detach().to(parameter.device)
         rewards = replay_rewards.detach().double().cpu()
@@ -50,7 +51,9 @@ class ReplayContext:
             contexts = generation_latents.detach().to(parameter)
             nll = -behavior.log_prob(replay_x,contexts).mean()/behavior.dimension
             return cls(replay_x,rewards,contexts,None,nll.item())
-        if config.latent_off:
+        if candidate_bank is not None:
+            bank = candidate_bank.detach().to(parameter.device)
+        elif config.latent_off:
             bank = parameter.new_zeros(1,config.latent_dim)
         else:
             bank = torch.randn(config.replay_latent_candidates,config.latent_dim,
