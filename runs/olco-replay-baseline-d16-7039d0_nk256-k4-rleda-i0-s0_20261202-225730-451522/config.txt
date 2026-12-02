@@ -1,0 +1,130 @@
+mode: "train"
+problem: "nk"
+n: 256
+epistasis: 4
+instance: "0"
+instance_source: "rl-eda"
+instance_path: "baseline/RL-EDA/source_code/instances"
+instance_seed: 123
+optimizer: "adam"
+objective: "continuous-posterior-ppo-replay"
+adam_state: "reset"
+cross_training: "posterior"
+latent_dim: 16
+latent_conditioning: "linear"
+latent_interaction_rank: 4
+mi_coef: 0.0
+permutation_mode: "fixed"
+latent_candidates: 40
+latent_refresh_every: 5
+latent_pairing: "random"
+latent_pairing_cost: "logprob"
+ot_eps: 0.1
+ot_max_iters: 200
+soft_coupling_chunk_size: 1
+lookahead_candidates: 8
+lookahead_steps: 1
+lookahead_bestof: 2
+lookahead_ess_ratio: 0.5
+lookahead_max_probe_kl: 0.1
+lookahead_selector: "nonlinear"
+kl_reference: "training"
+probability_floor: 0.0
+policy_arch: "continuous-ar"
+diffusion_steps: 16
+attention_heads: 4
+ffn_dim: 128
+trajectory_training: "same"
+trajectory_refresh_every: 5
+utility_scale: 0.02
+reward_temperature: 200.0
+ppo_kl_coef: 1.0
+ppo_clip: 0.2
+ppo_entropy_coef: 0.01
+ppo_uniform_mix: 0.005
+posterior_refresh_every: 5
+posterior_mh_steps: 4
+posterior_pcn_beta: 0.3
+posterior_reveal_block: 8
+replay_pool_size: 512
+replay_capacity: 128
+replay_topk: 64
+replay_batch_size: 10
+replay_latent_candidates: 32
+replay_temperature: 0.001
+replay_coef: 0.1
+replay_variant: "baseline"
+replay_ot_eps: 0.25
+replay_ot_iters: 1000
+ppo_epochs: 50
+hidden: 64
+layers: 2
+embedding_dim: 16
+likelihood_chunk_size: 128
+budget: 5000
+batch_size: 10
+residual_init_fe: -1
+residual_geometry_samples: 0
+residual_archive_size: 0
+residual_kl_samples: 1024
+residual_chunk_size: 32
+residual_damping: 0.01
+residual_kl_delta: 0.02
+residual_backtracks: 12
+residual_kappa: 2.0
+residual_direction: "split"
+lr: 0.0001
+reward: "raw"
+grad_clip: 10.0
+seed: 0
+device: "cuda:0"
+log_every: 1
+save_every: 10
+out: "runs\\olco-replay-baseline-d16-7039d0_nk256-k4-rleda-i0-s0_20261202-225730-451522"
+cache: false
+threads: 1
+architecture_id: "continuous-ar-v1"
+objective_id: "continuous-posterior-ppo-replay-v1"
+parameter_counts:
+  backbone: 58626
+  latent: 4096
+  total: 62722
+parameter_count: 62722
+alphabet_size: 2
+effective_reward: "raw"
+effective_baseline: "leave-one-out"
+surrogate: "clipped local categorical PPO plus baseline replay"
+ratio_scope: "per-bit"
+kl_direction: "old||live"
+ppo_ratio_reference: "training"
+ppo_kl_reference: "training"
+probability_convention: "softmax plus uniform mixture"
+replay_ot_tolerance: 1e-05
+replay_target: "past unique elites sampled by softmax fitness"
+replay_assignment: "frozen behavior posterior on a Gaussian bank"
+fresh_training_context: "posterior"
+replay_likelihood: "mean negative joint log-likelihood per bit"
+order: "fixed-natural"
+latent_prior: "N(0,I)"
+posterior_proposal: "pCN"
+effective_cross_training: "posterior"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "shared-prefix-mlp+variable-linear-latent"
+started_at: "2026-12-02T22:57:30.451522+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+parameters:
+  backbone: 58626
+  latent: 4096
+  total: 62722
+resolved_device: "cuda:0"
+instance_id: "nk_256_4_0"
+instance_metadata:
+  epistasis: 4
+  alphabet_size: 2
+  normalization: "mean"
+  source: "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\baseline\\RL-EDA\\source_code\\instances\\nk\\256\\4\\nk_256_4_0.txt"
+  sha256: "3cedcbc61011167a970ba0b0aec34af0862570a2a8a63052b4fa99bf4a24313a"
+full_batch_updates: true
+adam_reset: "once per population"
+budget_convention: "one evaluation per attempted solution"

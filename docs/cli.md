@@ -13,6 +13,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --latent-dim 16 | One fixed-prior Gaussian vector per solution |
 | --objective | `continuous-posterior-ppo` and `diffusion-posterior-ppo` select the posterior pilots. Their `-replay` objectives add elite replay. `rl-eda` remains the CLI default |
 | --latent-conditioning; --latent-interaction-rank | Continuous latent conditioning. Use `bilinear` with a continuous posterior PPO objective to add a prefix-dependent adapter of rank 4 by default. `linear` preserves the original generator |
+| --policy-arch residual-ar --objective residual-additive | Binary fixed-order AR with an additive control variate, marginal/dependency gradient split, and a joint-KL trust region |
 | --replay-pool-size; --replay-capacity; --replay-topk | Limits for the historical candidate pool, replay view, and mandatory highest-fitness entries |
 | --replay-batch-size; --replay-latent-candidates; --replay-temperature; --replay-coef | Replay sampling, frozen latent bank and auxiliary loss settings |
 | --replay-variant; --replay-ot-eps; --replay-ot-iters | Replay mode and balanced replay Sinkhorn controls. Modes are `baseline`, `latent-off`, `balanced`, `preference-transfer`, `fresh-generation`, `replay-generation`, `both-generation`, and `replay-only` |

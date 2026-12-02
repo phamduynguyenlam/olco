@@ -22,7 +22,11 @@ def config_log_values(config,out):
         values.update(permutation_mode='independent',training_permutation_refresh_every=1)
     joint = config.get('objective')=='joint-ratio'
     posterior = config.get('objective','').endswith(('-posterior-ppo','-posterior-ppo-replay'))
-    if posterior:
+    residual = config.get('objective')=='residual-additive'
+    if residual:
+        values.pop('adam_state',None)
+        settings = ('batch_size','hidden','layers',*(key for key in config if key.startswith('residual_')))
+    elif posterior:
         model = ('diffusion_steps','hidden','layers','attention_heads','ffn_dim','trajectory_training',
                  'posterior_reveal_block') if diffusion else ('latent_dim','latent_conditioning',
                      'latent_interaction_rank','hidden','posterior_pcn_beta')
@@ -43,7 +47,7 @@ def config_log_values(config,out):
                        if key=='replay_variant' or key.startswith('replay_') and isinstance(value,(int,float))})
         if diffusion and 'likelihood_chunk_size' in config:
             values['likelihood_chunk_size'] = config['likelihood_chunk_size']
-    if 'ppo_kl_coef' in config and config.get('objective')!='diffusion-weighted-elbo':
+    if 'ppo_kl_coef' in config and config.get('objective')!='diffusion-weighted-elbo' and not residual:
         values['kl_coef']=config['ppo_kl_coef']
     if config.get('mi_coef',0)>0:values['mi_coef']=config['mi_coef']
     if config.get('policy_arch')=='continuous-ar' and not posterior:
@@ -73,6 +77,9 @@ def train_log_values(row,gate_name=None):
     values.update({k:v for k,v in row.items() if k.startswith('lookahead_')})
     values.update({k:v for k,v in row.items() if k.startswith(('pairing_','alpha_'))})
     values.update({k:v for k,v in row.items() if k.startswith('mi_')})
+    values.update({k:v for k,v in row.items() if k.startswith('residual_')})
+    if 'residual_phase' in row:
+        values['unique_solutions'] = row['unique_solutions']
     values.update({k:v for k,v in row.items() if k.startswith(('ratio_','log_ratio_','utility_')) or k=='estimated_reverse_kl'})
     if row.get('policy_arch')=='masked-diffusion':
         diffusion = ('unique_solutions','token_entropy','generation_seconds','update_seconds','denoiser_forwards',
