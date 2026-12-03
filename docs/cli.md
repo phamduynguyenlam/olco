@@ -2,7 +2,7 @@
 
 `python run.py --help` is the current full option list. The main entry point
 supports continuous-ar and masked diffusion. Adam resets once per population.
-`--mode train` is retained. Structural diagnostics, graph/gate flags,
+Structural diagnostics, graph/gate flags,
 and the legacy DAG optimizer flags have been removed.
 Their historical instructions are archived at [history/cli_dag_legacy.md](history/cli_dag_legacy.md).
 
@@ -13,7 +13,6 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --latent-dim 16 | One fixed-prior Gaussian vector per solution |
 | --objective | `continuous-posterior-ppo` and `diffusion-posterior-ppo` select the posterior pilots. Their `-replay` objectives add elite replay. `rl-eda` remains the CLI default |
 | --latent-conditioning; --latent-interaction-rank | Continuous latent conditioning. Use `bilinear` with a continuous posterior PPO objective to add a prefix-dependent adapter of rank 4 by default. `linear` preserves the original generator |
-| --mlp-sharing per-variable | Continuous AR uses one independent masked MLP and output head for each target bit |
 | --replay-pool-size; --replay-capacity; --replay-topk | Limits for the historical candidate pool, replay view, and mandatory highest-fitness entries |
 | --replay-batch-size; --replay-latent-candidates; --replay-temperature; --replay-coef | Replay sampling, frozen latent bank and auxiliary loss settings |
 | --replay-variant; --replay-ot-eps; --replay-ot-iters | Replay mode and balanced replay Sinkhorn controls. Modes are `baseline`, `latent-off`, `balanced`, `preference-transfer`, `fresh-generation`, `replay-generation`, `both-generation`, and `replay-only` |
@@ -32,7 +31,9 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --ot-eps 0.1; --ot-max-iters 200 | Soft Sinkhorn temperature and iteration limit; residual tolerance 1e-6 |
 | --soft-coupling-chunk-size 1 | Bank columns per backward chunk, one optimizer step per epoch |
 | --latent-pairing-cost logprob/alignment | Reverse-NLL or projected gradient cost |
-| --kl-reference generation/training | Old-policy KL context for rl-eda. Joint-ratio and posterior PPO use training |
+| --ratio-reference auto/training/generation | Old denominator for continuous posterior PPO. Auto uses training there, and generation for RL-EDA |
+| --kl-reference auto/training/generation | Old KL context for continuous posterior PPO and RL-EDA. Auto uses training for posterior PPO and generation for RL-EDA |
+| --surrogate-clipping auto/on/off | Actor ratio clipping for continuous posterior PPO. Auto enables it for posterior PPO and skips it for RL-EDA |
 | --probability-floor 0 | Optional hard probability clamp, e.g. 0.001 |
 | --ppo-epochs 4 | Retained CLI name; full-batch real Adam updates; specify 50 for research |
 | --ppo-kl-coef 1 | KL coefficient |
@@ -43,7 +44,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --log-every; --save-every; --out | Terminal/text interval, checkpoint interval, exact optional output path |
 | --seed; --device; --threads | Randomness and execution |
 
-Caching remains disabled for continuous training: --cache is rejected. FE count
+FE count
 includes every generated solution, including duplicates. Matching/probe scoring
 adds zero objective queries. Virtual Adam updates are logged separately and do
 not increment generator_updates.

@@ -1,6 +1,6 @@
 # Continuous latent AR pilot
 
-Entry point: `python run.py --policy-arch continuous-ar --optimizer rl-eda`.
+Entry point: `python run.py --policy-arch continuous-ar`.
 The RL-EDA baseline is retained as an independent experimental control; this
 pilot does not change its code. The former main DAG paths have been removed; their reports remain archived. Continuous checkpoints use `continuous-ar-v1` and
 round-trip through `utils.checkpoints.load_checkpoint` for the per-variable model.
@@ -109,7 +109,7 @@ From the repository root, QUBO128/type5/PUBOi instance1/seed0, 10,000 FE per mod
 
 ```powershell
 foreach ($latentMode in 'none', 'prior', 'low-pop-likelihood') {
-    python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training $latentMode --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --seed 0 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1
+    python run.py --policy-arch continuous-ar --cross-training $latentMode --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --seed 0 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1
 }
 ```
 
@@ -164,7 +164,7 @@ From root, rerun only prior/filter for paired seeds 0 through 5:
 ```powershell
 foreach ($runSeed in 0..5) {
     foreach ($latentMode in 'prior', 'low-pop-likelihood') {
-        python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training $latentMode --kl-reference training --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed $runSeed
+        python run.py --policy-arch continuous-ar --cross-training $latentMode --kl-reference training --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed $runSeed
         if ($LASTEXITCODE -ne 0) { throw "Run failed: seed=$runSeed mode=$latentMode" }
     }
 }
@@ -201,7 +201,7 @@ Adam steps per population and the existing Gaussian/bank configuration:
 
 ```powershell
 foreach ($latentMode in 'none', 'prior', 'low-pop-likelihood') {
-    python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training $latentMode --kl-reference training --probability-floor 0.001 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed 0
+    python run.py --policy-arch continuous-ar --cross-training $latentMode --kl-reference training --probability-floor 0.001 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed 0
 }
 ```
 
@@ -284,7 +284,7 @@ changing only matching within the PRIOR bank. From root:
 ```powershell
 foreach ($runSeed in 0..5) {
     foreach ($pairing in 'random', 'hungarian') {
-        python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training prior --latent-pairing $pairing --kl-reference training --probability-floor 0 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed $runSeed
+        python run.py --policy-arch continuous-ar --cross-training prior --latent-pairing $pairing --kl-reference training --probability-floor 0 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed $runSeed
         if ($LASTEXITCODE -ne 0) { throw "Failed: seed=$runSeed pairing=$pairing" }
     }
 }
@@ -361,7 +361,7 @@ From root, prior bank + Hungarian alignment, training KL, no floor, instance1,
 seed0, matching the previous OT protocol:
 
 ```powershell
-python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training prior --latent-pairing hungarian --latent-pairing-cost alignment --kl-reference training --probability-floor 0 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed 0
+python run.py --policy-arch continuous-ar --cross-training prior --latent-pairing hungarian --latent-pairing-cost alignment --kl-reference training --probability-floor 0 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 4 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --reward rank --device cuda:0 --log-every 1 --seed 0
 ```
 
 Change only `--latent-pairing-cost logprob` for the cost control. Change only
@@ -445,7 +445,7 @@ an overlap heuristic, not evidence that the estimate is accurate.
 
 Defaults:
 
-- `--lookahead-candidates 8`, `--lookahead-steps 1`, `--lookahead-bestof 2`.
+- `--lookahead-candidates 8`, `--lookahead-steps 1`.
 - `--lookahead-ess-ratio 0.5`: require ESS=1/sum(p^2) >= max(2,ratio*N).
 - `--lookahead-max-probe-kl 0.1`: conditional live||virtual KL, summed over bits
   then averaged over CURRENT behavior-panel rows. This is not exact joint KL
@@ -500,7 +500,7 @@ From root, begin with ONE seed, QUBO128 type5 instance1, dim16, no floor,
 training-reference KL and 50 REAL updates per population:
 
 ```powershell
-python run.py --policy-arch continuous-ar --optimizer rl-eda --cross-training prior --latent-pairing lookahead --latent-pairing-cost alignment --lookahead-candidates 8 --lookahead-steps 1 --lookahead-bestof 2 --lookahead-ess-ratio 0.5 --lookahead-max-probe-kl 0.1 --lookahead-selector nonlinear --kl-reference training --probability-floor 0 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1 --device cuda:0 --log-every 1 --seed 0
+python run.py --policy-arch continuous-ar --cross-training prior --latent-pairing lookahead --latent-pairing-cost alignment --lookahead-candidates 8 --lookahead-steps 1 --lookahead-ess-ratio 0.5 --lookahead-max-probe-kl 0.1 --lookahead-selector nonlinear --kl-reference training --probability-floor 0 --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1 --device cuda:0 --log-every 1 --seed 0
 ```
 
 Control B changes ONLY `--lookahead-selector linear`. Control A removes all
@@ -586,7 +586,7 @@ Example from the repository root (PowerShell, single line), using the same
 old-generation KL reference as original RL-EDA:
 
 ```powershell
-python run.py --policy-arch continuous-ar --optimizer rl-eda --permutation-mode independent --cross-training prior --latent-pairing random --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --kl-reference generation --probability-floor 0.001 --reward rank --device cuda:0 --log-every 1 --seed 0
+python run.py --policy-arch continuous-ar --permutation-mode independent --cross-training prior --latent-pairing random --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --latent-candidates 40 --latent-refresh-every 5 --ppo-epochs 50 --ppo-kl-coef 1.0 --kl-reference generation --probability-floor 0.001 --reward rank --device cuda:0 --log-every 1 --seed 0
 ```
 
 ## Soft Sinkhorn continuous contexts

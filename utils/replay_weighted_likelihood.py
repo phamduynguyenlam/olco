@@ -2,7 +2,7 @@
 from dataclasses import dataclass,field
 
 import torch
-from torch.nn import functional as F
+from .loss import preference_transfer_loss
 
 from .soft_coupling import sinkhorn
 
@@ -111,7 +111,7 @@ class PreferenceReplay:
     winner_rewards: torch.Tensor
     fitness_gap: torch.Tensor
     latent: torch.Tensor | None = None
-    reference_margin: torch.Tensor | None = None
+    old_log_probs: tuple[torch.Tensor,torch.Tensor] | None = None
 
     @classmethod
     def prepare(cls, solutions, rewards, elites, temperature, generator):
@@ -128,30 +128,32 @@ class PreferenceReplay:
         device_rows = rows.to(solutions.device)
         return cls(device_rows,winners,solutions[device_rows],fitness[indices],fitness[indices]-rewards[rows])
 
-    def margin(self, policy):
+    def joint_log_probs(self, policy):
         pair = torch.cat((self.winners,self.losers))
         contexts = torch.cat((self.latent,self.latent))
-        winners,losers = policy.log_prob(pair,contexts).chunk(2)
-        return winners-losers
+        return policy.log_prob(pair,contexts).chunk(2)
 
     @torch.no_grad()
     def refresh(self, behavior, context):
         self.latent = context[self.rows]
-        self.reference_margin = self.margin(behavior)
+        self.old_log_probs = self.joint_log_probs(behavior)
+
+    def _loss(self, policy):
+        return preference_transfer_loss(*self.joint_log_probs(policy),*self.old_log_probs,
+                                        dimension=policy.dimension)
 
     def loss(self, policy):
-        margin = self.margin(policy)-self.reference_margin
-        return -F.logsigmoid(margin).mean()/policy.dimension
+        return self._loss(policy)[0]
 
     @torch.no_grad()
     def diagnostics(self, policy):
-        margin = self.margin(policy)-self.reference_margin
+        loss,info = self._loss(policy)
         return {
             'replay_fitness_mean':self.winner_rewards.mean().item(),
             'replay_fitness_best':self.winner_rewards.max().item(),
             'replay_fitness_gap_mean':self.fitness_gap.mean().item(),
             # Compare initial snapshot and final live policy at the same final latents.
             'replay_preference_margin_before':0.,
-            'replay_preference_margin_after':margin.mean().item(),
-            'replay_preference_loss_after':(-F.logsigmoid(margin).mean()/policy.dimension).item(),
+            'replay_preference_margin_after':info['preference_margin'].item(),
+            'replay_preference_loss_after':loss.item(),
         }

@@ -12,7 +12,7 @@ from test_virtual_adam import assert_tree_equal
 
 
 def config(**kwargs):
-    return replace(Config(policy_arch='continuous-ar',optimizer='rl-eda',cross_training='prior',
+    return replace(Config(policy_arch='continuous-ar',cross_training='prior',
         latent_pairing='lookahead',latent_pairing_cost='alignment',kl_reference='training',
         n=3,latent_dim=2,batch_size=3,latent_candidates=5,hidden=4,layers=1,embedding_dim=2,
         ppo_epochs=6,device='cpu'),**kwargs).validate()
@@ -187,7 +187,7 @@ def test_virtual_horizon_keeps_generation_denominator_and_frozen_candidate_kl(re
         assert all(seen[i] is seen[start] for i in range(start,start+5))
 
 
-@pytest.mark.parametrize('changes',[{'latent_pairing_cost':'logprob'},{'lookahead_bestof':10},
+@pytest.mark.parametrize('changes',[{'latent_pairing_cost':'logprob'},
     {'lookahead_steps':0},{'lookahead_candidates':0},{'lookahead_ess_ratio':1.1},
     {'lookahead_max_probe_kl':-1.},{'cross_training':'none'}])
 def test_lookahead_configuration_validation(changes):

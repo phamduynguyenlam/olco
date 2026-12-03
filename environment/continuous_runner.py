@@ -23,11 +23,13 @@ METRICS=['policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalt
 def train_continuous(config):
     fields = []
     if config.uses_posterior_ppo:
-        fields.extend((*POSTERIOR_PPO_FIELDS,'posterior_latent_l2','latent_context_sensitivity'))
+        fields.extend((*POSTERIOR_PPO_FIELDS,'posterior_latent_l2','latent_context_sensitivity','ratio_mean','ratio_max'))
     if config.uses_replay:
         fields.extend(REPLAY_FIELDS)
     if config.objective=='joint-ratio':
         fields.extend((*JOINT_RATIO_FIELDS,*HISTORICAL_UTILITY_FIELDS))
+    elif config.objective=='rl-eda':
+        fields.extend(('ratio_mean','ratio_max'))
     if config.mi_coef>0:
         fields.extend(MI_FIELDS)
     if config.latent_pairing=='lookahead':

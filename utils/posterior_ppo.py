@@ -4,6 +4,7 @@ import math
 import torch
 
 from .estimators import clip_joint_grad_norm
+from .loss import per_bit_surrogate_loss
 from .rewards import RewardProcessor
 
 
@@ -31,19 +32,9 @@ def leave_one_out_advantage(rewards, scale):
 
 def categorical_ppo(live, old, endpoint, advantage, clip, kl_coef, entropy_coef):
     """Average the clipped surrogate, forward KL and entropy over positions."""
-    old = old.detach()
-    actions = endpoint.long().unsqueeze(-1)
-    log_ratio = (live-old).gather(-1,actions).squeeze(-1)
-    ratio = log_ratio.exp()
-    clipped = ratio.clamp(1-clip,1+clip)
-    advantage = advantage.detach().to(ratio.dtype)[:,None]
-    actor = -torch.minimum(ratio*advantage,clipped*advantage).mean()
-    kl = (old.exp()*(old-live)).sum(-1).mean()
-    entropy = -(live.exp()*live).sum(-1).mean()
-    return actor+kl_coef*kl-entropy_coef*entropy, {
-        'ppo_actor_loss':actor.detach(), 'kl':kl.detach(), 'kl_penalty':(kl_coef*kl).detach(),
-        'ppo_entropy':entropy.detach(), 'ppo_clip_fraction':(ratio!=clipped).float().mean().detach(),
-    }
+    loss,info = per_bit_surrogate_loss(live,old,old,endpoint,advantage,ratio_reference='training',
+        kl_reference='training',kl_coef=kl_coef,entropy_coef=entropy_coef,clipping=True,clip_epsilon=clip)
+    return loss,{key:value for key,value in info.items() if key not in ('ratio_mean','ratio_max')}
 
 
 def propose_pcn(context, generator, beta):
@@ -97,20 +88,30 @@ class PosteriorChain:
 
 
 def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score, config,
-                        auxiliary_loss_fn=None, *, advance_posterior=True):
+                        auxiliary_loss_fn=None, *, advance_posterior=True, old_generation_log_probs=None):
     """Run one population with persistent MH state and frozen rewards."""
     if config.resolved_reward=='rank':
         advantage = RewardProcessor(reward='rank').advantages(rewards)
     else:
         advantage = leave_one_out_advantage(rewards,config.utility_scale)
+
+    def fresh_loss():
+        live = live_score(chain.context)
+        if old_generation_log_probs is None:
+            return categorical_ppo(live,chain.old_logs,endpoint,advantage,
+                                   config.ppo_clip,config.ppo_kl_coef,config.ppo_entropy_coef)
+        return per_bit_surrogate_loss(live,chain.old_logs,old_generation_log_probs,endpoint,advantage,
+            ratio_reference=config.resolved_ratio_reference,kl_reference=config.resolved_kl_reference,
+            kl_coef=config.ppo_kl_coef,entropy_coef=config.ppo_entropy_coef,
+            clipping=config.resolved_surrogate_clipping=='on',clip_epsilon=config.ppo_clip)
+
     accepted = refreshes = 0
     for epoch in range(config.ppo_epochs):
         if advance_posterior and epoch%config.posterior_refresh_every==0:
             accepted += chain.advance(config.posterior_mh_steps)
             refreshes += 1
         optimizer.zero_grad(set_to_none=True)
-        loss,_ = categorical_ppo(live_score(chain.context),chain.old_logs,endpoint,advantage,
-                                 config.ppo_clip,config.ppo_kl_coef,config.ppo_entropy_coef)
+        loss,_ = fresh_loss()
         if auxiliary_loss_fn is not None:
             loss = loss+auxiliary_loss_fn(epoch)
         if not torch.isfinite(loss):
@@ -119,8 +120,7 @@ def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score,
         norm = clip_joint_grad_norm(policy.parameters(),config.grad_clip)
         optimizer.step()
     with torch.no_grad():
-        loss,diagnostics = categorical_ppo(live_score(chain.context),chain.old_logs,endpoint,advantage,
-                                           config.ppo_clip,config.ppo_kl_coef,config.ppo_entropy_coef)
+        loss,diagnostics = fresh_loss()
     proposals = refreshes*config.posterior_mh_steps*len(endpoint)
     return {
         'policy_loss':loss.item(), **{key:value.item() for key,value in diagnostics.items()},

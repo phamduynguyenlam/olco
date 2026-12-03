@@ -54,9 +54,12 @@ def load_checkpoint(path,device='cpu'):
     if 'architecture' in payload and payload['architecture']!=architecture:
         raise ValueError('Checkpoint architecture and architecture_id disagree')
     saved=dict(payload['config'])
+    old_mlp_sharing = saved.pop('mlp_sharing',None)
+    for field in ('mode','optimizer','adam_state','cache','lookahead_bestof'):
+        saved.pop(field,None)
     if architecture==ARCHITECTURE:
         first_weight = payload['policy'].get('backbone.net.0.weight')
-        if saved.get('mlp_sharing')=='shared' or (first_weight is not None and first_weight.ndim==2):
+        if old_mlp_sharing=='shared' or (first_weight is not None and first_weight.ndim==2):
             raise ValueError('Shared-MLP checkpoint requires a historical OLCO revision')
         saved.setdefault('policy_arch','continuous-ar')
         for name in RETIRED_CONFIG_FIELDS:
@@ -67,6 +70,8 @@ def load_checkpoint(path,device='cpu'):
     # Only known retired fields are ignored, only after verifying the architecture.
     # Original continuous training always used rank, even if config said raw.
     objective = saved.get('objective','rl-eda')
+    if objective in ('diffusion-path-ratio','diffusion-weighted-elbo') and 'surrogate_clipping' not in saved:
+        saved.pop('kl_reference',None)
     objective_id = payload.get('objective_id')
     if objective_id is not None and objective_id!=OBJECTIVE_IDS.get(objective):
         raise ValueError('Checkpoint objective_id does not match its training objective')

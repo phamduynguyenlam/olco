@@ -30,12 +30,12 @@ def test_per_variable_mlp_masks_prefix_and_keeps_output_heads_independent():
 
 def test_per_variable_mlp_preference_transfer_and_checkpoint(tmp_path):
     cfg = Config(objective='continuous-posterior-ppo-replay',replay_variant='preference-transfer',
-                 mlp_sharing='per-variable',reward='raw',n=4,hidden=8,latent_dim=2,
+                 reward='raw',n=4,hidden=8,latent_dim=2,
                  ppo_epochs=2,budget=7,batch_size=3,device='cpu',out=str(tmp_path/'per-variable'))
     summary = train(cfg)
     assert summary['fe']==summary['objective_evaluations']==7 and summary['generator_updates']==6
     policy,payload = load_checkpoint(tmp_path/'per-variable'/'checkpoint.pt')
-    assert policy.mlp_sharing==payload['mlp_sharing']=='per-variable'
+    assert policy.combiner_type.startswith('per-variable-prefix-mlp')
     assert payload['generator_optimizer']['param_groups'][0]['lr']==.001
     assert payload['effective_reward']=='raw'
     assert policy.backbone.net[0].weight.shape[0]==cfg.n

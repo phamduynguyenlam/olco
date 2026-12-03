@@ -133,7 +133,7 @@ def select_assignment(policy,optimizer,behavior,estimator,X,bank,weights,old_act
         with torch.no_grad():
             base_logs=probe_logs(scratch.policy,X,U_gen).detach()
         try:
-            live_score,_=bestof_proxy(scratch.policy,X,U_gen,rewards,behavior_joint_logs,config.lookahead_bestof)
+            live_score,_=bestof_proxy(scratch.policy,X,U_gen,rewards,behavior_joint_logs)
             gradients=torch.autograd.grad(live_score,tuple(scratch.policy.parameters()),allow_unused=True)
             gradients=[None if g is None else g.detach().clone() for g in gradients]
             if any(g is not None and not torch.isfinite(g).all() for g in gradients):
@@ -151,13 +151,13 @@ def select_assignment(policy,optimizer,behavior,estimator,X,bank,weights,old_act
             U_train=bank[assignment]
             with torch.no_grad():
                 target=(behavior.action_logits(X,U_train).log_softmax(-1).detach()
-                        if config.kl_reference=='training' else old_all.detach())
+                        if config.resolved_kl_reference=='training' else old_all.detach())
             def closure(virtual):
                 return estimator.estimate(virtual,X,U_train,weights.detach(),old_actions.detach(),target,config)
             try:
                 virtual=scratch.run(closure,config.lookahead_steps,config.grad_clip)
                 with torch.no_grad():
-                    score,diag=bestof_proxy(virtual,X,U_gen,rewards,behavior_joint_logs,config.lookahead_bestof)
+                    score,diag=bestof_proxy(virtual,X,U_gen,rewards,behavior_joint_logs)
                     kl=probe_conditional_kl(base_logs,virtual,X,U_gen)
                     linear=score.new_zeros(())
                     for (name,param),gradient in zip(virtual.named_parameters(),gradients):

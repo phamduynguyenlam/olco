@@ -105,7 +105,7 @@ class ContinuousOLCO(Abstract_EDA):
             'candidate_bank_sha256':hashlib.sha256(bank.numpy().tobytes()).hexdigest(),
             'selected_columns':list(range(len(X))), 'assignment':assignment.tolist(),
             'latent_pairing':'random','permutation_mode':'independent',
-            'permutation_refresh_every':1,'kl_reference':self.config.kl_reference})
+            'permutation_refresh_every':1,'kl_reference':self.config.resolved_kl_reference})
         return bank[:len(X)][assignment].to(self.device)
 
     @torch.no_grad()
@@ -129,13 +129,13 @@ class ContinuousOLCO(Abstract_EDA):
                 raise ValueError('Alignment matching requires evaluated population fitness')
             weights,old_actions,old_all,reference=self._alignment_context
             cost=alignment_matrix(self._behavior,X,selected_bank,weights,old_actions,old_all,
-                                  reference,config.ppo_kl_coef,config.kl_reference)
+                                  reference,config.ppo_kl_coef,config.resolved_kl_reference)
         if config.latent_pairing=='sinkhorn-soft':
             scalar_cost=selected_ell.detach().double()/config.n if cost is None else cost.detach().double()
             plan,error,count=sinkhorn(scalar_cost,config.ot_eps,config.ot_max_iters)
             alpha,info=normalize_plan(plan,scalar_cost,config.ot_eps,count)
             reference=(self.estimator.cache_soft_reference(self._behavior,X,selected_bank)
-                       if config.kl_reference=='training' else None)
+                       if config.resolved_kl_reference=='training' else None)
             self._soft_context=(selected_bank.detach(),alpha,reference)
             if X.device.type=='cuda':torch.cuda.synchronize(X.device)
             self.latent_records.append({'population':self.population,'epoch':epoch,'batch_size':len(X),
@@ -291,6 +291,7 @@ class ContinuousOLCO(Abstract_EDA):
             metrics = train_posterior_ppo(self.policy,self.optimizer,X,rewards,chain,
                 lambda latent:self.policy.action_logits(X,latent).log_softmax(-1),config,
                 auxiliary_loss_fn=auxiliary,
+                old_generation_log_probs=old_logs.detach().clone(),
                 advance_posterior=not (config.latent_off or config.fresh_generation_latent))
         if config.uses_replay:
             if buffer is not None:
@@ -347,13 +348,13 @@ class ContinuousOLCO(Abstract_EDA):
             for epoch in range(self.config.ppo_epochs):
                 if self.config.resolved_cross_training!='none' and epoch%self.config.latent_refresh_every==0:
                     U_train = (self.hybrid_training_latents(X,epoch) if hybrid else self.training_latents(X,epoch))
-                    if self.config.kl_reference == 'training' and not hybrid and not soft:
+                    if self.config.resolved_kl_reference == 'training' and not hybrid and not soft:
                         with torch.no_grad():
                             kl_all = self._behavior.action_logits(X,U_train).log_softmax(-1).detach()
-                    self.latent_records[-1]['kl_reference'] = self.config.kl_reference
+                    self.latent_records[-1]['kl_reference'] = self.config.resolved_kl_reference
                 if hybrid:
                     train_orders = self.sample_orders(len(X),4,epoch)
-                    if self.config.kl_reference=='training':
+                    if self.config.resolved_kl_reference=='training':
                         with torch.no_grad():
                             kl_all = self._behavior.action_logits(X,U_train,orders=train_orders).log_softmax(-1).detach()
                 self.optimizer.zero_grad(set_to_none=True)

@@ -46,14 +46,15 @@ def test_caching_repeats_and_budget():
         with pytest.raises(ValueError):counter.evaluate(torch.zeros(1,4,dtype=torch.long))
 
 
-@pytest.mark.parametrize('changes',[{'policy_arch':'pervar-dag'},{'optimizer':'ppo'},{'cross_training':'posterior'},
+@pytest.mark.parametrize('changes',[{'policy_arch':'pervar-dag'},{'cross_training':'posterior'},
     {'latent_dim':0},{'ppo_epochs':0},{'problem':'nk','n':2,'epistasis':2},{'budget':0}])
 def test_invalid_configuration(changes):
     with pytest.raises(ValueError):Config(**changes).validate()
 
 
 def test_removed_cli_flags():
-    for flag in ['--graph-mode','--gamma-mode','--posterior-perm-moves','--diag-every']:
+    for flag in ['--graph-mode','--gamma-mode','--posterior-perm-moves','--diag-every',
+                 '--optimizer','--cache','--mode','--lookahead-bestof']:
         with pytest.raises(SystemExit):parser().parse_args([flag,'1'])
 
 

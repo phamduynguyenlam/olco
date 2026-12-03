@@ -64,6 +64,12 @@ def read_runs(inputs):
 
 
 def method(config):
+    local = ''
+    if config.get('policy_arch')=='continuous-ar' and config.get('objective') in POSTERIOR_OBJECTIVES:
+        ratio = config.get('ppo_ratio_reference','training')
+        kl = config.get('ppo_kl_reference','training')
+        clip = config.get('surrogate_clipping','on')
+        local = f'/ratio={ratio}/kl={kl}/clip={clip}'
     if config.get('objective') in REPLAY_OBJECTIVES:
         variant = config.get('replay_variant','baseline')
         label = (f"{config['objective']}/{variant}/capacity={config['replay_capacity']}/coef={config['replay_coef']}"
@@ -75,9 +81,9 @@ def method(config):
                 label += f"/rank={config.get('latent_interaction_rank',4)}"
         if variant=='balanced':
             label += f"/eps={config['replay_ot_eps']:g}/iters={config['replay_ot_iters']}"
-        return label
+        return label+local
     if config.get('objective') in POSTERIOR_OBJECTIVES:
-        return f"{config['objective']}/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}"
+        return f"{config['objective']}/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}{local}"
     if config.get('policy_arch')=='masked-diffusion':
         return f"{config['objective']}/{config['trajectory_training']}/refresh={config['trajectory_refresh_every']}"
     if config.get('objective')=='joint-ratio':

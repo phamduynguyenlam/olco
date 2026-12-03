@@ -38,6 +38,14 @@ mirrors with aligned tables. Preserve live log files when exporting snapshots.
 
 # Benchmark comparisons
 
+New continuous AR experiments use one independent MLP per variable. Write out
+the ratio in user-facing surrogate formulas without clipping, and describe
+clipping separately as an experimental setting.
+
+When removing a training path, remove its CLI options, configuration fields
+and branches that no longer select any behavior. Keep migration for existing
+supported checkpoints where needed.
+
 Default to 50 training epochs/updates per population for comparisons between
 RL-EDA, RL-DAG and pairing variants, unless the user explicitly requests a
 different setting. Do not use 4-epoch runs as default baselines. Match FE budget,

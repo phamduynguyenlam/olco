@@ -46,13 +46,8 @@ def replay_metadata(config):
         'replay_target':('strictly fitter historical elite sampled by softmax fitness per fresh endpoint'
                          if variant=='preference-transfer' else 'past unique elites sampled by softmax fitness'),
         'replay_assignment':assignment,
-        'fresh_training_context':('none' if variant=='replay-only' else
-                                  'generation' if config.fresh_generation_latent else
-                                  'zero' if config.latent_off else 'posterior'),
         'replay_likelihood':('negative logsigmoid of the reference-relative joint preference margin per bit'
                              if variant=='preference-transfer' else 'mean negative joint log-likelihood per bit'),
-        'surrogate':('fitness-weighted historical likelihood replay only' if variant=='replay-only'
-                     else f'clipped local categorical PPO plus {variant} replay'),
     }
 
 
@@ -60,8 +55,14 @@ def policy_metadata(policy,config):
     if config.uses_posterior_ppo:
         diffusion = policy.policy_arch=='masked-diffusion'
         replay_only = config.replay_variant=='replay-only'
-        reference = 'none' if replay_only else 'generation' if config.fresh_generation_latent else 'training'
         has_mh = not (replay_only or config.latent_off or config.fresh_generation_latent)
+        context = ('none' if replay_only else 'zero' if config.latent_off else
+                   'generation' if config.fresh_generation_latent else 'posterior')
+        clipping = 'off' if replay_only else config.resolved_surrogate_clipping
+        surrogate = ('fitness-weighted historical likelihood replay only' if replay_only
+                     else f'{"clipped" if clipping=="on" else "unclipped"} local categorical surrogate')
+        if config.uses_replay and not replay_only:
+            surrogate += f' plus {config.replay_variant} replay'
         counts = policy.parameter_counts()
         return {
             'architecture_id':ARCHITECTURES[policy.policy_arch], 'policy_arch':policy.policy_arch,
@@ -71,10 +72,11 @@ def policy_metadata(policy,config):
             'alphabet_size':policy.alphabet_size, 'effective_reward':config.resolved_reward,
             'effective_baseline':'none' if replay_only or config.resolved_reward=='rank' else 'leave-one-out',
             'utility_scale':config.utility_scale,
-            'surrogate':'clipped local categorical PPO with frozen training-context reference',
+            'surrogate':surrogate,'surrogate_clipping':clipping,'fresh_training_context':context,
             'ratio_scope':'none' if replay_only else 'per-token' if diffusion else 'per-bit',
             'kl_direction':'none' if replay_only else 'old||live',
-            'ppo_ratio_reference':reference, 'ppo_kl_reference':reference,
+            'ppo_ratio_reference':'none' if replay_only else config.resolved_ratio_reference,
+            'ppo_kl_reference':'none' if replay_only else config.resolved_kl_reference,
             'ppo_clip':config.ppo_clip, 'ppo_kl_coef':config.ppo_kl_coef,
             'ppo_entropy_coef':config.ppo_entropy_coef, 'ppo_uniform_mix':policy.uniform_mix,
             'probability_convention':'softmax plus uniform mixture',
@@ -90,7 +92,6 @@ def policy_metadata(policy,config):
                 'effective_cross_training':'posterior' if has_mh else 'none',
                 'posterior_pcn_beta':config.posterior_pcn_beta, 'cross_training':'posterior',
                 'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
-                'mlp_sharing':policy.mlp_sharing,
                 'latent_conditioning':policy.latent_conditioning,
                 'latent_interaction_rank':policy.latent_interaction_rank}),
         }
@@ -127,7 +128,6 @@ def policy_metadata(policy,config):
             'latent_dim':config.latent_dim, 'latent_prior':'N(0,I)', 'order':'fixed-natural',
             'permutation_mode':'fixed', 'input_encoding':policy.input_encoding,
             'combiner_type':policy.combiner_type, 'probability_floor':policy.probability_floor,
-            'mlp_sharing':policy.mlp_sharing,
             'surrogate':'joint importance-weighted fitness utility + reverse KL (expm1 estimator)',
             'ratio_scope':'joint-solution', 'ppo_ratio_reference':'generation',
             'kl_direction':'live||old', 'ppo_kl_reference':'training',
@@ -144,7 +144,6 @@ def policy_metadata(policy,config):
                     'permutation_mode':config.permutation_mode,
                     'training_permutation_refresh_every':1 if config.permutation_mode=='independent' else None,
                     'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
-                    'mlp_sharing':policy.mlp_sharing,
                     'probability_convention':('hard Bernoulli probability clamp; RL-EDA Threshold gradient semantics'
                                               if policy.probability_floor else 'categorical softmax; no probability floor'),
                     'probability_floor':policy.probability_floor,
@@ -154,17 +153,18 @@ def policy_metadata(policy,config):
                     **({'alignment_gradient_scope':'per-variable-output-layer+latent-weight',
                         'alignment_reference_signal':'centered-raw-fitness'} if config.latent_pairing_cost == 'alignment' else {}),
                     'pairing_cost_reference':'population-snapshot' if config.resolved_cross_training != 'none' else None,
-                    'surrogate':f'unclipped per-bit RL-EDA ratio + old-{config.kl_reference}||live-training Bernoulli KL',
-                    'ppo_ratio_reference':'generation', 'ppo_kl_reference':config.kl_reference,
+                    'surrogate':f'unclipped per-bit RL-EDA ratio + old-{config.resolved_kl_reference}||live-training Bernoulli KL',
+                    'ppo_ratio_reference':'generation', 'ppo_kl_reference':config.resolved_kl_reference,
+                    'surrogate_clipping':'off',
                     'effective_reward':'rank', 'effective_baseline':'none',
                     **({'mi_coef':config.mi_coef,'effective_reward':'signed-fitness-rank + mi_coef*batch-contrastive-MI',
                         'mi_bonus_reference':'population-start policy; generation latent bank; frozen across epochs',
                         'mi_bonus_units':'joint-log-probability nats; no centering/clamping/std normalization',
                         'mi_entropy_convention':'population Monte Carlo estimates; not exact continuous MI',
-                        'surrogate':f'unclipped per-bit RL-EDA ratio with rank+MI weights + old-{config.kl_reference}||live-training KL'}
+                        'surrogate':f'unclipped per-bit RL-EDA ratio with rank+MI weights + old-{config.resolved_kl_reference}||live-training KL'}
                        if config.mi_coef>0 else {}),
                     'cross_training_unbiased_importance_sampling':False,
-                    **({'surrogate':f'soft context-weighted cross-training; pairwise old-{config.kl_reference}||live-training KL',
+                    **({'surrogate':f'soft context-weighted cross-training; pairwise old-{config.resolved_kl_reference}||live-training KL',
                         'ot_eps':config.ot_eps,'ot_max_iters':config.ot_max_iters,
                         'soft_coupling_chunk_size':config.soft_coupling_chunk_size,
                         'coupling_mass_convention':'Gamma marginals 1/B; alpha row sums 1',
@@ -175,7 +175,7 @@ def policy_metadata(policy,config):
                         'lookahead_evaluator':'live-policy-to-full-virtual-Adam-policy',
                         'lookahead_parameter_scope':'all-policy-parameters',
                         'lookahead_probe_panel':'current-evaluated-population-at-original-generation-latents',
-                        'lookahead_proxy_unbiased':False,'lookahead_bestof':config.lookahead_bestof,
+                        'lookahead_proxy_unbiased':False,'lookahead_bestof':2,
                         'lookahead_virtual_horizon':config.lookahead_steps,
                         'pairing_cost_role':'proposal-initializer; not nonlinear objective',
                         'lookahead_memory_convention':'CUDA peak allocated incl live+scratch; unavailable on CPU'}

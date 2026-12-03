@@ -10,7 +10,7 @@ from eda_strategies.ContinuousOLCO import ContinuousOLCO,select_latents
 
 
 def config(**kwargs):
-    return replace(Config(policy_arch='continuous-ar',optimizer='rl-eda',n=4,
+    return replace(Config(policy_arch='continuous-ar',n=4,
         hidden=5,layers=1,embedding_dim=2,batch_size=3,latent_candidates=7,latent_dim=4,
         ppo_epochs=6,device='cpu',cross_training='prior'),**kwargs).validate()
 

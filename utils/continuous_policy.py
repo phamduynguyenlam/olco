@@ -10,7 +10,6 @@ from .posterior_ppo import mix_categorical_logits
 class ContinuousARPolicy(nn.Module):
     policy_arch = 'continuous-ar'
     input_encoding = 'masked-onehot+visibility+target-embedding+linear-latent'
-    mlp_sharing = 'per-variable'
     combiner_type = 'per-variable-prefix-mlp+variable-linear-latent'
 
     def __init__(self, dimension, latent_dim=16, hidden=64, layers=2,

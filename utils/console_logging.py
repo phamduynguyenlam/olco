@@ -11,10 +11,10 @@ def config_log_values(config,out):
     diffusion = config.get('policy_arch')=='masked-diffusion'
     for key in (('optimizer','adam_state') if diffusion else ('optimizer','adam_state','cross_training')):
         if key in config:values[key]=config[key]
-    for key in ('objective_id','ratio_scope','kl_direction','utility'):
+    for key in ('objective_id','ratio_scope','kl_direction','utility','surrogate_clipping','fresh_training_context'):
         if key in config:values[key]=config[key]
-    for source,target in [('ppo_ratio_reference','ratio_reference'),('ppo_kl_reference','kl_reference')]:
-        if source in config:values[target]=config[source]
+    for key in ('ppo_ratio_reference','ppo_kl_reference'):
+        if key in config:values[key]=config[key]
     if 'reward' in config:
         values.update(reward=config['reward'],baseline=config.get('effective_baseline','none'))
     if 'policy_arch' in config:values['policy_arch']=config['policy_arch']
@@ -25,7 +25,7 @@ def config_log_values(config,out):
     if posterior:
         model = ('diffusion_steps','hidden','layers','attention_heads','ffn_dim','trajectory_training',
                  'posterior_reveal_block') if diffusion else ('latent_dim','latent_conditioning',
-                     'latent_interaction_rank','mlp_sharing','hidden','posterior_pcn_beta')
+                     'latent_interaction_rank','hidden','posterior_pcn_beta')
         scale = ('utility_scale',) if config.get('reward')=='raw' else ()
         settings = (*model,'posterior_refresh_every','posterior_mh_steps',*scale,
                     'ppo_clip','ppo_entropy_coef','ppo_uniform_mix','ppo_epochs','lr','grad_clip')
@@ -34,9 +34,9 @@ def config_log_values(config,out):
                     'trajectory_training','trajectory_refresh_every','utility_scale'
                     if config['objective']=='diffusion-path-ratio' else 'reward_temperature','ppo_epochs')
     elif joint:
-        settings = ('latent_dim','mlp_sharing','latent_refresh_every','ppo_epochs')
+        settings = ('latent_dim','latent_refresh_every','ppo_epochs')
     else:
-        settings = ('latent_dim','mlp_sharing','latent_candidates','latent_refresh_every','ppo_epochs')
+        settings = ('latent_dim','latent_candidates','latent_refresh_every','ppo_epochs')
     for key in settings:
         if key in config:values[key]=config[key]
     if config.get('objective','').endswith('-posterior-ppo-replay'):
@@ -53,7 +53,7 @@ def config_log_values(config,out):
             values.update(latent_pairing=config.get('latent_pairing','random'),
                           latent_pairing_cost=config.get('latent_pairing_cost','logprob'))
     if config.get('latent_pairing')=='lookahead':
-        for key in ('lookahead_selector','lookahead_candidates','lookahead_steps','lookahead_bestof','lookahead_ess_ratio','lookahead_max_probe_kl'):
+        for key in ('lookahead_selector','lookahead_candidates','lookahead_steps','lookahead_ess_ratio','lookahead_max_probe_kl'):
             values[key]=config[key]
     if config.get('latent_pairing')=='sinkhorn-soft':
         for key in ('ot_eps','ot_max_iters','soft_coupling_chunk_size'):

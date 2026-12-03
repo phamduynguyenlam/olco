@@ -2,6 +2,7 @@
 from dataclasses import dataclass,field
 import torch
 from .soft_coupling import validate_alpha
+from .loss import reduce_per_bit_surrogate
 
 
 @dataclass
@@ -71,12 +72,13 @@ class ContinuousRLEDAEstimator:
         current_all = (policy.action_logits(X,U_train) if train_orders is None
                        else policy.action_logits(X,U_train,orders=train_orders)).log_softmax(-1)
         current = current_all.gather(-1,X.long().unsqueeze(-1)).squeeze(-1)
-        ratio = (current-old_actions.detach()).exp()
-        if not torch.isfinite(ratio).all():
+        loss,info = reduce_per_bit_surrogate(current_all,current-old_actions.detach(),kl_reference,weights,
+            kl_coef=config.ppo_kl_coef,entropy_coef=0.,clipping=False,clip_epsilon=0.)
+        if not torch.isfinite(info['ratio_max']):
             raise FloatingPointError('Nonfinite RL-EDA bit ratios')
-        kl = (kl_reference.detach().exp()*(kl_reference.detach()-current_all)).sum(-1).mean()
-        loss = -(weights.detach()[:,None]*ratio).mean()+config.ppo_kl_coef*kl
-        return GradientResult(loss,{'kl':kl.item(), 'kl_penalty':config.ppo_kl_coef*kl.item()})
+        kl = info['kl'].item()
+        return GradientResult(loss,{'kl':kl,'kl_penalty':config.ppo_kl_coef*kl,
+                                   'ratio_mean':info['ratio_mean'].item(),'ratio_max':info['ratio_max'].item()})
 
     @torch.no_grad()
     def cache_soft_reference(self, policy, X, bank):

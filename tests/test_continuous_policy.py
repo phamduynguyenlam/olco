@@ -10,7 +10,7 @@ from eda_strategies.ContinuousOLCO import ContinuousOLCO,select_latents
 
 
 def config(**kwargs):
-    return replace(Config(policy_arch='continuous-ar',optimizer='rl-eda',n=4,
+    return replace(Config(policy_arch='continuous-ar',n=4,
         hidden=5,layers=1,embedding_dim=2,batch_size=3,latent_candidates=6,latent_dim=4,
         ppo_epochs=6,device='cpu'),**kwargs).validate()
 
@@ -107,8 +107,8 @@ def test_full_batch_adam_resets_once_and_exact_updates(mode):
     assert s.generator_updates==12
 
 
-@pytest.mark.parametrize('changes',[{'optimizer':'ppo'},{'cross_training':'posterior'},
-    {'adam_state':'persistent'},{'problem':'nk3'},{'cache':True},
+@pytest.mark.parametrize('changes',[{'cross_training':'posterior'},
+    {'problem':'nk3'},
     {'cross_training':'prior','latent_candidates':2}])
 def test_reject_unsupported_continuous_settings(changes):
     with pytest.raises(ValueError):config(**changes)
@@ -172,7 +172,7 @@ def test_none_equivalent_for_both_kl_references_and_old_continuous_checkpoint(tm
         if key.startswith('lookahead_'):payload['config'].pop(key)
     torch.save(payload,tmp_path/'old.pt')
     _,loaded=load_checkpoint(tmp_path/'old.pt')
-    assert loaded['resolved_config'].kl_reference=='generation'
+    assert loaded['resolved_config'].resolved_kl_reference=='generation'
     assert loaded['resolved_config'].probability_floor==0.
     assert loaded['resolved_config'].latent_pairing=='random'
     assert loaded['resolved_config'].latent_pairing_cost=='logprob'

@@ -22,7 +22,6 @@ REPLAY_OBJECTIVES = ('continuous-posterior-ppo-replay','diffusion-posterior-ppo-
 
 @dataclass
 class Config:
-    mode: str = "train"
     problem: str = "qubo"
     n: int = 16
     epistasis: int = 2
@@ -30,13 +29,10 @@ class Config:
     instance_source: str = "generated"
     instance_path: str | None = None
     instance_seed: int = 123
-    optimizer: str = "rl-eda"
     objective: str = "rl-eda"
-    adam_state: str = "reset"
     cross_training: str = "auto"
     latent_dim: int = 16
     latent_conditioning: str = 'linear'
-    mlp_sharing: str = 'per-variable'
     latent_interaction_rank: int = 4
     mi_coef: float = 0.0
     permutation_mode: str = "fixed"
@@ -49,11 +45,12 @@ class Config:
     soft_coupling_chunk_size: int = 1
     lookahead_candidates: int = 8
     lookahead_steps: int = 1
-    lookahead_bestof: int = 2
     lookahead_ess_ratio: float = 0.5
     lookahead_max_probe_kl: float = 0.1
     lookahead_selector: str = "nonlinear"
-    kl_reference: str = "generation"
+    ratio_reference: str = "auto"
+    kl_reference: str = "auto"
+    surrogate_clipping: str = "auto"
     probability_floor: float = 0.0
     policy_arch: str = "continuous-ar"
     diffusion_steps: int = 16
@@ -96,18 +93,17 @@ class Config:
     log_every: int = 1
     save_every: int = 10
     out: str | None = None
-    cache: bool = False
     threads: int = 1
 
     def validate(self):
-        choices = {'mode':('train',), 'problem':('qubo','nk'),
-            'instance_source':('generated','file','rl-eda'), 'optimizer':('rl-eda',),
-            'adam_state':('reset',), 'policy_arch':('continuous-ar','masked-diffusion'),
+        choices = {'problem':('qubo','nk'),
+            'instance_source':('generated','file','rl-eda'),
+            'policy_arch':('continuous-ar','masked-diffusion'),
             'objective':tuple(OBJECTIVE_IDS), 'reward':('auto','rank','raw'),
             'permutation_mode':('fixed','independent'), 'latent_conditioning':('linear','bilinear'),
-            'mlp_sharing':('per-variable',),
             'cross_training':('auto','none','prior','low-pop-likelihood','posterior'),
-            'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
+            'ratio_reference':('auto','generation','training'), 'kl_reference':('auto','generation','training'),
+            'surrogate_clipping':('auto','on','off'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear'),
             'trajectory_training':('auto','same','cross','posterior'),
             'replay_variant':('baseline','latent-off','balanced','preference-transfer',
@@ -115,8 +111,6 @@ class Config:
         for name,options in choices.items():
             if getattr(self,name) not in options:
                 raise ValueError(f'{name} must be one of {options}')
-        if self.cache:
-            raise ValueError('Training requires cache=False: evaluate each generated solution once')
         diffusion = self.policy_arch=='masked-diffusion'
         if self.latent_interaction_rank<1:
             raise ValueError('latent-interaction-rank must be positive')
@@ -128,13 +122,22 @@ class Config:
             raise ValueError('Posterior latent training requires a continuous posterior PPO objective and vice versa')
         if (self.resolved_trajectory_training=='posterior')!=(self.objective in DIFFUSION_POSTERIOR_OBJECTIVES):
             raise ValueError('Posterior trajectory training requires a diffusion posterior PPO objective and vice versa')
+        if self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES:
+            if self.ratio_reference!='auto' and (self.objective,self.ratio_reference)!=('rl-eda','generation'):
+                raise ValueError('ratio-reference is configurable for continuous posterior PPO; RL-EDA uses generation')
+            if self.surrogate_clipping!='auto' and (self.objective,self.surrogate_clipping)!=('rl-eda','off'):
+                raise ValueError('surrogate-clipping is configurable for continuous posterior PPO; RL-EDA uses off')
+            if self.objective in ('joint-ratio',*DIFFUSION_POSTERIOR_OBJECTIVES) and self.kl_reference=='generation':
+                raise ValueError('This objective uses a fixed training KL reference')
+            if diffusion and not self.uses_posterior_ppo and self.kl_reference!='auto':
+                raise ValueError('kl-reference is fixed for diffusion objectives')
         if self.uses_posterior_ppo:
             if (self.permutation_mode!='fixed' or self.mi_coef!=0
                     or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'
                     or self.probability_floor!=0):
                 raise ValueError('Posterior PPO uses the uniform mixture; leave permutation, MI, pairing and hard floor at their defaults')
-            if not 0<self.ppo_clip<1 or not 0<self.ppo_uniform_mix<1:
-                raise ValueError('Posterior PPO clip and uniform mixture must be in (0,1)')
+            if not 0<self.ppo_uniform_mix<1 or (self.resolved_surrogate_clipping=='on' and not 0<self.ppo_clip<1):
+                raise ValueError('Posterior PPO uniform mixture and enabled clipping epsilon must be in (0,1)')
             if not math.isfinite(self.ppo_entropy_coef) or self.ppo_entropy_coef<0:
                 raise ValueError('ppo-entropy-coef must be finite and nonnegative')
             if not math.isfinite(self.utility_scale) or self.utility_scale<=0:
@@ -205,8 +208,6 @@ class Config:
                          'lookahead_steps','ot_max_iters','soft_coupling_chunk_size'):
                 if getattr(self,name)<1:
                     raise ValueError(f'{name} must be positive')
-        if self.lookahead_bestof!=2:
-            raise ValueError('lookahead-bestof must be 2 in v1')
         if not math.isfinite(self.lr) or self.lr<=0:
             raise ValueError('lr must be finite and positive')
         if not math.isfinite(self.ot_eps) or self.ot_eps<=0:
@@ -243,6 +244,26 @@ class Config:
         return self.objective in POSTERIOR_OBJECTIVES
 
     @property
+    def resolved_ratio_reference(self):
+        if self.ratio_reference!='auto':
+            return self.ratio_reference
+        return 'training' if self.uses_posterior_ppo else 'generation'
+
+    @property
+    def resolved_kl_reference(self):
+        if self.kl_reference!='auto':
+            return self.kl_reference
+        if self.uses_posterior_ppo or self.objective=='joint-ratio':
+            return 'training'
+        return 'generation' if self.objective=='rl-eda' else 'auto'
+
+    @property
+    def resolved_surrogate_clipping(self):
+        if self.surrogate_clipping!='auto':
+            return self.surrogate_clipping
+        return 'on' if self.uses_posterior_ppo else 'off'
+
+    @property
     def uses_replay(self):
         return self.objective in REPLAY_OBJECTIVES
 
@@ -270,12 +291,14 @@ class Config:
         return {**asdict(self),'cross_training':self.resolved_cross_training,'reward':self.resolved_reward,
                 'trajectory_training':self.resolved_trajectory_training,
                 'latent_dim':None if self.policy_arch=='masked-diffusion' else self.latent_dim,
-                'kl_reference':'training' if self.objective=='joint-ratio' or self.uses_posterior_ppo else self.kl_reference}
+                'kl_reference':self.resolved_kl_reference,
+                **({'ratio_reference':self.resolved_ratio_reference,
+                    'surrogate_clipping':self.resolved_surrogate_clipping}
+                   if self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES else {})}
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'latent_conditioning': 'Continuous latent conditioning: linear or context-dependent bilinear',
- 'mlp_sharing': 'Continuous AR uses one independent MLP per variable (per-variable)',
  'latent_interaction_rank': 'Rank of the bilinear continuous latent adapter',
  'objective': ', '.join(OBJECTIVE_IDS),
  'diffusion_steps': 'Number of monotone reveal steps for masked diffusion',
@@ -316,7 +339,6 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'ppo_epochs': 'Full-batch Adam updates per fresh population; use 50 for research comparisons',
  'batch_size': 'Fresh solutions per population',
  'instance': 'Generated instance label; RL-EDA QUBO IDs 1..10',
- 'mode': 'Training only; DAG structural diagnostics have been removed',
  'device': 'auto, cpu, cuda, or cuda:index',
  'likelihood_chunk_size': 'Maximum solution/structure pairs per likelihood evaluation chunk',
  'embedding_dim': 'Target variable embedding width',
@@ -325,12 +347,10 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
                       'sampling/scoring/training; 0 disables; RL-EDA-style experiment: 0.001',
  'latent_candidates': 'continuous-ar training bank candidates (>= batch-size for bank modes)',
  'grad_clip': 'Gradient norm cap for each optimizer; 0 disables',
- 'optimizer': 'Legacy CLI selector; both objectives use full-batch Adam',
  'budget': 'Attempted queries including duplicate samples and cache hits',
  'latent_refresh_every': 'continuous-ar training latent refresh interval in Adam epochs',
- 'adam_state': 'reset once per population (only supported mode)',
  'problem': 'qubo, nk, or nk3',
- 'hidden': 'Shared masked MLP hidden width',
+ 'hidden': 'Hidden width per masked MLP or denoiser',
  'latent_pairing': 'continuous-ar assignment: random, hungarian, sinkhorn-soft, or finite-step lookahead (alignment '
                    'proposals); optimized matchers require prior/filter',
  'save_every': 'Checkpoint interval in populations',
@@ -339,14 +359,14 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'cross_training': 'auto: none for rl-eda, prior for joint-ratio; prior draws Gaussian training latents',
  'lookahead_steps': 'Virtual full-policy Adam horizon H; does not count as real generator updates',
  'lookahead_selector': 'nonlinear proxy or linear control; same proposals/virtual Adam updates/gates',
- 'cache': 'Unsupported for continuous training; every generated solution counts as one evaluation',
- 'layers': 'Shared masked MLP hidden-layer count',
+ 'layers': 'Masked MLP or denoiser layer count',
  'lookahead_candidates': 'Maximum deduplicated baseline/random/swap proposals per refresh (lookahead only)',
  'out': 'Exact output path override; omit for algorithm_problem_start-time naming; existing directories are '
         'rejected',
  'lr': 'Generator Adam learning rate',
- 'lookahead_bestof': 'In-sample SNIS expected best-of-K proxy; v1 requires K=2',
- 'kl_reference': 'rl-eda KL reference: generation or training; joint-ratio and posterior PPO use training',
+ 'ratio_reference': 'Continuous per-bit ratio denominator: training or generation; auto follows the objective',
+ 'kl_reference': 'Old KL reference: training or generation for continuous per-bit objectives',
+ 'surrogate_clipping': 'Continuous posterior PPO actor clipping: on or off; auto follows the objective',
  'threads': 'PyTorch CPU thread count',
  'log_every': 'Terminal and metrics.txt interval in populations; CSV always logs every population',
  'reward': 'auto selects RL-EDA signed rank for rl-eda and continuous posterior PPO; joint-ratio and diffusion use raw fitness',

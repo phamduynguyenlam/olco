@@ -13,10 +13,14 @@ variables the proposal selects all of them. Both proposals are reversible
 under their context prior, so acceptance uses the ratio of frozen endpoint
 likelihoods. The posterior RNG is separate from the generation RNG.
 
-Both objectives average a clipped per-position PPO term plus categorical
-KL (old to live) minus 0.01 times categorical entropy. The ratio denominator
-and KL reference both come from the frozen policy at the accepted training
-context. Each diffusion variable is scored exactly once at its reveal step.
+Both objectives default to a clipped per-position PPO term plus categorical
+KL (old to live) minus 0.01 times categorical entropy. The defaults use the
+frozen policy at the accepted training context for both references.
+Continuous posterior PPO can select the old ratio denominator and KL context
+independently and can disable actor clipping. A generation denominator under
+posterior reassignment defines an empirical surrogate. MH always scores its
+candidate under the frozen policy at the corresponding context.
+Each diffusion variable is scored exactly once at its reveal step.
 Generation, posterior scoring and PPO all use the same softmax mixed with
 0.02 uniform mass. Continuous PPO defaults to the signed RL-EDA rank weights,
 linearly spaced from -1 for the worst fitness to +1 for the best. It uses
@@ -42,4 +46,40 @@ python run.py --policy-arch continuous-ar --objective continuous-posterior-ppo -
 
 ```powershell
 python run.py --policy-arch masked-diffusion --objective diffusion-posterior-ppo --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --ppo-epochs 50 --lr 0.0001 --grad-clip 10 --device cuda:0 --seed 0
+```
+
+## Continuous ratio and KL comparison
+
+The PowerShell block uses 5,000 FE and the per-variable MLP settings from the
+run that reached 916. It runs both preference settings for each ratio and KL
+combination with clipping disabled. The last command uses the clipped
+surrogate of the historical run.
+
+```powershell
+$common = @(
+  '--policy-arch', 'continuous-ar', '--latent-conditioning', 'linear',
+  '--hidden', '64', '--layers', '2', '--embedding-dim', '16', '--latent-dim', '16',
+  '--problem', 'qubo', '--n', '128', '--epistasis', '5',
+  '--instance-source', 'rl-eda', '--instance', '1',
+  '--budget', '5000', '--batch-size', '10', '--reward', 'rank',
+  '--ppo-epochs', '50', '--ppo-kl-coef', '1', '--ppo-entropy-coef', '0.01',
+  '--ppo-uniform-mix', '0.005', '--ppo-clip', '0.2',
+  '--posterior-pcn-beta', '0.3', '--posterior-mh-steps', '4',
+  '--posterior-refresh-every', '5', '--lr', '0.001', '--grad-clip', '10',
+  '--device', 'cuda:0', '--log-every', '1'
+)
+$preference = @(
+  '--objective', 'continuous-posterior-ppo-replay', '--replay-variant', 'preference-transfer',
+  '--replay-pool-size', '512', '--replay-capacity', '128', '--replay-topk', '64',
+  '--replay-temperature', '10', '--replay-coef', '0.1'
+)
+foreach ($ratio in @('training', 'generation')) {
+    foreach ($kl in @('training', 'generation')) {
+        python -u run.py @common --objective continuous-posterior-ppo --ratio-reference $ratio --kl-reference $kl --surrogate-clipping off --seed 1
+        if ($LASTEXITCODE -ne 0) { throw 'Fresh run failed' }
+        python -u run.py @common @preference --ratio-reference $ratio --kl-reference $kl --surrogate-clipping off --seed 1
+        if ($LASTEXITCODE -ne 0) { throw 'Preference run failed' }
+    }
+}
+python -u run.py @common @preference --ratio-reference training --kl-reference training --surrogate-clipping on --seed 1
 ```

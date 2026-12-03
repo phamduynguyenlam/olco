@@ -57,7 +57,7 @@ def test_tied_fitness_and_singleton_reference_are_exactly_zero():
 @pytest.mark.parametrize('mode',['prior','low-pop-likelihood'])
 @pytest.mark.parametrize('kl_reference',['generation','training'])
 def test_alignment_integration_keeps_caches_rows_and_training_targets(mode,kl_reference):
-    c=Config(policy_arch='continuous-ar',optimizer='rl-eda',cross_training=mode,
+    c=Config(policy_arch='continuous-ar',cross_training=mode,
         latent_pairing='hungarian',latent_pairing_cost='alignment',kl_reference=kl_reference,
         n=4,batch_size=3,latent_candidates=6,hidden=5,layers=1,embedding_dim=2,ppo_epochs=6,device='cpu').validate()
     torch.manual_seed(11)
@@ -83,7 +83,7 @@ def test_alignment_integration_keeps_caches_rows_and_training_targets(mode,kl_re
 def test_random_alignment_diagnostics_do_not_change_training_or_rng():
     def run(cost):
         torch.manual_seed(20)
-        c=Config(policy_arch='continuous-ar',optimizer='rl-eda',cross_training='prior',
+        c=Config(policy_arch='continuous-ar',cross_training='prior',
             latent_pairing='random',latent_pairing_cost=cost,kl_reference='training',
             n=4,batch_size=3,latent_candidates=6,hidden=5,layers=1,embedding_dim=2,ppo_epochs=6,device='cpu').validate()
         s=ContinuousOLCO(c,2,'cpu');records=[]

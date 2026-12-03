@@ -38,5 +38,5 @@ def test_checkpoint_uses_current_population_optimizer(tmp_path):
 
 
 def test_adam_cli():
-    assert parser().parse_args([]).adam_state=='reset'
-    with pytest.raises(ValueError,match='adam_state'):Config(adam_state='persistent').validate()
+    with pytest.raises(SystemExit):
+        parser().parse_args(['--adam-state','persistent'])
