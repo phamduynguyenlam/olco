@@ -13,9 +13,8 @@ python -m pip install -e ".[dev,ot]"
 python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --cross-training prior --latent-pairing hungarian --latent-pairing-cost alignment --kl-reference training --probability-floor 0 --ppo-epochs 50 --device cuda:0 --log-every 1 --seed 0
 ```
 
-The research convention is **50 real Adam steps per population**. The historical
-CLI `--ppo-epochs` name is retained; its default remains 4, so set 50 explicitly
-for benchmark comparisons. Adam moments reset once per population. The loss has
+The benchmark defaults use **50 real Adam steps per population**. Adam moments
+reset once per population. The default RL-EDA loss has
 unclipped per-bit ratios with the old generation denominator and configurable
 generation/training KL reference. Effective reward weights are RL-EDA signed
 ranks. Latent dimension defaults to 16.

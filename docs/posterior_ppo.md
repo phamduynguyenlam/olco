@@ -14,7 +14,8 @@ under their context prior, so acceptance uses the ratio of frozen endpoint
 likelihoods. The posterior RNG is separate from the generation RNG.
 
 Both objectives default to a clipped per-position PPO term plus categorical
-KL (old to live) minus 0.01 times categorical entropy. The defaults use the
+KL (old to live). The optional categorical entropy bonus defaults to zero.
+The defaults use the
 frozen policy at the accepted training context for both references.
 Continuous posterior PPO can select the old ratio denominator and KL context
 independently and can disable actor clipping. A generation denominator under
@@ -22,10 +23,9 @@ posterior reassignment defines an empirical surrogate. MH always scores its
 candidate under the frozen policy at the corresponding context.
 Each diffusion variable is scored exactly once at its reveal step.
 Generation, posterior scoring and PPO all use the same softmax mixed with
-0.02 uniform mass. Continuous PPO defaults to the signed RL-EDA rank weights,
-linearly spaced from -1 for the worst fitness to +1 for the best. It uses
-an Adam learning rate of 0.001 by default. Diffusion and continuous runs
-with `--reward raw` use leave-one-out advantages with a default fitness scale
+0.02 uniform mass. Both use signed RL-EDA rank weights by default, linearly
+spaced from -1 for the worst fitness to +1 for the best, and Adam LR 0.001.
+Runs with `--reward raw` use leave-one-out advantages with a default fitness scale
 of 200. A singleton receives weight -1 in rank mode and zero in raw mode.
 
 The acceptance metric averages over all MH proposals in the population.
@@ -45,7 +45,7 @@ python run.py --policy-arch continuous-ar --objective continuous-posterior-ppo -
 ```
 
 ```powershell
-python run.py --policy-arch masked-diffusion --objective diffusion-posterior-ppo --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --ppo-epochs 50 --lr 0.0001 --grad-clip 10 --device cuda:0 --seed 0
+python run.py --policy-arch masked-diffusion --objective diffusion-posterior-ppo --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --ppo-epochs 50 --reward rank --lr 0.001 --grad-clip 10 --device cuda:0 --seed 0
 ```
 
 ## Continuous ratio and KL comparison

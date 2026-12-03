@@ -36,7 +36,8 @@ class ContinuousOLCO(Abstract_EDA):
         self.policy = make_policy(config,alphabet_size,device)
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         if config.objective=='joint-ratio':
-            self.processor = HistoricalFitness()
+            self.processor = (HistoricalFitness() if config.resolved_reward=='raw'
+                              else RewardProcessor(reward='rank'))
             self.estimator = ContinuousJointRatioEstimator()
         else:
             self.processor = RewardProcessor(reward=config.resolved_reward)
@@ -68,7 +69,8 @@ class ContinuousOLCO(Abstract_EDA):
                 state['replay_buffer'] = self.replay_buffer.state_dict()
             return state
         if self.config.objective=='joint-ratio':
-            return {'reward_history':self.processor.state_dict()}
+            return ({'reward_history':self.processor.state_dict()}
+                    if self.config.resolved_reward=='raw' else {})
         state = {'baseline':self.processor.value}
         if self.config.latent_pairing=='lookahead':
             state['lookahead_virtual_steps_total'] = self.virtual_steps
@@ -182,7 +184,9 @@ class ContinuousOLCO(Abstract_EDA):
 
     def _update_joint_ratio(self, X, rewards):
         config = self.config
-        utility, utility_stats = self.processor.utility(rewards)
+        raw = config.resolved_reward=='raw'
+        utility, utility_stats = (self.processor.utility(rewards) if raw
+                                  else (self.processor.advantages(rewards),{}))
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         self.latent_records = []
         for epoch in range(config.ppo_epochs):
@@ -199,7 +203,8 @@ class ContinuousOLCO(Abstract_EDA):
             self.generator_updates += 1
         with torch.no_grad():
             final = self.estimator.estimate(self.policy,X,Z,utility,self._old_joint_logp_gen,old_train,config.ppo_kl_coef)
-        self.processor.observe(rewards)
+        if raw:
+            self.processor.observe(rewards)
         self.population += 1
         return {'policy_loss':final.loss.item(),**final.diagnostics,**utility_stats,
                 'grad_norm':norm.item(),'generator_updates':self.generator_updates,

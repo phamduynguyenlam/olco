@@ -32,17 +32,18 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Black-Box Combinatorial Optimization with Order-Invariant Reinforcement Learning')
 
     #General arguments
-    parser.add_argument('type_problem', type=str, help='type_problem : QUBO, NK or NK3')
-    parser.add_argument('dim', type=int, help='Instance size')
-    parser.add_argument('type_instance', type=int,  help='Type instance. Corresponding to K for NK landscape, or to the type of PUBOi distribution for QUBO instances')
+    # OLCO benchmark defaults
+    parser.add_argument('type_problem', type=str, nargs='?', default='QUBO', help='type_problem : QUBO, NK or NK3')
+    parser.add_argument('dim', type=int, nargs='?', default=128, help='Instance size')
+    parser.add_argument('type_instance', type=int, nargs='?', default=5,  help='Type instance. Corresponding to K for NK landscape, or to the type of PUBOi distribution for QUBO instances')
     
     # General options
     parser.add_argument('--type_strategy', type=str, default="RL_EDA", help='type_strategy : RL-EDA, UMDA, PBIL, ')
     parser.add_argument('--seed', type=int, default=0, help='random seed')
     parser.add_argument('--verbose', action='store_true')
     parser.add_argument('--device', type=str, default="cuda:0", help='device')
-    parser.add_argument('--nb_instances_test', type=int, default=10, help="Number of different instances for the test")
-    parser.add_argument('--nb_restarts', type=int, default=10, help="Nb restarts")
+    parser.add_argument('--nb_instances_test', type=int, default=1, help="Number of different instances for the test")
+    parser.add_argument('--nb_restarts', type=int, default=1, help="Nb restarts")
     parser.add_argument('--budget', type=int, default=10000, help='number of calls to the objective function')
     
     # Multivariate EDA variants

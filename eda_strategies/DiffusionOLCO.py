@@ -7,6 +7,7 @@ import torch
 from .Abstract_EDA import Abstract_EDA
 from utils.diffusion_estimators import diffusion_target_weights,weighted_path_loss
 from utils.estimators import clip_joint_grad_norm
+from utils.rewards import RewardProcessor
 from utils.olco_utils import make_policy
 from utils.posterior_ppo import PosteriorChain,propose_reveals,train_posterior_ppo
 from utils.elite_replay import EliteReplayBuffer
@@ -166,7 +167,8 @@ class DiffusionOLCO(Abstract_EDA):
         start = perf_counter()
         live_before = self.policy.denoiser_forwards
         refresh = config.resolved_trajectory_training=='cross'
-        weights = diffusion_target_weights(rewards,config.reward_temperature)
+        utility = RewardProcessor(reward='rank').advantages(rewards) if config.resolved_reward=='rank' else rewards
+        weights = diffusion_target_weights(utility,config.reward_temperature)
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         train_reveal = reveal
         active_steps = 0.

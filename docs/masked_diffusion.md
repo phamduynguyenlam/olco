@@ -17,12 +17,14 @@ each state.
 `diffusion-posterior-ppo` applies a clipped per-token surrogate and old-to-live
 categorical KL at the same training reveal schedule. MH starts at the generation
 schedule and scores proposals under the frozen behavior policy. Fresh PPO uses
-raw fitness with leave-one-out advantages, entropy, and a uniform probability
-mixture. The removed `diffusion-path-ratio` objective's logs and checkpoints
+signed rank weights, an optional entropy bonus, and a uniform probability
+mixture. Explicit raw reward uses leave-one-out advantages.
+The removed `diffusion-path-ratio` objective's logs and checkpoints
 remain historical artifacts.
 
 `diffusion-weighted-elbo` fits evaluated endpoints with weights proportional
-to `exp(fitness / reward_temperature)`. The loss sums the weighted path NLL
+to `exp(utility / reward_temperature)`. Utility defaults to signed rank and
+can use raw fitness with `--reward raw`. The loss sums the weighted path NLL
 over the complete reveal schedule. With `cross`, fresh uniform schedules
 approximate the variational bound on terminal NLL. The `same` control fits the
 recorded trajectories under which the samples were generated.
@@ -45,7 +47,7 @@ inside the negative log-sigmoid and divides by the number of variables outside
 the log-sigmoid. It uses no schedule bank.
 
 From the repository root in PowerShell, the three commands compare fresh PPO,
-NLL replay, and preference transfer at 5,000 FE and 50 Adam updates per population.
+NLL replay, and preference transfer at 10,000 FE and 50 Adam updates per population.
 
 ```powershell
 $common = @(
@@ -54,12 +56,12 @@ $common = @(
     '--instance-source', 'rl-eda', '--instance', '1',
     '--diffusion-steps', '16', '--hidden', '64', '--layers', '2',
     '--attention-heads', '4', '--ffn-dim', '128',
-    '--budget', '5000', '--batch-size', '10', '--ppo-epochs', '50',
-    '--reward', 'raw', '--utility-scale', '200',
+    '--budget', '10000', '--batch-size', '10', '--ppo-epochs', '50',
+    '--reward', 'rank',
     '--posterior-mh-steps', '4', '--posterior-reveal-block', '8',
     '--posterior-refresh-every', '5', '--ppo-clip', '0.2',
-    '--ppo-kl-coef', '1', '--ppo-entropy-coef', '0.01', '--ppo-uniform-mix', '0.005',
-    '--lr', '0.0001', '--grad-clip', '10', '--device', 'cuda:0', '--log-every', '1'
+    '--ppo-kl-coef', '1', '--ppo-entropy-coef', '0', '--ppo-uniform-mix', '0.005',
+    '--lr', '0.001', '--grad-clip', '10', '--device', 'cuda:0', '--log-every', '1'
 )
 $replay = @(
     '--objective', 'diffusion-posterior-ppo-replay',

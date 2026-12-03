@@ -82,7 +82,7 @@ def test_mixed_sampler_log_prob_matches_training_likelihood(arch,objective):
 @pytest.mark.parametrize('arch,objective,reward,changed,expected_mean',[
     ('continuous-ar','continuous-posterior-ppo','auto','posterior_latent_l2',-1),
     ('continuous-ar','continuous-posterior-ppo','raw','posterior_latent_l2',0),
-    ('masked-diffusion','diffusion-posterior-ppo','auto','posterior_reveal_changed_fraction',0)])
+    ('masked-diffusion','diffusion-posterior-ppo','auto','posterior_reveal_changed_fraction',-1)])
 def test_posterior_runner_and_checkpoint(tmp_path,arch,objective,reward,changed,expected_mean):
     import csv
     from environment.runner import train

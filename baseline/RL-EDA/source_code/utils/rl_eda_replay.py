@@ -21,7 +21,7 @@ def add_replay_options(parser):
     parser.add_argument('--replay-capacity',type=int,default=128)
     parser.add_argument('--replay-topk',type=int,default=64)
     parser.add_argument('--replay-temperature',type=float,default=200.)
-    parser.add_argument('--grad-clip',type=float,default=0.,help='Generator gradient norm cap; 0 preserves the original update')
+    parser.add_argument('--grad-clip',type=float,default=10.,help='Generator gradient norm cap; 0 disables clipping')
 
 
 def validate_replay_options(parser,args):

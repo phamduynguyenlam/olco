@@ -10,6 +10,7 @@ from time import perf_counter
 from utils.run_naming import run_start_time
 from utils.console_logging import format_line
 from utils.soft_coupling import SOFT_FIELDS
+from utils.benchmark_protocol import REPORT_FES
 
 
 def write_report(directory, name, value):
@@ -50,6 +51,7 @@ class BaselineLogger:
         self.first_instance = 1 if config["type_problem"] == "QUBO" else 0
         self.count = config["nb_instances_test"] * config["nb_restarts"]
         self.last = None
+        self.best_by_fe = {}
         write_report(self.out, "config", {**config, "score_convention": "maximizing fitness; legacy QUBO/NK TXT signs are reversed",
                      "fe_convention": "FE per instance/restart; total_objective_evaluations includes all batched runs"})
         for name, fields in (("metrics.csv", self.fields), ("per_run_metrics.csv", self.per_run_fields)):
@@ -59,6 +61,8 @@ class BaselineLogger:
                   "type": config["type_instance"], "seed": config["seed"], "instances": config["nb_instances_test"],
                   "restarts": config["nb_restarts"], "batch_size": config["lambda_"], "nb_train": config["nb_train"],
                   "budget": config["budget"], "device": config["device"],
+                  **({'lr':.001,'reward':'rank','kl_coef':config['beta'],'entropy_coef':0.}
+                     if config.get('type_strategy')=='RL_EDA' and not config.get('modeCritic') else {}),
                   **({k:config[k] for k in ('replay_coef','replay_pool_size','replay_capacity',
                                            'replay_topk','replay_temperature','replay_variant')}
                      if self.preference_replay else {}),
@@ -109,6 +113,8 @@ class BaselineLogger:
                 writer.writerow(item)
                 per_run.append(item)
         self.last = {**row, "per_run": per_run, "out": str(self.out.resolve())}
+        if fe in REPORT_FES:
+            self.best_by_fe[str(fe)] = row['best']
         if step % self.config.get("log_every", 1) == 0 or fe+size_pop > self.config["budget"]:
             self.line("TRAIN", {key: value for key, value in row.items() if value is not None})
 
@@ -116,6 +122,7 @@ class BaselineLogger:
         if self.last is None:
             raise ValueError("No baseline generations were recorded")
         summary = {**self.last, "requested_budget": self.config["budget"],
+                   "best_by_fe": self.best_by_fe,
                    "budget_exhausted": self.last["fe"] == self.config["budget"],
                    "elapsed": perf_counter()-self.started}
         write_report(self.out, "summary", summary)

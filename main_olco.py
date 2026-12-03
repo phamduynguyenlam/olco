@@ -22,10 +22,10 @@ REPLAY_OBJECTIVES = ('continuous-posterior-ppo-replay','diffusion-posterior-ppo-
 @dataclass
 class Config:
     problem: str = "qubo"
-    n: int = 16
-    epistasis: int = 2
-    instance: str = "0"
-    instance_source: str = "generated"
+    n: int = 128
+    epistasis: int = 5
+    instance: str | None = None
+    instance_source: str | None = None
     instance_path: str | None = None
     instance_seed: int = 123
     objective: str = "rl-eda"
@@ -61,7 +61,7 @@ class Config:
     reward_temperature: float = 200.
     ppo_kl_coef: float = 1.0
     ppo_clip: float = .2
-    ppo_entropy_coef: float = .01
+    ppo_entropy_coef: float = 0.
     ppo_uniform_mix: float = .02
     posterior_refresh_every: int = 5
     posterior_mh_steps: int = 4
@@ -77,13 +77,13 @@ class Config:
     replay_variant: str = 'baseline'
     replay_ot_eps: float = .25
     replay_ot_iters: int = 1000
-    ppo_epochs: int = 4
+    ppo_epochs: int = 50
     hidden: int = 64
     layers: int = 2
     embedding_dim: int = 16
     likelihood_chunk_size: int = 128
-    budget: int = 1024
-    batch_size: int = 32
+    budget: int = 10000
+    batch_size: int = 10
     lr: float = .001
     reward: str = "auto"
     grad_clip: float = 10.0
@@ -93,6 +93,13 @@ class Config:
     save_every: int = 10
     out: str | None = None
     threads: int = 1
+
+    def __post_init__(self):
+        if self.instance_source is None:
+            puboi = (self.problem,self.n,self.epistasis)==('qubo',128,5)
+            self.instance_source = 'file' if self.instance_path else 'rl-eda' if puboi else 'generated'
+        if self.instance is None:
+            self.instance = '1' if self.problem=='qubo' and self.instance_source=='rl-eda' else '0'
 
     def validate(self):
         if self.objective=='diffusion-path-ratio':
@@ -169,8 +176,6 @@ class Config:
                     or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'
                     or self.probability_floor!=0):
                 raise ValueError('Masked diffusion uses trajectory training; leave continuous context controls at their defaults')
-            if self.resolved_reward!='raw':
-                raise ValueError('Diffusion objectives require --reward raw (or auto)')
             if min(self.diffusion_steps,self.attention_heads,self.ffn_dim,self.trajectory_refresh_every)<1:
                 raise ValueError('Diffusion dimensions, steps and refresh interval must be positive')
             if self.hidden%self.attention_heads:
@@ -179,8 +184,6 @@ class Config:
                 if not math.isfinite(getattr(self,name)) or getattr(self,name)<=0:
                     raise ValueError(f'{name} must be finite and positive')
         elif self.objective=='joint-ratio':
-            if self.resolved_reward!='raw':
-                raise ValueError('joint-ratio requires --reward raw (or auto)')
             if self.permutation_mode!='fixed' or self.resolved_cross_training!='prior':
                 raise ValueError('joint-ratio requires fixed order and independent prior training latents')
             if self.latent_pairing!='random' or self.latent_pairing_cost!='logprob' or self.mi_coef!=0:
@@ -288,7 +291,7 @@ class Config:
     def resolved_reward(self):
         if self.reward!='auto':
             return self.reward
-        return 'rank' if self.objective in ('rl-eda',*CONTINUOUS_POSTERIOR_OBJECTIVES) else 'raw'
+        return 'rank'
 
     def to_dict(self):
         return {**asdict(self),'cross_training':self.resolved_cross_training,'reward':self.resolved_reward,
@@ -372,7 +375,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'surrogate_clipping': 'Continuous posterior PPO actor clipping: on or off; auto follows the objective',
  'threads': 'PyTorch CPU thread count',
  'log_every': 'Terminal and metrics.txt interval in populations; CSV always logs every population',
- 'reward': 'auto selects RL-EDA signed rank for rl-eda and continuous posterior PPO; joint-ratio and diffusion use raw fitness',
+ 'reward': 'auto uses RL-EDA signed rank; explicit raw is available outside the rl-eda objective',
  'instance_source': 'generated, file, or rl-eda',
  'instance_path': 'Local instance file/directory; rl-eda QUBO defaults to instances/QUBO',
  'seed': 'Initialization and sampling seed',
@@ -385,6 +388,8 @@ def parser():
     for field in fields(config):
         value = getattr(config, field.name)
         kwargs = {"default": value, "help": HELP[field.name]}
+        if field.name in ('instance','instance_source'):
+            kwargs["default"] = None
         if isinstance(value, bool):
             kwargs["action"] = "store_true"
         else:

@@ -44,13 +44,20 @@ def test_raw_keeps_previous_ema_pipeline():
 
 
 def test_reward_cli_and_validation():
-    assert Config(**vars(parser().parse_args([]))).resolved_reward=='rank'
+    config = Config(**vars(parser().parse_args([]))).validate()
+    assert (config.problem,config.n,config.epistasis,config.instance_source,config.instance)==(
+        'qubo',128,5,'rl-eda','1')
+    assert (config.budget,config.batch_size,config.ppo_epochs,config.lr,config.resolved_reward)==(
+        10000,10,50,.001,'rank')
+    assert (config.ppo_kl_coef,config.ppo_entropy_coef,config.grad_clip)==(1,0,10)
     with pytest.raises(ValueError,match='reward'):Config(reward='raw').validate()
     with pytest.raises(ValueError,match='reward'):Config(reward='invalid').validate()
 
 
 @pytest.mark.parametrize('problem',['qubo','nk'])
-def test_rank_training_logs_checkpoints_and_raw_scores(tmp_path,problem,capsys):
+def test_rank_training_logs_checkpoints_and_raw_scores(tmp_path,problem,capsys,monkeypatch):
+    import environment.continuous_runner as runner
+    monkeypatch.setattr(runner,'REPORT_FES',(4,7))
     out=tmp_path/'rank'
     result=train(Config(problem=problem,n=4,epistasis=1,budget=7,batch_size=4,ppo_epochs=2,device='cpu',out=str(out)))
     terminal=capsys.readouterr().out
@@ -59,6 +66,7 @@ def test_rank_training_logs_checkpoints_and_raw_scores(tmp_path,problem,capsys):
     _,payload=load_checkpoint(out/'checkpoint.pt')
     assert payload['resolved_config'].reward=='rank' and payload['baseline']==0.
     assert result['fe']==result['objective_evaluations']==7 and result['generator_updates']==4
+    assert result['best_by_fe']['7']==result['best'] and set(result['best_by_fe'])=={'4','7'}
     assert result['best']==pytest.approx(payload['benchmark'].evaluate(torch.tensor([result['best_solution']])).item())
 
 

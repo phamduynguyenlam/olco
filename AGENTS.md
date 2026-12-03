@@ -46,9 +46,12 @@ When removing a training path, remove its CLI options, configuration fields
 and branches that no longer select any behavior. Keep migration for existing
 supported checkpoints where needed.
 
-Default to 50 training epochs/updates per population for comparisons between
-RL-EDA, RL-DAG and pairing variants, unless the user explicitly requests a
-different setting. Do not use 4-epoch runs as default baselines. Match FE budget,
-instance, seed, population size and training epochs; disclose differences in
-solver, pairing refresh schedule, batched instance count and compute cost.
-This comparison convention does not change algorithm CLI defaults or tests.
+Default to QUBO128 type 5 from RL-EDA. Start on instance 1, then extend to
+at least instances 1–5. Match seeds 0–4 across methods. Use 10,000 FE per
+instance and seed and report best-so-far at 1,000, 2,000, 5,000 and 10,000 FE.
+Use population 10, 50 full-batch Adam updates per population, Adam reset each
+population, learning rate 0.001, signed ranks from -1 to +1, KL coefficient 1
+for objectives that have KL, entropy coefficient 0 and gradient norm cap 10.
+Keep the backbone initialization matched within each ablation pair.
+Disclose differences in solver, refresh schedule, batched instance count and
+compute cost. Explicit experiment flags can override the benchmark defaults.

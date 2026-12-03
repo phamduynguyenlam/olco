@@ -12,6 +12,7 @@ from utils.rewards import HISTORICAL_UTILITY_FIELDS
 from utils.posterior_ppo import POSTERIOR_PPO_FIELDS
 from utils.replay_weighted_likelihood import REPLAY_FIELDS
 from utils.run_naming import run_start_time
+from utils.benchmark_protocol import REPORT_FES
 from utils.console_logging import config_log_values,train_log_values,done_log_values
 from utils.logging_utils import (EvaluationCounter,CSVLogger,output_directory,seed_all,
     resolve_device,write_json,line,save_checkpoint,rng_state,perf_counter)
@@ -27,7 +28,9 @@ def train_continuous(config):
     if config.uses_replay:
         fields.extend(REPLAY_FIELDS)
     if config.objective=='joint-ratio':
-        fields.extend((*JOINT_RATIO_FIELDS,*HISTORICAL_UTILITY_FIELDS))
+        fields.extend(JOINT_RATIO_FIELDS)
+        if config.resolved_reward=='raw':
+            fields.extend(HISTORICAL_UTILITY_FIELDS)
     elif config.objective=='rl-eda':
         fields.extend(('ratio_mean','ratio_max'))
     if config.mi_coef>0:
@@ -62,6 +65,7 @@ def run_populations(config,extra_fields):
     terminal = out/'metrics.txt'
     line('CONFIG',config_log_values(run_config,out),path=terminal)
     best,best_solution,step = -float('inf'),None,0
+    best_by_fe = {}
     start = perf_counter()
 
     def checkpoint():
@@ -83,6 +87,8 @@ def run_populations(config,extra_fields):
             row = {**counter.state(),'policy_arch':config.policy_arch,'step':step,'best':best,
                    'mean_reward':rewards.mean().item(),**update,'elapsed':perf_counter()-start}
             logger.write(row)
+            if counter.queries in REPORT_FES:
+                best_by_fe[str(counter.queries)] = best
             if strategy.latent_records:
                 with (out/'latents.jsonl').open('a',encoding='utf-8') as stream:
                     for record in strategy.latent_records:
@@ -93,6 +99,7 @@ def run_populations(config,extra_fields):
                 checkpoint()
         checkpoint()
         summary = {**row,**metadata,'architecture':architecture,'out':str(out),'best_solution':best_solution,
+                   'best_by_fe':best_by_fe,
                    'native_objective_score':best,'instance_id':benchmark.instance_id,'elapsed':perf_counter()-start}
         write_json(out/'summary.json',summary,text_copy=True)
         line('DONE',done_log_values(summary),path=terminal)

@@ -17,6 +17,16 @@ def patch_replay(source_dir):
     strategy = source_dir/'eda_strategies/RL_EDA.py'
     main_text = main.read_text(encoding='utf-8-sig')
     strategy_text = strategy.read_text(encoding='utf-8-sig')
+    if '# OLCO benchmark defaults' not in main_text:
+        main_text = replace_once(main_text,"    parser.add_argument('type_problem', type=str,",
+            "    # OLCO benchmark defaults\n    parser.add_argument('type_problem', type=str, nargs='?', default='QUBO',")
+        main_text = replace_once(main_text,"    parser.add_argument('dim', type=int,",
+            "    parser.add_argument('dim', type=int, nargs='?', default=128,")
+        main_text = replace_once(main_text,"    parser.add_argument('type_instance', type=int,",
+            "    parser.add_argument('type_instance', type=int, nargs='?', default=5,")
+        for option in ('nb_instances_test','nb_restarts'):
+            anchor = f"    parser.add_argument('--{option}', type=int, default=10,"
+            main_text = replace_once(main_text,anchor,anchor.replace('default=10','default=1'))
     if MARKER not in main_text:
         main_text = replace_once(main_text,'    args = parser.parse_args()',f'''    {MARKER}
     from utils.rl_eda_replay import RLReplay, add_replay_options, validate_replay_options
@@ -73,5 +83,5 @@ def patch_replay(source_dir):
             path.write_text(source,encoding='utf-8',newline='\n')
     scripts = Path(__file__).resolve().parent
     (source_dir/'utils/rl_eda_replay.py').write_bytes((scripts/'rl_eda_replay.py').read_bytes())
-    for name in ('loss.py','elite_replay.py'):
+    for name in ('loss.py','elite_replay.py','benchmark_protocol.py'):
         (source_dir/'utils'/name).write_bytes((scripts.parent/'utils'/name).read_bytes())

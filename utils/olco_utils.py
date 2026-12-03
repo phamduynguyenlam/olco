@@ -115,12 +115,13 @@ def policy_metadata(policy,config):
             'trajectory_prior':'iid uniform reveal steps in [1,T]',
             'likelihood_scope':'endpoint-and-trajectory',
             'surrogate':'reward-softmax weighted full-path negative log-likelihood',
-            'effective_reward':'raw','effective_baseline':'none',
+            'effective_reward':config.resolved_reward,'effective_baseline':'none',
             'reward_temperature':config.reward_temperature,
             'terminal_elbo_proposal':'uniform-reveal-prior' if config.resolved_trajectory_training=='cross' else None,
         }
     if policy.policy_arch=='continuous-ar' and config.objective=='joint-ratio':
         counts = policy.parameter_counts()
+        raw = config.resolved_reward=='raw'
         return {
             'architecture_id':ARCHITECTURES['continuous-ar'], 'policy_arch':'continuous-ar',
             'objective_id':OBJECTIVE_IDS[config.objective], 'optimizer':'adam',
@@ -131,8 +132,10 @@ def policy_metadata(policy,config):
             'surrogate':'joint importance-weighted fitness utility + reverse KL (expm1 estimator)',
             'ratio_scope':'joint-solution', 'ppo_ratio_reference':'generation',
             'kl_direction':'live||old', 'ppo_kl_reference':'training',
-            'effective_reward':'raw', 'effective_baseline':'prior-population-mean',
-            'utility':'history-standardized-raw-fitness', 'utility_scale_floor':1.,
+            'effective_reward':config.resolved_reward,
+            'effective_baseline':'prior-population-mean' if raw else 'none',
+            **({'utility':'history-standardized-raw-fitness','utility_scale_floor':1.}
+               if raw else {'utility':'signed-fitness-rank'}),
             'proposal_convention':'frozen generation policy at z_G; iid Gaussian z_T from the same prior',
         }
     if policy.policy_arch == 'continuous-ar':

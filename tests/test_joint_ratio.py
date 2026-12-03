@@ -80,7 +80,7 @@ def test_utility_only_uses_prior_fitness_and_handles_singletons():
     assert history.state_dict()=={'count':3,'mean':14.,'m2':32.}
 
 
-@pytest.mark.parametrize('kwargs',[{'reward':'rank'},{'cross_training':'none'},
+@pytest.mark.parametrize('kwargs',[{'cross_training':'none'},
     {'cross_training':'low-pop-likelihood'},{'latent_pairing':'sinkhorn-soft'},
     {'latent_pairing_cost':'alignment'},{'mi_coef':.1},{'permutation_mode':'independent'}])
 def test_joint_rejects_incompatible_training_modes(kwargs):
@@ -95,7 +95,7 @@ def test_joint_run_checkpoint_and_plot_metadata(tmp_path):
     from utils.checkpoints import load_checkpoint
 
     out = tmp_path/'joint'
-    config = Config(objective='joint-ratio',n=4,budget=7,batch_size=3,
+    config = Config(objective='joint-ratio',reward='raw',n=4,budget=7,batch_size=3,
         latent_candidates=1,ppo_epochs=3,latent_refresh_every=2,device='cpu',out=str(out))
     summary = train(config)
     assert summary['fe']==summary['objective_evaluations']==7
