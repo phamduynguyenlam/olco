@@ -1,6 +1,6 @@
 # OLCO: continuous latent autoregressive optimization
 
-Online black-box binary combinatorial optimization with a shared masked MLP,
+Online black-box binary combinatorial optimization with one masked MLP per variable,
 fixed variable order and one Gaussian latent vector per solution. `python run.py`
 now defaults to `continuous-ar` and the full-batch `rl-eda` bit-ratio surrogate.
 Every run starts with fresh model weights and optimizers. Objective gradients
@@ -39,7 +39,7 @@ See [the complete continuous pilot guide](docs/continuous_pilot.md),
 
 - `main_olco.py`, `run.py`: continuous-only configuration and entry point.
 - `eda_strategies/ContinuousOLCO.py`: generation, training banks and real updates.
-- `utils/masked_network.py`, `utils/continuous_policy.py`: shared causal MLP and latent conditioner.
+- `utils/masked_network.py`, `utils/continuous_policy.py`: per-variable causal MLPs and latent conditioner.
 - `utils/estimators.py`: unchanged continuous RL-EDA surrogate.
 - `utils/continuous_pairing.py`, `continuous_alignment.py`, `continuous_lookahead.py`, `virtual_adam.py`: matchers.
 - `environment/continuous_runner.py`: evaluation budgets, logging and checkpoints.
@@ -59,11 +59,8 @@ pervar-legacy, pervar-dag, posterior structural relabeling and structural diagno
 CLI modes are no longer executable in this checkout. DAG checkpoints are
 rejected clearly; use their historical Git revision to reconstruct them.
 
-Continuous checkpoint architecture remains `continuous-ar-v1`. Parameter names
-and initialization are preserved. The loader accepts old continuous checkpoints,
-ignoring only known removed DAG config fields and converting the historical
-raw reward label to its actual effective rank convention. Unknown config fields
-still raise errors. No old checkpoints or research result directories are changed.
+Continuous checkpoints use `continuous-ar-v1` with a separate MLP for each
+variable. Historical shared-MLP checkpoints require their original Git revision.
 
 Historical descriptions are preserved in [the archived README](docs/history/README_dag_legacy.md),
 [PV-DAG report](docs/pvdag_v2_report.md), [refactor report](docs/refactor_report.md)

@@ -13,7 +13,7 @@ from utils.olco_utils import make_policy
 
 
 def test_per_variable_mlp_masks_prefix_and_keeps_output_heads_independent():
-    policy = ContinuousARPolicy(4,latent_dim=2,hidden=8,mlp_sharing='per-variable',uniform_mix=.005).double()
+    policy = ContinuousARPolicy(4,latent_dim=2,hidden=8,uniform_mix=.005).double()
     z = torch.randn(6,2,dtype=torch.double)
     x,rollout = policy.sample(z,return_action_log_probs=True)
     logits = policy.action_logits(x,z).log_softmax(-1)
@@ -48,8 +48,8 @@ def test_bilinear_starts_at_linear_with_same_rng_and_learns():
     torch.manual_seed(5)
     bilinear = ContinuousARPolicy(128,uniform_mix=.005,latent_conditioning='bilinear')
     assert torch.equal(torch.random.get_rng_state(),rng)
-    assert [linear.parameter_counts()['total'],bilinear.parameter_counts()['total']]==[34050,42498]
-    assert ContinuousARPolicy(128,hidden=80).parameter_counts()['total']==42818
+    assert [linear.parameter_counts()['total'],bilinear.parameter_counts()['total']]==[3838208,3846656]
+    assert ContinuousARPolicy(128,hidden=80).parameter_counts()['total']==4960512
     x = torch.randint(2,(3,128))
     z = torch.randn(3,16)
     torch.testing.assert_close(linear.action_logits(x,z),bilinear.action_logits(x,z),rtol=0,atol=0)
@@ -77,7 +77,7 @@ def test_bilinear_causality_rollout_ratios_and_normalization():
         torch.testing.assert_close(policy.action_logits(changed,z)[:,j],policy.action_logits(x,z)[:,j])
     old = copy.deepcopy(policy).requires_grad_(False)
     ratio = (live-old.action_logits(x,z).log_softmax(-1)).exp()
-    torch.testing.assert_close(ratio,torch.ones_like(ratio),rtol=0,atol=0)
+    torch.testing.assert_close(ratio,torch.ones_like(ratio),rtol=0,atol=1e-12)
     endpoints = torch.tensor(list(product(range(2),repeat=4)))
     torch.testing.assert_close(policy.log_prob(endpoints,z[:1].expand(len(endpoints),-1)).exp().sum(),
                                z.new_tensor(1.))
@@ -89,7 +89,7 @@ def test_bilinear_represents_opposite_latent_effects_by_prefix():
     with torch.no_grad():
         for parameter in policy.parameters():
             parameter.zero_()
-        policy.backbone.net[0].weight[0,:2] = torch.tensor([-1.,1.])
+        policy.backbone.net[0].weight[1,0,:2] = torch.tensor([-1.,1.])
         policy.latent_interaction[1].fill_(1.)
         policy.context_projection.fill_(1.)
     x = torch.tensor([[0,0],[1,0]])

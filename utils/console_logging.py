@@ -34,9 +34,9 @@ def config_log_values(config,out):
                     'trajectory_training','trajectory_refresh_every','utility_scale'
                     if config['objective']=='diffusion-path-ratio' else 'reward_temperature','ppo_epochs')
     elif joint:
-        settings = ('latent_dim','latent_refresh_every','ppo_epochs')
+        settings = ('latent_dim','mlp_sharing','latent_refresh_every','ppo_epochs')
     else:
-        settings = ('latent_dim','latent_candidates','latent_refresh_every','ppo_epochs')
+        settings = ('latent_dim','mlp_sharing','latent_candidates','latent_refresh_every','ppo_epochs')
     for key in settings:
         if key in config:values[key]=config[key]
     if config.get('objective','').endswith('-posterior-ppo-replay'):

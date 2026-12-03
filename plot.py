@@ -70,7 +70,7 @@ def method(config):
                  f"/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}")
         if config.get('policy_arch')=='continuous-ar':
             conditioning = config.get('latent_conditioning','linear')
-            label += f"/{conditioning}/{config.get('mlp_sharing','shared')}/width={config.get('hidden',64)}"
+            label += f"/{conditioning}/width={config.get('hidden',64)}"
             if conditioning=='bilinear':
                 label += f"/rank={config.get('latent_interaction_rank',4)}"
         if variant=='balanced':

@@ -36,7 +36,7 @@ class Config:
     cross_training: str = "auto"
     latent_dim: int = 16
     latent_conditioning: str = 'linear'
-    mlp_sharing: str = 'shared'
+    mlp_sharing: str = 'per-variable'
     latent_interaction_rank: int = 4
     mi_coef: float = 0.0
     permutation_mode: str = "fixed"
@@ -105,7 +105,7 @@ class Config:
             'adam_state':('reset',), 'policy_arch':('continuous-ar','masked-diffusion'),
             'objective':tuple(OBJECTIVE_IDS), 'reward':('auto','rank','raw'),
             'permutation_mode':('fixed','independent'), 'latent_conditioning':('linear','bilinear'),
-            'mlp_sharing':('shared','per-variable'),
+            'mlp_sharing':('per-variable',),
             'cross_training':('auto','none','prior','low-pop-likelihood','posterior'),
             'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear'),
@@ -122,8 +122,6 @@ class Config:
             raise ValueError('latent-interaction-rank must be positive')
         if self.latent_conditioning=='bilinear' and self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES:
             raise ValueError('Bilinear latent conditioning requires a continuous posterior PPO objective')
-        if self.mlp_sharing=='per-variable' and self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES:
-            raise ValueError('Per-variable MLPs require a continuous posterior PPO objective')
         if diffusion!=(self.objective in DIFFUSION_OBJECTIVES):
             raise ValueError('Diffusion objectives require --policy-arch masked-diffusion and vice versa')
         if (self.resolved_cross_training=='posterior')!=(self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES):
@@ -277,7 +275,7 @@ class Config:
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'latent_conditioning': 'Continuous latent conditioning: linear or context-dependent bilinear',
- 'mlp_sharing': 'Continuous AR backbone: one shared MLP or one MLP per-variable',
+ 'mlp_sharing': 'Continuous AR uses one independent MLP per variable (per-variable)',
  'latent_interaction_rank': 'Rank of the bilinear continuous latent adapter',
  'objective': ', '.join(OBJECTIVE_IDS),
  'diffusion_steps': 'Number of monotone reveal steps for masked diffusion',
@@ -321,7 +319,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'mode': 'Training only; DAG structural diagnostics have been removed',
  'device': 'auto, cpu, cuda, or cuda:index',
  'likelihood_chunk_size': 'Maximum solution/structure pairs per likelihood evaluation chunk',
- 'embedding_dim': 'Target variable embedding width in the shared masked MLP',
+ 'embedding_dim': 'Target variable embedding width',
  'lookahead_ess_ratio': 'Reject virtual candidates with ESS < max(2,ratio*actual_population)',
  'probability_floor': 'continuous-ar hard clamp p(bit=1) to [epsilon,1-epsilon] in '
                       'sampling/scoring/training; 0 disables; RL-EDA-style experiment: 0.001',

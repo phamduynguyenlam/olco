@@ -18,7 +18,7 @@ def make_policy(config,alphabet_size,device='cpu'):
     policy = ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
         config.embedding_dim,config.likelihood_chunk_size,config.probability_floor,uniform_mix=uniform_mix,
         latent_conditioning=config.latent_conditioning,latent_interaction_rank=config.latent_interaction_rank,
-        conditioning_seed=config.seed,mlp_sharing=config.mlp_sharing).to(device)
+        conditioning_seed=config.seed).to(device)
     if config.latent_off:
         for parameter in policy.latent_parameters():
             parameter.detach().zero_()
@@ -127,6 +127,7 @@ def policy_metadata(policy,config):
             'latent_dim':config.latent_dim, 'latent_prior':'N(0,I)', 'order':'fixed-natural',
             'permutation_mode':'fixed', 'input_encoding':policy.input_encoding,
             'combiner_type':policy.combiner_type, 'probability_floor':policy.probability_floor,
+            'mlp_sharing':policy.mlp_sharing,
             'surrogate':'joint importance-weighted fitness utility + reverse KL (expm1 estimator)',
             'ratio_scope':'joint-solution', 'ppo_ratio_reference':'generation',
             'kl_direction':'live||old', 'ppo_kl_reference':'training',
@@ -143,13 +144,14 @@ def policy_metadata(policy,config):
                     'permutation_mode':config.permutation_mode,
                     'training_permutation_refresh_every':1 if config.permutation_mode=='independent' else None,
                     'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
+                    'mlp_sharing':policy.mlp_sharing,
                     'probability_convention':('hard Bernoulli probability clamp; RL-EDA Threshold gradient semantics'
                                               if policy.probability_floor else 'categorical softmax; no probability floor'),
                     'probability_floor':policy.probability_floor,
                     'latent_pairing':config.latent_pairing,
                     'pairing_cost':config.latent_pairing_cost if config.resolved_cross_training != 'none' else None,
                     'latent_pairing_cost':config.latent_pairing_cost,
-                    **({'alignment_gradient_scope':'shared-output-layer+latent-weight',
+                    **({'alignment_gradient_scope':'per-variable-output-layer+latent-weight',
                         'alignment_reference_signal':'centered-raw-fitness'} if config.latent_pairing_cost == 'alignment' else {}),
                     'pairing_cost_reference':'population-snapshot' if config.resolved_cross_training != 'none' else None,
                     'surrogate':f'unclipped per-bit RL-EDA ratio + old-{config.kl_reference}||live-training Bernoulli KL',

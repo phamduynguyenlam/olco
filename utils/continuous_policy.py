@@ -10,12 +10,12 @@ from .posterior_ppo import mix_categorical_logits
 class ContinuousARPolicy(nn.Module):
     policy_arch = 'continuous-ar'
     input_encoding = 'masked-onehot+visibility+target-embedding+linear-latent'
-    combiner_type = 'shared-prefix-mlp+variable-linear-latent'
+    mlp_sharing = 'per-variable'
+    combiner_type = 'per-variable-prefix-mlp+variable-linear-latent'
 
     def __init__(self, dimension, latent_dim=16, hidden=64, layers=2,
                  embedding_dim=16, likelihood_chunk_size=128, probability_floor=0., uniform_mix=0.,
-                 *, latent_conditioning='linear', latent_interaction_rank=4, conditioning_seed=0,
-                 mlp_sharing='shared'):
+                 *, latent_conditioning='linear', latent_interaction_rank=4, conditioning_seed=0):
         super().__init__()
         self.dimension, self.latent_dim = dimension, latent_dim
         self.alphabet_size = 2
@@ -26,13 +26,7 @@ class ContinuousARPolicy(nn.Module):
         if not 0<=uniform_mix<1 or (uniform_mix and probability_floor):
             raise ValueError('Continuous uniform mixture must be in [0,1) and separate from the hard floor')
         self.uniform_mix = uniform_mix
-        if mlp_sharing not in ('shared','per-variable'):
-            raise ValueError('Invalid MLP sharing mode')
-        self.mlp_sharing = mlp_sharing
-        prefix_mlp = 'per-variable-prefix-mlp' if mlp_sharing=='per-variable' else 'shared-prefix-mlp'
-        self.combiner_type = f'{prefix_mlp}+variable-linear-latent'
-        self.backbone = MaskedConditionalNetwork(dimension,2,hidden,layers,embedding_dim,
-                                                 per_variable=mlp_sharing=='per-variable')
+        self.backbone = MaskedConditionalNetwork(dimension,2,hidden,layers,embedding_dim)
         self.latent_weight = nn.Parameter(torch.empty(dimension,latent_dim).normal_(std=.01))
         if latent_conditioning not in ('linear','bilinear') or latent_interaction_rank<1:
             raise ValueError('Invalid latent conditioning or interaction rank')
@@ -53,10 +47,10 @@ class ContinuousARPolicy(nn.Module):
             return self.latent_weight,self.latent_interaction,self.context_projection
         return (self.latent_weight,)
 
-    def _bit_logits(self, X, U, visibility, variables):
+    def _bit_logits(self, X, U, visibility, variables, variable_index=None):
         latent = (self.latent_weight[variables]*U).sum(-1)
         if self.latent_conditioning=='bilinear':
-            raw,hidden = self.backbone(X,visibility,variables,return_hidden=True)
+            raw,hidden = self.backbone(X,visibility,variables,return_hidden=True,variable_index=variable_index)
             if visibility.ndim==3:
                 # Teacher forcing is indexed by natural variable ID for every row.
                 projected = torch.einsum('nrd,bd->bnr',self.latent_interaction,U[:,0])
@@ -65,11 +59,11 @@ class ContinuousARPolicy(nn.Module):
             interaction = (projected*F.linear(hidden,self.context_projection)).sum(-1)
             latent = latent+interaction/math.sqrt(self.latent_interaction_rank)
         else:
-            raw = self.backbone(X,visibility,variables)
+            raw = self.backbone(X,visibility,variables,variable_index=variable_index)
         return raw[...,1]-raw[...,0]+latent
 
-    def _logits(self, X, U, visibility, variables):
-        return self._categorical_logits(self._bit_logits(X,U,visibility,variables))
+    def _logits(self, X, U, visibility, variables, variable_index=None):
+        return self._categorical_logits(self._bit_logits(X,U,visibility,variables,variable_index))
 
     def _categorical_logits(self, bit_logit):
         if self.probability_floor:
@@ -83,8 +77,6 @@ class ContinuousARPolicy(nn.Module):
         return mix_categorical_logits(torch.stack((torch.zeros_like(bit_logit),bit_logit),-1),self.uniform_mix)
 
     def _validate_orders(self, orders, batch_size, device):
-        if self.mlp_sharing=='per-variable':
-            raise ValueError('Per-variable MLPs require fixed natural order')
         if orders.shape != (batch_size,self.dimension) or orders.device != device or orders.dtype != torch.long:
             raise ValueError('Expected permutation indices [B,n] on the solution device')
         if not torch.equal(orders.sort(-1).values,torch.arange(self.dimension,device=device).expand(batch_size,-1)):
@@ -139,7 +131,7 @@ class ContinuousARPolicy(nn.Module):
         for j in range(self.dimension):
             variables = (torch.full((len(U),),j,device=U.device,dtype=torch.long)
                          if orders is None else orders[:,j])
-            logits = self._logits(X,U,prefix,variables)
+            logits = self._logits(X,U,prefix,variables,variable_index=j if orders is None else None)
             bits = torch.distributions.Categorical(logits=logits).sample()
             X.scatter_(1,variables[:,None],bits[:,None])
             observed = logits.log_softmax(-1).gather(1,bits[:,None]).squeeze(1)

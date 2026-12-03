@@ -3,14 +3,15 @@
 Entry point: `python run.py --policy-arch continuous-ar --optimizer rl-eda`.
 The RL-EDA baseline is retained as an independent experimental control; this
 pilot does not change its code. The former main DAG paths have been removed; their reports remain archived. Continuous checkpoints use `continuous-ar-v1` and
-round-trip through `utils.checkpoints.load_checkpoint`; training does not resume
+round-trip through `utils.checkpoints.load_checkpoint` for the per-variable model.
+Historical shared-MLP checkpoints require their original Git revision. Training does not resume
 checkpoints and structural diagnostics do not apply to this pilot.
 
 ## Policy and probability convention
 
 Binary variables follow fixed natural order. Draw one `u ~ N(0,I_d)` per
 solution and use it for every bit. The bit logit is
-`b_theta,j(x_<j) + W_j dot u`. The shared masked MLP and target embeddings are
+`b_theta,j(x_<j) + W_j dot u`. The per-variable masked MLPs and target embeddings are
 implemented in the extracted `MaskedConditionalNetwork` (`utils/masked_network.py`); the strict lower-triangular prefix mask
 blocks the current bit and all future bits. `W` is trainable, initialized with
 Gaussian standard deviation .01. Default latent dimension is 16 (changed from 4
@@ -490,7 +491,7 @@ O(Kc*P), because candidates reuse/reset one scratch model sequentially.
 Metadata distinguishes proposal theta0 from live->virtual evaluation, full
 parameter scope, biased score, H/K settings and resource conventions. New names
 include lookahead, nl/lin, H and Kc. Non-lookahead names/behavior, architecture
-ID continuous-ar-v1 and older checkpoints remain compatible. Permutation
+ID continuous-ar-v1. Permutation
 baseline/patch adapters are not modified.
 
 ### Commands (not launched by implementation)

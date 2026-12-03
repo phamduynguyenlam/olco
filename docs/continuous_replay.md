@@ -60,8 +60,8 @@ conditional distribution.
 `latent_context_sensitivity` measures how a fixed latent pair's raw logit
 contrast varies over 16 fixed synthetic prefixes per variable. The run seed
 sets the probes independently of rollout and training draws. On QUBO128, the
-64-wide linear and rank-4 bilinear models have 34,050 and 42,498 parameters.
-A linear control with `--hidden 80` has 42,818 parameters.
+64-wide per-variable linear and rank-4 bilinear models have 3,838,208 and
+3,846,656 parameters.
 
 ## Masked diffusion replay
 

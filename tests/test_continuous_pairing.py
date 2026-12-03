@@ -87,6 +87,6 @@ def test_cli_validation_and_random_names_preserved():
     with pytest.raises(ValueError):Config(latent_pairing='hungarian').validate()
     when=run_start_time()
     c=config(kl_reference='training')
-    old='olco-continuous-ar-d4-prior-klt_qubo4-t2-gen-i0-s0_'+when.strftime('%Y%m%d-%H%M%S-%f')
+    old='olco-pv-continuous-ar-d4-prior-klt_qubo4-t2-gen-i0-s0_'+when.strftime('%Y%m%d-%H%M%S-%f')
     assert run_directory_name(c,when)==old
     assert '-hung-' in run_directory_name(replace(c,latent_pairing='hungarian'),when)

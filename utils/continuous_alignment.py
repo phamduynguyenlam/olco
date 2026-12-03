@@ -31,10 +31,10 @@ def reference_gradient(policy,X,U_gen,fitness):
     shifted=fitness.detach().to(h)-fitness.detach().to(h)[:1]
     centered=shifted-shifted.mean()
     coefficient=centered[:,None]*(X-logs[...,1].exp())*active/len(X)
-    weight=(coefficient[:,:,None]*h).sum((0,1))
-    bias=coefficient.sum()
+    weight=(coefficient[:,:,None]*h).sum(0)
+    bias=coefficient.sum(0)
     latent=torch.einsum('bn,bd->nd',coefficient,U_gen)
-    return torch.stack((-weight,weight)),torch.stack((-bias,bias)),latent
+    return torch.stack((-weight,weight),dim=1),torch.stack((-bias,bias),dim=1),latent
 
 
 @torch.no_grad()
@@ -60,7 +60,7 @@ def alignment_matrix(policy,X,U_bank,rank_weights,old_actions,old_all,reference,
             coefficient=(d1*(1-q)-d0*q)*active
         else:
             coefficient=d1
-        projection=(h*(rw[1]-rw[0])).sum(-1)+(rb[1]-rb[0])+(U@rl.T)
+        projection=(h*(rw[:,1]-rw[:,0])).sum(-1)+(rb[:,1]-rb[:,0])+(U@rl.T)
         costs[:,column]=-(coefficient*projection).sum(1)
     if not torch.isfinite(costs).all():
         raise FloatingPointError('Nonfinite continuous gradient alignment cost')

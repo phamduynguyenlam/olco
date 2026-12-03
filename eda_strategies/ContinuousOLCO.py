@@ -165,7 +165,7 @@ class ContinuousOLCO(Abstract_EDA):
         if cost is not None:
             norm=sum(t.double().square().sum() for t in reference).sqrt().item()
             diagnostics.update(pairing_cost='alignment',alignment_reference_norm=norm,
-                               alignment_gradient_scope='shared-output-layer+latent-weight',
+                               alignment_gradient_scope='per-variable-output-layer+latent-weight',
                                alignment_reference_signal='centered-raw-fitness')
         if lookahead is not None:
             diagnostics['lookahead']=lookahead

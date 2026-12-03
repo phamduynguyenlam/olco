@@ -55,6 +55,9 @@ def load_checkpoint(path,device='cpu'):
         raise ValueError('Checkpoint architecture and architecture_id disagree')
     saved=dict(payload['config'])
     if architecture==ARCHITECTURE:
+        first_weight = payload['policy'].get('backbone.net.0.weight')
+        if saved.get('mlp_sharing')=='shared' or (first_weight is not None and first_weight.ndim==2):
+            raise ValueError('Shared-MLP checkpoint requires a historical OLCO revision')
         saved.setdefault('policy_arch','continuous-ar')
         for name in RETIRED_CONFIG_FIELDS:
             if name not in Config.__dataclass_fields__:

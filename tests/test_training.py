@@ -62,6 +62,9 @@ def test_legacy_checkpoint_clear_error(tmp_path):
     with pytest.raises(ValueError,match='DAG-latent'):load_checkpoint(old)
     torch.save({'config':{'latent':'categorical'},'policy':{}},old)
     with pytest.raises(ValueError,match='legacy'):load_checkpoint(old)
+    torch.save({'architecture':'continuous-ar-v1','config':{},
+                'policy':{'backbone.net.0.weight':torch.zeros(4,8)}},old)
+    with pytest.raises(ValueError,match='Shared-MLP'):load_checkpoint(old)
 
 
 def test_old_continuous_checkpoint_migrates_only_known_removed_fields(tmp_path):

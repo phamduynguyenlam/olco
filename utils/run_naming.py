@@ -51,8 +51,7 @@ def run_directory_name(config, started_at=None):
             if config.policy_arch=='masked-diffusion':
                 algorithm = f'olco-diffusion-replay-t{config.diffusion_steps}-{tag}'
         if config.policy_arch=='continuous-ar':
-            if config.mlp_sharing=='per-variable':
-                algorithm = algorithm.replace('olco-','olco-pv-',1)
+            algorithm = algorithm.replace('olco-','olco-pv-',1)
             if config.latent_conditioning=='bilinear':
                 algorithm += f'-bilin-r{config.latent_interaction_rank}'
             if config.hidden!=64:
@@ -67,7 +66,7 @@ def run_directory_name(config, started_at=None):
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     if config.objective=='joint-ratio':
-        algorithm = (f'olco-joint-ratio-d{config.latent_dim}-kl{config.ppo_kl_coef:g}'
+        algorithm = (f'olco-pv-joint-ratio-d{config.latent_dim}-kl{config.ppo_kl_coef:g}'
                      f'-r{config.latent_refresh_every}-pf{config.probability_floor:g}')
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
@@ -108,6 +107,7 @@ def run_directory_name(config, started_at=None):
         if config.mi_coef>0:
             ref='t' if config.kl_reference=='training' else 'g'
             algorithm=f'olco-mi{config.mi_coef:g}-d{config.latent_dim}-kl{ref}-pf{config.probability_floor:g}'
+        algorithm = algorithm.replace('olco-','olco-pv-',1)
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     raise ValueError(f'Unsupported policy architecture: {config.policy_arch}')
