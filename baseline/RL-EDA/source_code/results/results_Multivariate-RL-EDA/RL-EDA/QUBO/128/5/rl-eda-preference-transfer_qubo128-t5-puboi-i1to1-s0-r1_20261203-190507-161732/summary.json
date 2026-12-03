@@ -1,0 +1,40 @@
+{
+  "fe": 10000,
+  "objective_evaluations": 10000,
+  "total_objective_evaluations": 10000,
+  "step": 1000,
+  "best": 826.0,
+  "mean_reward": 655.6000366210938,
+  "policy_loss": -0.0217859303240057,
+  "kl": 0.024647725746035576,
+  "generator_updates": 50000,
+  "elapsed": 1702.870390400014,
+  "fresh_policy_loss": -0.023085519335129152,
+  "replay_enabled": true,
+  "replay_pool_size": 512,
+  "replay_buffer_size": 128,
+  "replay_valid_pairs": 10,
+  "replay_fitness_gap_mean": 119.0,
+  "replay_preference_margin_after": 6.073022641881835,
+  "replay_preference_loss_after": 0.012995890111234549,
+  "replay_loss_weighted": 0.0012995890111234549,
+  "per_run": [
+    {
+      "fe": 10000,
+      "instance": 1,
+      "restart": 0,
+      "seed": 0,
+      "best": 826.0,
+      "mean_reward": 655.6000366210938
+    }
+  ],
+  "out": "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda-preference-transfer_qubo128-t5-puboi-i1to1-s0-r1_20261203-190507-161732",
+  "requested_budget": 10000,
+  "best_by_fe": {
+    "1000": 472.0,
+    "2000": 672.0,
+    "5000": 772.0,
+    "10000": 826.0
+  },
+  "budget_exhausted": true
+}
