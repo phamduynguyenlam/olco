@@ -18,9 +18,11 @@ KL (old to live) minus 0.01 times categorical entropy. The ratio denominator
 and KL reference both come from the frozen policy at the accepted training
 context. Each diffusion variable is scored exactly once at its reveal step.
 Generation, posterior scoring and PPO all use the same softmax mixed with
-0.02 uniform mass. Leave-one-out advantages use a fixed fitness scale of
-200. A singleton population uses zero advantage and still applies KL and
-entropy.
+0.02 uniform mass. Continuous PPO defaults to the signed RL-EDA rank weights,
+linearly spaced from -1 for the worst fitness to +1 for the best. It uses
+an Adam learning rate of 0.001 by default. Diffusion and continuous runs
+with `--reward raw` use leave-one-out advantages with a default fitness scale
+of 200. A singleton receives weight -1 in rank mode and zero in raw mode.
 
 The acceptance metric averages over all MH proposals in the population.
 `posterior_latent_l2` is the mean row distance from generation to the final
@@ -35,7 +37,7 @@ Run either pilot from the repository root in PowerShell. Both use QUBO128
 type 5, instance 1, seed 0, budget 10,000 FE and 50 updates per population.
 
 ```powershell
-python run.py --policy-arch continuous-ar --objective continuous-posterior-ppo --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --ppo-epochs 50 --lr 0.0001 --grad-clip 10 --device cuda:0 --seed 0
+python run.py --policy-arch continuous-ar --objective continuous-posterior-ppo --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --ppo-epochs 50 --reward rank --lr 0.001 --grad-clip 10 --device cuda:0 --seed 0
 ```
 
 ```powershell

@@ -79,21 +79,23 @@ def test_mixed_sampler_log_prob_matches_training_likelihood(arch,objective):
     assert logs.exp().min().item()>=.01-1e-12
 
 
-@pytest.mark.parametrize('arch,objective,changed',[
-    ('continuous-ar','continuous-posterior-ppo','posterior_latent_l2'),
-    ('masked-diffusion','diffusion-posterior-ppo','posterior_reveal_changed_fraction')])
-def test_posterior_runner_and_checkpoint(tmp_path,arch,objective,changed):
+@pytest.mark.parametrize('arch,objective,reward,changed,expected_mean',[
+    ('continuous-ar','continuous-posterior-ppo','auto','posterior_latent_l2',-1),
+    ('continuous-ar','continuous-posterior-ppo','raw','posterior_latent_l2',0),
+    ('masked-diffusion','diffusion-posterior-ppo','auto','posterior_reveal_changed_fraction',0)])
+def test_posterior_runner_and_checkpoint(tmp_path,arch,objective,reward,changed,expected_mean):
     import csv
     from environment.runner import train
     from utils.checkpoints import load_checkpoint
 
     out = tmp_path/'run'
-    config = Config(policy_arch=arch,objective=objective,n=3,hidden=8,layers=1,
+    config = Config(policy_arch=arch,objective=objective,reward=reward,n=3,hidden=8,layers=1,
         ppo_epochs=6,budget=7,batch_size=3,device='cpu',out=str(out),ppo_clip=.17,ppo_uniform_mix=.03)
     summary = train(config)
     assert summary['fe']==summary['objective_evaluations']==7 and summary['generator_updates']==18
     assert summary['posterior_refreshes']==2 and summary['posterior_proposals']==8
     assert summary['advantage_std']==0 and changed in summary
+    assert summary['advantage_mean']==expected_mean
     with (out/'metrics.csv').open() as stream:
         rows = list(csv.DictReader(stream))
     assert [int(row['posterior_proposals']) for row in rows]==[24,24,8]
@@ -101,6 +103,9 @@ def test_posterior_runner_and_checkpoint(tmp_path,arch,objective,changed):
     assert all(float(row['kl'])>=-1e-6 for row in rows)
     policy,payload = load_checkpoint(out/'checkpoint.pt')
     assert policy.uniform_mix==.03 and payload['resolved_config'].ppo_clip==.17
+    assert payload['effective_reward']==('rank' if expected_mean==-1 else 'raw')
+    if arch=='continuous-ar':
+        assert payload['generator_optimizer']['param_groups'][0]['lr']==.001
     assert payload['ppo_ratio_reference']==payload['ppo_kl_reference']=='training'
     if arch=='masked-diffusion':
         assert summary['update_denoiser_forwards']==15 and payload['config']['latent_dim'] is None

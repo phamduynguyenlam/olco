@@ -64,15 +64,13 @@ def read_runs(inputs):
 
 
 def method(config):
-    if config.get('objective')=='residual-additive':
-        return f"residual-additive/{config['residual_direction']}/kappa={config['residual_kappa']:g}"
     if config.get('objective') in REPLAY_OBJECTIVES:
         variant = config.get('replay_variant','baseline')
         label = (f"{config['objective']}/{variant}/capacity={config['replay_capacity']}/coef={config['replay_coef']}"
                  f"/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}")
         if config.get('policy_arch')=='continuous-ar':
             conditioning = config.get('latent_conditioning','linear')
-            label += f"/{conditioning}/width={config.get('hidden',64)}"
+            label += f"/{conditioning}/{config.get('mlp_sharing','shared')}/width={config.get('hidden',64)}"
             if conditioning=='bilinear':
                 label += f"/rank={config.get('latent_interaction_rank',4)}"
         if variant=='balanced':
@@ -104,11 +102,6 @@ def method(config):
 
 
 def problem_group(config):
-    if config.get('objective')=='residual-additive':
-        keys = ('problem','n','epistasis','instance_source','instance_seed','budget','batch_size','hidden',
-                'layers','embedding_dim','residual_init_fe','residual_geometry_samples',
-                'residual_archive_size','residual_kl_samples','residual_damping','residual_kl_delta')
-        return json.dumps([(key,config[key]) for key in keys],sort_keys=True)
     keys=('problem','n','epistasis','instance_source','instance_seed','budget','batch_size','lr','grad_clip',
           'ppo_epochs','ppo_kl_coef','latent_dim','hidden','layers','embedding_dim','reward','adam_state','objective_id')
     defaults={'reward':'rank','adam_state':'reset','ppo_kl_coef':1.,'latent_dim':4,

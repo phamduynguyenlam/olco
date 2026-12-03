@@ -4,7 +4,6 @@ from dataclasses import asdict,dataclass,fields
 import math
 
 OBJECTIVE_IDS = {
-    'residual-additive': 'residual-additive-v1',
     'rl-eda': 'rl-eda-per-bit-v1',
     'joint-ratio': 'joint-ratio-reverse-kl-v1',
     'diffusion-path-ratio': 'diffusion-path-ratio-v1',
@@ -37,6 +36,7 @@ class Config:
     cross_training: str = "auto"
     latent_dim: int = 16
     latent_conditioning: str = 'linear'
+    mlp_sharing: str = 'shared'
     latent_interaction_rank: int = 4
     mi_coef: float = 0.0
     permutation_mode: str = "fixed"
@@ -87,17 +87,7 @@ class Config:
     embedding_dim: int = 16
     likelihood_chunk_size: int = 128
     budget: int = 1024
-    batch_size: int | None = None
-    residual_init_fe: int = -1
-    residual_geometry_samples: int = 0
-    residual_archive_size: int = 0
-    residual_kl_samples: int = 1024
-    residual_chunk_size: int = 32
-    residual_damping: float = .01
-    residual_kl_delta: float = .02
-    residual_backtracks: int = 12
-    residual_kappa: float = 2.
-    residual_direction: str = 'split'
+    batch_size: int = 32
     lr: float = .001
     reward: str = "auto"
     grad_clip: float = 10.0
@@ -109,17 +99,13 @@ class Config:
     cache: bool = False
     threads: int = 1
 
-    def __post_init__(self):
-        if self.batch_size is None:
-            self.batch_size = 64 if self.uses_residual_additive else 32
-
     def validate(self):
         choices = {'mode':('train',), 'problem':('qubo','nk'),
             'instance_source':('generated','file','rl-eda'), 'optimizer':('rl-eda',),
-            'adam_state':('reset',), 'policy_arch':('continuous-ar','masked-diffusion','residual-ar'),
+            'adam_state':('reset',), 'policy_arch':('continuous-ar','masked-diffusion'),
             'objective':tuple(OBJECTIVE_IDS), 'reward':('auto','rank','raw'),
             'permutation_mode':('fixed','independent'), 'latent_conditioning':('linear','bilinear'),
-            'residual_direction':('split','preconditioned'),
+            'mlp_sharing':('shared','per-variable'),
             'cross_training':('auto','none','prior','low-pop-likelihood','posterior'),
             'kl_reference':('generation','training'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear'),
@@ -132,25 +118,12 @@ class Config:
         if self.cache:
             raise ValueError('Training requires cache=False: evaluate each generated solution once')
         diffusion = self.policy_arch=='masked-diffusion'
-        if (self.policy_arch=='residual-ar')!=self.uses_residual_additive:
-            raise ValueError('residual-additive requires --policy-arch residual-ar and vice versa')
-        if self.uses_residual_additive:
-            if (self.resolved_reward!='raw' or self.resolved_cross_training!='none'
-                    or self.permutation_mode!='fixed' or self.mi_coef or self.probability_floor
-                    or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'):
-                raise ValueError('Residual-additive requires raw reward, natural order and a plain binary AR policy')
-            if (self.residual_init_fe < -1 or self.residual_geometry_samples<0 or self.residual_archive_size<0
-                    or min(self.residual_kl_samples,self.residual_chunk_size)<1 or self.residual_backtracks<0):
-                raise ValueError('Invalid residual-additive sample counts, chunk size or backtrack limit')
-            for value in (self.residual_damping,self.residual_kl_delta):
-                if not math.isfinite(value) or value<=0:
-                    raise ValueError('Residual damping and KL delta must be finite and positive')
-            if not math.isfinite(self.residual_kappa) or self.residual_kappa<0:
-                raise ValueError('Residual kappa must be finite and nonnegative')
         if self.latent_interaction_rank<1:
             raise ValueError('latent-interaction-rank must be positive')
         if self.latent_conditioning=='bilinear' and self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES:
             raise ValueError('Bilinear latent conditioning requires a continuous posterior PPO objective')
+        if self.mlp_sharing=='per-variable' and self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES:
+            raise ValueError('Per-variable MLPs require a continuous posterior PPO objective')
         if diffusion!=(self.objective in DIFFUSION_OBJECTIVES):
             raise ValueError('Diffusion objectives require --policy-arch masked-diffusion and vice versa')
         if (self.resolved_cross_training=='posterior')!=(self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES):
@@ -158,10 +131,10 @@ class Config:
         if (self.resolved_trajectory_training=='posterior')!=(self.objective in DIFFUSION_POSTERIOR_OBJECTIVES):
             raise ValueError('Posterior trajectory training requires a diffusion posterior PPO objective and vice versa')
         if self.uses_posterior_ppo:
-            if (self.resolved_reward!='raw' or self.permutation_mode!='fixed' or self.mi_coef!=0
+            if (self.permutation_mode!='fixed' or self.mi_coef!=0
                     or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'
                     or self.probability_floor!=0):
-                raise ValueError('Posterior PPO requires raw reward and the uniform mixture; leave permutation, MI, pairing and hard floor at their defaults')
+                raise ValueError('Posterior PPO uses the uniform mixture; leave permutation, MI, pairing and hard floor at their defaults')
             if not 0<self.ppo_clip<1 or not 0<self.ppo_uniform_mix<1:
                 raise ValueError('Posterior PPO clip and uniform mixture must be in (0,1)')
             if not math.isfinite(self.ppo_entropy_coef) or self.ppo_entropy_coef<0:
@@ -208,7 +181,7 @@ class Config:
                 raise ValueError('joint-ratio requires fixed order and independent prior training latents')
             if self.latent_pairing!='random' or self.latent_pairing_cost!='logprob' or self.mi_coef!=0:
                 raise ValueError('joint-ratio uses direct Gaussian draws; leave pairing, pairing cost and MI at their defaults')
-        elif not self.uses_posterior_ppo and not self.uses_residual_additive and self.resolved_reward!='rank':
+        elif not self.uses_posterior_ppo and self.resolved_reward!='rank':
             raise ValueError('The rl-eda objective requires --reward rank (or auto)')
         if not math.isfinite(self.mi_coef) or self.mi_coef<0:
             raise ValueError('mi-coef must be finite and nonnegative')
@@ -229,7 +202,7 @@ class Config:
                      'log_every','save_every','threads'):
             if getattr(self,name)<1:
                 raise ValueError(f'{name} must be positive')
-        if self.policy_arch=='continuous-ar':
+        if not diffusion:
             for name in ('latent_dim','latent_candidates','latent_refresh_every','lookahead_candidates',
                          'lookahead_steps','ot_max_iters','soft_coupling_chunk_size'):
                 if getattr(self,name)<1:
@@ -272,22 +245,6 @@ class Config:
         return self.objective in POSTERIOR_OBJECTIVES
 
     @property
-    def uses_residual_additive(self):
-        return self.objective=='residual-additive'
-
-    @property
-    def resolved_residual_init_fe(self):
-        return 4*self.n if self.residual_init_fe==-1 else self.residual_init_fe
-
-    @property
-    def resolved_residual_geometry_samples(self):
-        return self.residual_geometry_samples or 32*self.n
-
-    @property
-    def resolved_residual_archive_size(self):
-        return self.residual_archive_size or 8*self.n
-
-    @property
     def uses_replay(self):
         return self.objective in REPLAY_OBJECTIVES
 
@@ -309,17 +266,18 @@ class Config:
     def resolved_reward(self):
         if self.reward!='auto':
             return self.reward
-        return 'rank' if self.objective=='rl-eda' else 'raw'
+        return 'rank' if self.objective in ('rl-eda',*CONTINUOUS_POSTERIOR_OBJECTIVES) else 'raw'
 
     def to_dict(self):
         return {**asdict(self),'cross_training':self.resolved_cross_training,'reward':self.resolved_reward,
                 'trajectory_training':self.resolved_trajectory_training,
-                'latent_dim':self.latent_dim if self.policy_arch=='continuous-ar' else None,
+                'latent_dim':None if self.policy_arch=='masked-diffusion' else self.latent_dim,
                 'kl_reference':'training' if self.objective=='joint-ratio' or self.uses_posterior_ppo else self.kl_reference}
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'latent_conditioning': 'Continuous latent conditioning: linear or context-dependent bilinear',
+ 'mlp_sharing': 'Continuous AR backbone: one shared MLP or one MLP per-variable',
  'latent_interaction_rank': 'Rank of the bilinear continuous latent adapter',
  'objective': ', '.join(OBJECTIVE_IDS),
  'diffusion_steps': 'Number of monotone reveal steps for masked diffusion',
@@ -391,19 +349,9 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'lr': 'Generator Adam learning rate',
  'lookahead_bestof': 'In-sample SNIS expected best-of-K proxy; v1 requires K=2',
  'kl_reference': 'rl-eda KL reference: generation or training; joint-ratio and posterior PPO use training',
- 'residual_init_fe': 'Uniform initialization FE; -1 uses 4*n',
- 'residual_geometry_samples': 'Independent model samples for marginal Jacobian and Fisher; 0 uses 32*n',
- 'residual_archive_size': 'Recent evaluated observations for additive ridge; 0 uses 8*n',
- 'residual_kl_samples': 'Independent model samples for joint KL line search',
- 'residual_chunk_size': 'Endpoints per residual geometry and score computation chunk',
- 'residual_damping': 'Positive diagonal Fisher damping',
- 'residual_kl_delta': 'Joint old-to-new KL trust-region radius',
- 'residual_backtracks': 'Maximum step halvings after the quadratic KL proposal',
- 'residual_kappa': 'Multiplier for the shrunk dependency direction',
- 'residual_direction': 'split with adaptive dependency shrinkage, or preconditioned (kappa=alpha=1)',
  'threads': 'PyTorch CPU thread count',
  'log_every': 'Terminal and metrics.txt interval in populations; CSV always logs every population',
- 'reward': 'auto selects signed rank for rl-eda and raw fitness for joint-ratio and diffusion',
+ 'reward': 'auto selects RL-EDA signed rank for rl-eda and continuous posterior PPO; joint-ratio and diffusion use raw fitness',
  'instance_source': 'generated, file, or rl-eda',
  'instance_path': 'Local instance file/directory; rl-eda QUBO defaults to instances/QUBO',
  'seed': 'Initialization and sampling seed',
@@ -416,8 +364,6 @@ def parser():
     for field in fields(config):
         value = getattr(config, field.name)
         kwargs = {"default": value, "help": HELP[field.name]}
-        if field.name=='batch_size':
-            kwargs["default"] = None
         if isinstance(value, bool):
             kwargs["action"] = "store_true"
         else:

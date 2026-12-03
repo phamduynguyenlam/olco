@@ -3,17 +3,11 @@ from .continuous_policy import ContinuousARPolicy
 from main_olco import OBJECTIVE_IDS
 from .replay_weighted_likelihood import REPLAY_OT_TOL,REPLAY_SETTINGS
 
-ARCHITECTURES = {'continuous-ar':'continuous-ar-v1','masked-diffusion':'masked-diffusion-v1',
-                 'residual-ar':'residual-ar-v1'}
+ARCHITECTURES = {'continuous-ar':'continuous-ar-v1','masked-diffusion':'masked-diffusion-v1'}
 
 
 def make_policy(config,alphabet_size,device='cpu'):
     uniform_mix = config.ppo_uniform_mix if config.uses_posterior_ppo else 0.
-    if config.uses_residual_additive:
-        from .residual_additive import ResidualARPolicy
-        if alphabet_size!=2:
-            raise ValueError('Residual-additive supports binary objectives only')
-        return ResidualARPolicy(config.n,config.hidden,config.layers,config.embedding_dim).to(device)
     if config.policy_arch=='masked-diffusion':
         from .diffusion_policy import MaskedDiffusionPolicy
         return MaskedDiffusionPolicy(config.n,alphabet_size,config.diffusion_steps,config.hidden,
@@ -24,7 +18,7 @@ def make_policy(config,alphabet_size,device='cpu'):
     policy = ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
         config.embedding_dim,config.likelihood_chunk_size,config.probability_floor,uniform_mix=uniform_mix,
         latent_conditioning=config.latent_conditioning,latent_interaction_rank=config.latent_interaction_rank,
-        conditioning_seed=config.seed).to(device)
+        conditioning_seed=config.seed,mlp_sharing=config.mlp_sharing).to(device)
     if config.latent_off:
         for parameter in policy.latent_parameters():
             parameter.detach().zero_()
@@ -63,17 +57,6 @@ def replay_metadata(config):
 
 
 def policy_metadata(policy,config):
-    if config.uses_residual_additive:
-        return {
-            'architecture_id':ARCHITECTURES[policy.policy_arch],'policy_arch':policy.policy_arch,
-            'objective_id':OBJECTIVE_IDS[config.objective],'optimizer':'fisher-kl-line-search',
-            'parameter_count':policy.parameter_counts()['total'],'alphabet_size':2,
-            'order':'fixed-natural','effective_reward':'raw','effective_baseline':'past-additive-ridge',
-            'kl_direction':'old||live','kl_scope':'joint-via-conditional-chain-rule',
-            'residual_init_fe':config.resolved_residual_init_fe,
-            'residual_geometry_samples':config.resolved_residual_geometry_samples,
-            'residual_archive_size':config.resolved_residual_archive_size,
-        }
     if config.uses_posterior_ppo:
         diffusion = policy.policy_arch=='masked-diffusion'
         replay_only = config.replay_variant=='replay-only'
@@ -85,8 +68,9 @@ def policy_metadata(policy,config):
             'objective_id':OBJECTIVE_IDS[config.objective], 'optimizer':'adam',
             'parameter_counts':counts, 'parameter_count':counts['total'],
             'latent_dim':None if diffusion else config.latent_dim,
-            'alphabet_size':policy.alphabet_size, 'effective_reward':'raw',
-            'effective_baseline':'none' if replay_only else 'leave-one-out', 'utility_scale':config.utility_scale,
+            'alphabet_size':policy.alphabet_size, 'effective_reward':config.resolved_reward,
+            'effective_baseline':'none' if replay_only or config.resolved_reward=='rank' else 'leave-one-out',
+            'utility_scale':config.utility_scale,
             'surrogate':'clipped local categorical PPO with frozen training-context reference',
             'ratio_scope':'none' if replay_only else 'per-token' if diffusion else 'per-bit',
             'kl_direction':'none' if replay_only else 'old||live',
@@ -106,6 +90,7 @@ def policy_metadata(policy,config):
                 'effective_cross_training':'posterior' if has_mh else 'none',
                 'posterior_pcn_beta':config.posterior_pcn_beta, 'cross_training':'posterior',
                 'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
+                'mlp_sharing':policy.mlp_sharing,
                 'latent_conditioning':policy.latent_conditioning,
                 'latent_interaction_rank':policy.latent_interaction_rank}),
         }

@@ -14,7 +14,8 @@ class ContinuousARPolicy(nn.Module):
 
     def __init__(self, dimension, latent_dim=16, hidden=64, layers=2,
                  embedding_dim=16, likelihood_chunk_size=128, probability_floor=0., uniform_mix=0.,
-                 *, latent_conditioning='linear', latent_interaction_rank=4, conditioning_seed=0):
+                 *, latent_conditioning='linear', latent_interaction_rank=4, conditioning_seed=0,
+                 mlp_sharing='shared'):
         super().__init__()
         self.dimension, self.latent_dim = dimension, latent_dim
         self.alphabet_size = 2
@@ -25,7 +26,13 @@ class ContinuousARPolicy(nn.Module):
         if not 0<=uniform_mix<1 or (uniform_mix and probability_floor):
             raise ValueError('Continuous uniform mixture must be in [0,1) and separate from the hard floor')
         self.uniform_mix = uniform_mix
-        self.backbone = MaskedConditionalNetwork(dimension,2,hidden,layers,embedding_dim)
+        if mlp_sharing not in ('shared','per-variable'):
+            raise ValueError('Invalid MLP sharing mode')
+        self.mlp_sharing = mlp_sharing
+        prefix_mlp = 'per-variable-prefix-mlp' if mlp_sharing=='per-variable' else 'shared-prefix-mlp'
+        self.combiner_type = f'{prefix_mlp}+variable-linear-latent'
+        self.backbone = MaskedConditionalNetwork(dimension,2,hidden,layers,embedding_dim,
+                                                 per_variable=mlp_sharing=='per-variable')
         self.latent_weight = nn.Parameter(torch.empty(dimension,latent_dim).normal_(std=.01))
         if latent_conditioning not in ('linear','bilinear') or latent_interaction_rank<1:
             raise ValueError('Invalid latent conditioning or interaction rank')
@@ -38,7 +45,7 @@ class ContinuousARPolicy(nn.Module):
             self.latent_interaction = nn.Parameter(self.latent_weight.new_zeros(dimension,rank,latent_dim))
             self.context_projection = nn.Parameter(
                 self.latent_weight.new_empty(rank,hidden).normal_(std=hidden**-.5,generator=generator))
-            self.combiner_type = 'shared-prefix-mlp+variable-linear-latent+bilinear-adapter'
+            self.combiner_type += '+bilinear-adapter'
             self.input_encoding = 'masked-onehot+visibility+target-embedding+bilinear-latent'
 
     def latent_parameters(self):
@@ -76,6 +83,8 @@ class ContinuousARPolicy(nn.Module):
         return mix_categorical_logits(torch.stack((torch.zeros_like(bit_logit),bit_logit),-1),self.uniform_mix)
 
     def _validate_orders(self, orders, batch_size, device):
+        if self.mlp_sharing=='per-variable':
+            raise ValueError('Per-variable MLPs require fixed natural order')
         if orders.shape != (batch_size,self.dimension) or orders.device != device or orders.dtype != torch.long:
             raise ValueError('Expected permutation indices [B,n] on the solution device')
         if not torch.equal(orders.sort(-1).values,torch.arange(self.dimension,device=device).expand(batch_size,-1)):

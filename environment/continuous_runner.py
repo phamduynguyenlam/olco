@@ -11,7 +11,6 @@ from utils.estimators import JOINT_RATIO_FIELDS
 from utils.rewards import HISTORICAL_UTILITY_FIELDS
 from utils.posterior_ppo import POSTERIOR_PPO_FIELDS
 from utils.replay_weighted_likelihood import REPLAY_FIELDS
-from utils.residual_additive import RESIDUAL_FIELDS
 from utils.run_naming import run_start_time
 from utils.console_logging import config_log_values,train_log_values,done_log_values
 from utils.logging_utils import (EvaluationCounter,CSVLogger,output_directory,seed_all,
@@ -23,8 +22,6 @@ METRICS=['policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalt
 
 def train_continuous(config):
     fields = []
-    if config.uses_residual_additive:
-        fields.extend(RESIDUAL_FIELDS)
     if config.uses_posterior_ppo:
         fields.extend((*POSTERIOR_PPO_FIELDS,'posterior_latent_l2','latent_context_sensitivity'))
     if config.uses_replay:
@@ -55,7 +52,7 @@ def run_populations(config,extra_fields):
     run_config = {**config.to_dict(),**metadata,'architecture':architecture,
         'parameters':policy.parameter_counts(),'resolved_device':str(device),'out':str(out),
         'instance_id':benchmark.instance_id,'instance_metadata':benchmark.instance_metadata,
-        'full_batch_updates':True,'adam_reset':None if config.uses_residual_additive else 'once per population',
+        'full_batch_updates':True,'adam_reset':'once per population',
         'budget_convention':'one evaluation per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
     fields = [*counter.state(),*METRICS,*extra_fields]
@@ -67,8 +64,7 @@ def run_populations(config,extra_fields):
 
     def checkpoint():
         save_checkpoint(out/'checkpoint.pt',{'architecture':architecture,**metadata,'config':config.to_dict(),
-            'policy':policy.state_dict(),
-            'generator_optimizer':strategy.optimizer.state_dict() if strategy.optimizer is not None else None,
+            'policy':policy.state_dict(),'generator_optimizer':strategy.optimizer.state_dict(),
             'benchmark':benchmark,'instance_id':benchmark.instance_id,'instance_metadata':benchmark.instance_metadata,
             'counter':counter,'step':step,'generator_updates':strategy.generator_updates,
             **strategy.checkpoint_state(),
@@ -76,10 +72,7 @@ def run_populations(config,extra_fields):
     try:
         while counter.remaining:
             step += 1
-            size = config.batch_size
-            if config.uses_residual_additive and counter.queries<config.resolved_residual_init_fe:
-                size = config.resolved_residual_init_fe-counter.queries
-            X = strategy.sample_solutions(min(size,counter.remaining))
+            X = strategy.sample_solutions(min(config.batch_size,counter.remaining))
             rewards = counter.evaluate(X)
             index = rewards.argmax().item()
             if rewards[index].item()>best:

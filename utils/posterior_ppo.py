@@ -4,6 +4,7 @@ import math
 import torch
 
 from .estimators import clip_joint_grad_norm
+from .rewards import RewardProcessor
 
 
 POSTERIOR_PPO_FIELDS = (
@@ -98,7 +99,10 @@ class PosteriorChain:
 def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score, config,
                         auxiliary_loss_fn=None, *, advance_posterior=True):
     """Run one population with persistent MH state and frozen rewards."""
-    advantage = leave_one_out_advantage(rewards,config.utility_scale)
+    if config.resolved_reward=='rank':
+        advantage = RewardProcessor(reward='rank').advantages(rewards)
+    else:
+        advantage = leave_one_out_advantage(rewards,config.utility_scale)
     accepted = refreshes = 0
     for epoch in range(config.ppo_epochs):
         if advance_posterior and epoch%config.posterior_refresh_every==0:

@@ -3,6 +3,8 @@
 The `continuous-posterior-ppo-replay` objective adds historical fitting to
 continuous posterior PPO. Each round still evaluates only the fresh population
 and computes PPO advantages and pCN-MH contexts from those fresh samples.
+Fresh PPO uses the signed RL-EDA rank weights by default and Adam with a
+learning rate of 0.001. Replay selects historical endpoints using raw fitness.
 
 The archive has up to 512 unique candidates ordered by fitness. Each replay
 view keeps the top 64, then uses farthest-point selection by Hamming distance
@@ -15,8 +17,8 @@ after its optimizer updates, so the first round uses PPO alone.
 ## Replay variants
 
 Use `--replay-variant` with `--objective continuous-posterior-ppo-replay`.
-The benchmark with best-so-far 866 uses `baseline`, `--replay-temperature 10`
-and `--replay-coef 0.1`.
+The historical benchmark with best-so-far 866 used `baseline`,
+`--reward raw --lr 0.0001 --replay-temperature 10 --replay-coef 0.1`.
 
 | Mode | Fresh PPO context | Auxiliary loss |
 | --- | --- | --- |
@@ -100,5 +102,5 @@ Run from the repository root in PowerShell with QUBO128 type 5, instance 1,
 seed 0 and 10,000 FE.
 
 ```powershell
-python run.py --objective continuous-posterior-ppo-replay --policy-arch continuous-ar --cross-training posterior --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --hidden 64 --layers 2 --embedding-dim 16 --posterior-pcn-beta 0.3 --posterior-mh-steps 4 --posterior-refresh-every 5 --ppo-epochs 50 --ppo-clip 0.2 --ppo-kl-coef 1 --ppo-entropy-coef 0.01 --ppo-uniform-mix 0.005 --utility-scale 200 --lr 0.0001 --grad-clip 10 --replay-pool-size 512 --replay-capacity 128 --replay-topk 64 --replay-batch-size 10 --replay-latent-candidates 32 --replay-temperature 10 --replay-coef 0.1 --replay-variant baseline --device cuda:0 --log-every 1 --seed 0
+python run.py --objective continuous-posterior-ppo-replay --policy-arch continuous-ar --cross-training posterior --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --hidden 64 --layers 2 --embedding-dim 16 --posterior-pcn-beta 0.3 --posterior-mh-steps 4 --posterior-refresh-every 5 --ppo-epochs 50 --ppo-clip 0.2 --ppo-kl-coef 1 --ppo-entropy-coef 0.01 --ppo-uniform-mix 0.005 --reward rank --lr 0.001 --grad-clip 10 --replay-pool-size 512 --replay-capacity 128 --replay-topk 64 --replay-batch-size 10 --replay-latent-candidates 32 --replay-temperature 10 --replay-coef 0.1 --replay-variant baseline --device cuda:0 --log-every 1 --seed 0
 ```

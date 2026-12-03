@@ -13,7 +13,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --latent-dim 16 | One fixed-prior Gaussian vector per solution |
 | --objective | `continuous-posterior-ppo` and `diffusion-posterior-ppo` select the posterior pilots. Their `-replay` objectives add elite replay. `rl-eda` remains the CLI default |
 | --latent-conditioning; --latent-interaction-rank | Continuous latent conditioning. Use `bilinear` with a continuous posterior PPO objective to add a prefix-dependent adapter of rank 4 by default. `linear` preserves the original generator |
-| --policy-arch residual-ar --objective residual-additive | Binary fixed-order AR with an additive control variate, marginal/dependency gradient split, and a joint-KL trust region |
+| --mlp-sharing shared/per-variable | Continuous posterior PPO backbone. `per-variable` assigns an independent masked MLP and output head to every target bit while keeping fixed order |
 | --replay-pool-size; --replay-capacity; --replay-topk | Limits for the historical candidate pool, replay view, and mandatory highest-fitness entries |
 | --replay-batch-size; --replay-latent-candidates; --replay-temperature; --replay-coef | Replay sampling, frozen latent bank and auxiliary loss settings |
 | --replay-variant; --replay-ot-eps; --replay-ot-iters | Replay mode and balanced replay Sinkhorn controls. Modes are `baseline`, `latent-off`, `balanced`, `preference-transfer`, `fresh-generation`, `replay-generation`, `both-generation`, and `replay-only` |
@@ -36,7 +36,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --probability-floor 0 | Optional hard probability clamp, e.g. 0.001 |
 | --ppo-epochs 4 | Retained CLI name; full-batch real Adam updates; specify 50 for research |
 | --ppo-kl-coef 1 | KL coefficient |
-| --reward auto/rank/raw | Signed rank for rl-eda, history-standardized raw fitness for joint-ratio |
+| --reward auto/rank/raw | Auto uses signed RL-EDA rank for `rl-eda` and continuous posterior PPO, and raw fitness for joint-ratio and diffusion. Continuous posterior PPO also accepts explicit `raw` |
 | --hidden; --layers; --embedding-dim | Shared masked MLP sizes |
 | --budget; --batch-size; --lr; --grad-clip | Evaluation and real training controls |
 | --lookahead-* | Candidate count/horizon/proxy/gates/selector; see pilot guide |

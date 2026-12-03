@@ -39,10 +39,6 @@ def problem_label(problem, n, epistasis, source, instance=None, seed=None):
 
 
 def run_directory_name(config, started_at=None):
-    if config.uses_residual_additive:
-        algorithm = f'olco-residual-{config.residual_direction}-b{config.batch_size}-m{config.resolved_residual_geometry_samples}'
-        return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
-            config.instance_source,config.instance,config.seed),started_at)
     if config.uses_posterior_ppo:
         model = (f'diffusion-t{config.diffusion_steps}-b{config.posterior_reveal_block}'
                  if config.policy_arch=='masked-diffusion' else
@@ -55,6 +51,8 @@ def run_directory_name(config, started_at=None):
             if config.policy_arch=='masked-diffusion':
                 algorithm = f'olco-diffusion-replay-t{config.diffusion_steps}-{tag}'
         if config.policy_arch=='continuous-ar':
+            if config.mlp_sharing=='per-variable':
+                algorithm = algorithm.replace('olco-','olco-pv-',1)
             if config.latent_conditioning=='bilinear':
                 algorithm += f'-bilin-r{config.latent_interaction_rank}'
             if config.hidden!=64:
