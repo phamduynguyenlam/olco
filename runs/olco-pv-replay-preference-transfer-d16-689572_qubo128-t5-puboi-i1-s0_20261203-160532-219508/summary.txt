@@ -1,0 +1,107 @@
+fe: 5000
+queries: 5000
+objective_evaluations: 5000
+unique_solutions: 2491
+duplicates: 2509
+duplicate_rate: 0.5018
+policy_arch: "continuous-ar"
+step: 500
+best: 898.0
+mean_reward: 709.4000244140625
+policy_loss: -0.02985549338185297
+ppo_actor_loss: -0.035962559282779694
+kl: 0.0076530613005161285
+kl_penalty: 0.0076530613005161285
+ppo_entropy: 0.18123209476470947
+ppo_clip_fraction: 0.140625
+ratio_mean: 0.950117290019989
+ratio_max: 1.3426446914672852
+grad_norm: 0.028850701140619307
+advantage_mean: 5.9604645663569045e-09
+advantage_std: 0.6382846832275391
+posterior_mh_acceptance: 0.9075
+posterior_proposals: 400
+posterior_refreshes: 10
+fresh_policy_loss: -0.0301218181848526
+replay_enabled: true
+replay_pool_size: 512
+replay_buffer_size: 128
+replay_batch_size: 10
+replay_fitness_mean: 877.0
+replay_fitness_best: 898.0
+replay_sampling_ess: null
+replay_latent_ess: null
+replay_nll_before: null
+replay_nll_after: null
+replay_loss_weighted: 0.00026632480299963176
+replay_seconds: 0.31226549997518305
+replay_ot_marginal_error: null
+replay_ot_iterations: null
+replay_assignment_entropy: null
+replay_latent_logp_std: null
+replay_valid_pairs: 10
+replay_fitness_gap_mean: 167.6
+replay_preference_margin_before: 0.0
+replay_preference_margin_after: 9.005769999674522
+replay_preference_loss_after: 0.0026632480299963175
+generator_updates: 25000
+population_unique_fraction: 0.9
+posterior_latent_l2: 4.40057373046875
+latent_context_sensitivity: 0.0
+elapsed: 594.4525702000101
+architecture_id: "continuous-ar-v1"
+objective_id: "continuous-posterior-ppo-replay-v1"
+optimizer: "adam"
+parameter_counts:
+  backbone: 3836160
+  latent: 2048
+  total: 3838208
+parameter_count: 3838208
+latent_dim: 16
+alphabet_size: 2
+effective_reward: "rank"
+effective_baseline: "none"
+utility_scale: 200.0
+surrogate: "clipped local categorical surrogate plus preference-transfer replay"
+surrogate_clipping: "on"
+fresh_training_context: "posterior"
+ratio_scope: "per-bit"
+kl_direction: "old||live"
+ppo_ratio_reference: "training"
+ppo_kl_reference: "training"
+ppo_clip: 0.2
+ppo_kl_coef: 1.0
+ppo_entropy_coef: 0.01
+ppo_uniform_mix: 0.005
+probability_convention: "softmax plus uniform mixture"
+posterior_refresh_every: 5
+posterior_mh_steps: 4
+replay_capacity: 128
+replay_topk: 64
+replay_latent_candidates: 32
+replay_temperature: 200.0
+replay_coef: 0.1
+replay_variant: "preference-transfer"
+replay_ot_eps: 0.25
+replay_ot_iters: 1000
+replay_ot_tolerance: 1e-05
+replay_target: "strictly fitter historical elite sampled by softmax fitness per fresh endpoint"
+replay_assignment: "fresh posterior context shared by historical winner and fresh loser"
+replay_likelihood: "negative logsigmoid of the reference-relative joint preference margin per bit"
+order: "fixed-natural"
+latent_prior: "N(0,I)"
+posterior_proposal: "pCN"
+effective_cross_training: "posterior"
+posterior_pcn_beta: 0.3
+cross_training: "posterior"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "per-variable-prefix-mlp+variable-linear-latent"
+latent_conditioning: "linear"
+latent_interaction_rank: 4
+started_at: "2026-12-03T16:05:32.219508+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+out: "runs\\olco-pv-replay-preference-transfer-d16-689572_qubo128-t5-puboi-i1-s0_20261203-160532-219508"
+best_solution: [0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0]
+native_objective_score: 898.0
+instance_id: "puboi_evo_n_128_t_5_i_1"
