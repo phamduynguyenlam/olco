@@ -2,7 +2,7 @@
 
 `run.py --policy-arch masked-diffusion` uses a categorical Transformer denoiser
 with token, variable and normalized-time embeddings. The default model has
-width 64, two encoder layers, four heads, FFN width 128 and zero dropout.
+width 128, three encoder layers, four heads, FFN width 256 and zero dropout.
 For each variable it draws one uniform reveal step from 1 to T, with T=16
 by default. Variables on the same step are sampled from the same pre-reveal
 state. The endpoint alone is evaluated, once per sample, including duplicates.
@@ -15,7 +15,11 @@ over time in a single denoiser call per score, with independent attention for
 each state.
 
 `diffusion-posterior-ppo` applies a clipped per-token surrogate and old-to-live
-categorical KL at the same training reveal schedule. MH starts at the generation
+categorical KL. Both references default to the training reveal schedule. For
+fresh PPO and replay PPO, `--ratio-reference` and `--kl-reference` each accept
+`training` and `generation` independently. Log probabilities for the two
+schedules are aligned by variable ID, even if the reveal timesteps differ.
+Clipping stays enabled at epsilon 0.2 by default. MH starts at the generation
 schedule and scores proposals under the frozen behavior policy. Fresh PPO uses
 signed rank weights, an optional entropy bonus, and a uniform probability
 mixture. Explicit raw reward uses leave-one-out advantages.
@@ -54,8 +58,7 @@ $common = @(
     '--policy-arch', 'masked-diffusion',
     '--problem', 'qubo', '--n', '128', '--epistasis', '5',
     '--instance-source', 'rl-eda', '--instance', '1',
-    '--diffusion-steps', '16', '--hidden', '64', '--layers', '2',
-    '--attention-heads', '4', '--ffn-dim', '128',
+    '--diffusion-steps', '16', '--attention-heads', '4',
     '--budget', '10000', '--batch-size', '10', '--ppo-epochs', '50',
     '--reward', 'rank',
     '--posterior-mh-steps', '4', '--posterior-reveal-block', '8',

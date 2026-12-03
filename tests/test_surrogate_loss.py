@@ -108,4 +108,62 @@ def test_cli_defaults_and_fixed_paths():
     with pytest.raises(SystemExit):
         parser().parse_args(['--mlp-sharing','per-variable'])
     with pytest.raises(ValueError,match='ratio-reference'):
-        Config(policy_arch='masked-diffusion',objective='diffusion-posterior-ppo',ratio_reference='generation').validate()
+        Config(policy_arch='masked-diffusion',objective='diffusion-weighted-elbo',ratio_reference='generation').validate()
+    with pytest.raises(ValueError,match='surrogate-clipping'):
+        Config(policy_arch='masked-diffusion',objective='diffusion-posterior-ppo',surrogate_clipping='off').validate()
+
+
+@pytest.mark.parametrize('objective',['diffusion-posterior-ppo','diffusion-posterior-ppo-replay'])
+@pytest.mark.parametrize(('ratio_ref','kl_ref'),list(product(('training','generation'),repeat=2)))
+def test_diffusion_reference_choices_reach_loss_logs_and_checkpoint(tmp_path,monkeypatch,objective,ratio_ref,kl_ref):
+    import csv
+    import json
+
+    import utils.posterior_ppo as module
+    from environment.runner import train
+    from utils.checkpoints import load_checkpoint
+
+    cfg = Config(policy_arch='masked-diffusion',objective=objective,ratio_reference=ratio_ref,
+        kl_reference=kl_ref,replay_variant='preference-transfer' if objective.endswith('-replay') else 'baseline',
+        n=4,hidden=8,layers=1,attention_heads=2,ffn_dim=12,diffusion_steps=3,ppo_epochs=2,
+        posterior_refresh_every=1,batch_size=3,budget=7,device='cpu',out=str(tmp_path/'run'))
+    generation_ref = None
+    training_ref = None
+    original_advance = PosteriorChain.advance
+    changed = False
+
+    def capture_advance(chain,steps):
+        nonlocal generation_ref,training_ref,changed
+        if not hasattr(chain,'generation_reference'):
+            chain.generation_reference = chain.old_logs.clone()
+        generation_ref = chain.generation_reference
+        accepted = original_advance(chain,steps)
+        training_ref = chain.old_logs
+        changed = changed or not torch.equal(training_ref,generation_ref)
+        return accepted
+
+    def observe(live,old_train,old_generation,actions,advantages,**options):
+        torch.testing.assert_close(old_train,training_ref)
+        torch.testing.assert_close(old_generation,generation_ref)
+        assert old_train.shape==old_generation.shape==(*actions.shape,2)
+        assert options['ratio_reference']==ratio_ref and options['kl_reference']==kl_ref
+        assert options['clipping'] and options['clip_epsilon']==.2
+        return per_bit_surrogate_loss(live,old_train,old_generation,actions,advantages,**options)
+
+    monkeypatch.setattr(PosteriorChain,'advance',capture_advance)
+    monkeypatch.setattr(module,'per_bit_surrogate_loss',observe)
+    summary = train(cfg)
+    assert changed and summary['fe']==7 and summary['generator_updates']==6
+    out = tmp_path/'run'
+    config = json.loads((out/'config.json').read_text())
+    _,payload = load_checkpoint(out/'checkpoint.pt')
+    for record in (config,payload):
+        assert record['ratio_scope']=='per-token'
+        assert (record['ppo_ratio_reference'],record['ppo_kl_reference'])==(ratio_ref,kl_ref)
+    assert payload['resolved_config'].ratio_reference==ratio_ref
+    assert payload['resolved_config'].kl_reference==kl_ref
+    start = (out/'metrics.txt').read_text().splitlines()[0]
+    assert f'ppo_ratio_reference={ratio_ref}' in start and f'ppo_kl_reference={kl_ref}' in start
+    with (out/'metrics.csv').open() as stream:
+        for row in csv.DictReader(stream):
+            assert 0<float(row['ratio_mean'])<=float(row['ratio_max'])

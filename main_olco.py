@@ -54,7 +54,7 @@ class Config:
     policy_arch: str = "continuous-ar"
     diffusion_steps: int = 16
     attention_heads: int = 4
-    ffn_dim: int = 128
+    ffn_dim: int = 256
     trajectory_training: str = "auto"
     trajectory_refresh_every: int = 5
     utility_scale: float = 200.
@@ -78,8 +78,8 @@ class Config:
     replay_ot_eps: float = .25
     replay_ot_iters: int = 1000
     ppo_epochs: int = 50
-    hidden: int = 64
-    layers: int = 2
+    hidden: int | None = None
+    layers: int | None = None
     embedding_dim: int = 16
     likelihood_chunk_size: int = 128
     budget: int = 10000
@@ -95,6 +95,11 @@ class Config:
     threads: int = 1
 
     def __post_init__(self):
+        diffusion = self.policy_arch=='masked-diffusion'
+        if self.hidden is None:
+            self.hidden = 128 if diffusion else 64
+        if self.layers is None:
+            self.layers = 3 if diffusion else 2
         if self.instance_source is None:
             puboi = (self.problem,self.n,self.epistasis)==('qubo',128,5)
             self.instance_source = 'file' if self.instance_path else 'rl-eda' if puboi else 'generated'
@@ -130,15 +135,17 @@ class Config:
             raise ValueError('Posterior latent training requires a continuous posterior PPO objective and vice versa')
         if (self.resolved_trajectory_training=='posterior')!=(self.objective in DIFFUSION_POSTERIOR_OBJECTIVES):
             raise ValueError('Posterior trajectory training requires a diffusion posterior PPO objective and vice versa')
-        if self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES:
+        if not self.uses_posterior_ppo:
             if self.ratio_reference!='auto' and (self.objective,self.ratio_reference)!=('rl-eda','generation'):
-                raise ValueError('ratio-reference is configurable for continuous posterior PPO; RL-EDA uses generation')
-            if self.surrogate_clipping!='auto' and (self.objective,self.surrogate_clipping)!=('rl-eda','off'):
-                raise ValueError('surrogate-clipping is configurable for continuous posterior PPO; RL-EDA uses off')
-            if self.objective in ('joint-ratio',*DIFFUSION_POSTERIOR_OBJECTIVES) and self.kl_reference=='generation':
+                raise ValueError('ratio-reference is configurable for posterior PPO; RL-EDA uses generation')
+            if self.objective=='joint-ratio' and self.kl_reference=='generation':
                 raise ValueError('This objective uses a fixed training KL reference')
-            if diffusion and not self.uses_posterior_ppo and self.kl_reference!='auto':
+            if diffusion and self.kl_reference!='auto':
                 raise ValueError('kl-reference is fixed for diffusion objectives')
+        if self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES:
+            supported = ('auto','on') if self.uses_posterior_ppo else ('auto','off') if self.objective=='rl-eda' else ('auto',)
+            if self.surrogate_clipping not in supported:
+                raise ValueError(f'surrogate-clipping for {self.objective} must be one of {supported}')
         if self.uses_posterior_ppo:
             if (self.permutation_mode!='fixed' or self.mi_coef!=0
                     or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'
@@ -300,7 +307,7 @@ class Config:
                 'kl_reference':self.resolved_kl_reference,
                 **({'ratio_reference':self.resolved_ratio_reference,
                     'surrogate_clipping':self.resolved_surrogate_clipping}
-                   if self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES else {})}
+                   if self.uses_posterior_ppo else {})}
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
@@ -356,7 +363,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'budget': 'Attempted queries including duplicate samples and cache hits',
  'latent_refresh_every': 'continuous-ar training latent refresh interval in Adam epochs',
  'problem': 'qubo, nk, or nk3',
- 'hidden': 'Hidden width per masked MLP or denoiser',
+ 'hidden': 'Hidden width (continuous AR: 64; masked diffusion: 128)',
  'latent_pairing': 'continuous-ar assignment: random, hungarian, sinkhorn-soft, or finite-step lookahead (alignment '
                    'proposals); optimized matchers require prior/filter',
  'save_every': 'Checkpoint interval in populations',
@@ -365,14 +372,14 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'cross_training': 'auto: none for rl-eda, prior for joint-ratio; prior draws Gaussian training latents',
  'lookahead_steps': 'Virtual full-policy Adam horizon H; does not count as real generator updates',
  'lookahead_selector': 'nonlinear proxy or linear control; same proposals/virtual Adam updates/gates',
- 'layers': 'Masked MLP or denoiser layer count',
+ 'layers': 'Hidden/encoder layers (continuous AR: 2; masked diffusion: 3)',
  'lookahead_candidates': 'Maximum deduplicated baseline/random/swap proposals per refresh (lookahead only)',
  'out': 'Exact output path override; omit for algorithm_problem_start-time naming; existing directories are '
         'rejected',
  'lr': 'Generator Adam learning rate',
- 'ratio_reference': 'Continuous per-bit ratio denominator: training or generation; auto follows the objective',
- 'kl_reference': 'Old KL reference: training or generation for continuous per-bit objectives',
- 'surrogate_clipping': 'Continuous posterior PPO actor clipping: on or off; auto follows the objective',
+ 'ratio_reference': 'Posterior PPO ratio denominator: training or generation; auto follows the objective',
+ 'kl_reference': 'Old KL reference: training or generation for posterior PPO and RL-EDA',
+ 'surrogate_clipping': 'Continuous posterior PPO supports on or off; diffusion posterior PPO keeps clipping on',
  'threads': 'PyTorch CPU thread count',
  'log_every': 'Terminal and metrics.txt interval in populations; CSV always logs every population',
  'reward': 'auto uses RL-EDA signed rank; explicit raw is available outside the rl-eda objective',
@@ -388,7 +395,7 @@ def parser():
     for field in fields(config):
         value = getattr(config, field.name)
         kwargs = {"default": value, "help": HELP[field.name]}
-        if field.name in ('instance','instance_source'):
+        if field.name in ('instance','instance_source','hidden','layers'):
             kwargs["default"] = None
         if isinstance(value, bool):
             kwargs["action"] = "store_true"

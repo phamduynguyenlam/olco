@@ -123,7 +123,8 @@ class DiffusionOLCO(Abstract_EDA):
 
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         metrics = train_posterior_ppo(self.policy,self.optimizer,endpoint,rewards,chain,
-            lambda schedule:self.policy.path_action_log_probs(endpoint,schedule),config,auxiliary_loss_fn=auxiliary)
+            lambda schedule:self.policy.path_action_log_probs(endpoint,schedule),config,auxiliary_loss_fn=auxiliary,
+            old_generation_log_probs=old_logs.detach().clone())
         if config.uses_replay:
             if buffer is not None:
                 self._sync()

@@ -17,7 +17,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --replay-batch-size; --replay-latent-candidates; --replay-temperature; --replay-coef | Replay sampling, frozen latent bank and auxiliary loss settings |
 | --replay-variant; --replay-ot-eps; --replay-ot-iters | Replay mode and balanced replay Sinkhorn controls. Modes are `baseline`, `latent-off`, `balanced`, `preference-transfer`, `fresh-generation`, `replay-generation`, `both-generation`, and `replay-only` |
 | --policy-arch continuous-ar/masked-diffusion | Generator architecture. Pair masked diffusion with a diffusion objective |
-| --diffusion-steps 16; --attention-heads 4; --ffn-dim 128 | Reveal stages and bidirectional Transformer settings |
+| --diffusion-steps 16; --attention-heads 4; --ffn-dim 256 | Reveal stages and bidirectional Transformer settings |
 | --trajectory-training auto/same/cross/posterior | Generation schedule, independent redraw or posterior MH. Auto selects by objective |
 | --posterior-refresh-every 5; --posterior-mh-steps 4 | Updates between posterior refreshes and MH steps per refresh |
 | --posterior-pcn-beta 0.3; --posterior-reveal-block 8 | Continuous proposal noise and diffusion block size |
@@ -31,14 +31,14 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --ot-eps 0.1; --ot-max-iters 200 | Soft Sinkhorn temperature and iteration limit; residual tolerance 1e-6 |
 | --soft-coupling-chunk-size 1 | Bank columns per backward chunk, one optimizer step per epoch |
 | --latent-pairing-cost logprob/alignment | Reverse-NLL or projected gradient cost |
-| --ratio-reference auto/training/generation | Old denominator for continuous posterior PPO. Auto uses training there, and generation for RL-EDA |
-| --kl-reference auto/training/generation | Old KL context for continuous posterior PPO and RL-EDA. Auto uses training for posterior PPO and generation for RL-EDA |
+| --ratio-reference auto/training/generation | Old denominator for continuous and diffusion posterior PPO. Auto uses training for posterior PPO and generation for RL-EDA |
+| --kl-reference auto/training/generation | Old KL context for posterior PPO and RL-EDA. Auto uses training for posterior PPO and generation for RL-EDA |
 | --surrogate-clipping auto/on/off | Actor ratio clipping for continuous posterior PPO. Auto enables it for posterior PPO and skips it for RL-EDA |
 | --probability-floor 0 | Optional hard probability clamp, e.g. 0.001 |
 | --ppo-epochs 50 | Full-batch real Adam updates per population |
 | --ppo-kl-coef 1 | KL coefficient |
 | --reward auto/rank/raw | Auto uses signed RL-EDA rank. Joint-ratio and diffusion still accept explicit raw; the original RL-EDA surrogate requires rank |
-| --hidden; --layers; --embedding-dim | Masked MLP and embedding sizes |
+| --hidden; --layers; --embedding-dim | Continuous AR defaults to width 64 and 2 layers. Masked diffusion defaults to width 128 and 3 encoder layers |
 | --budget; --batch-size; --lr; --grad-clip | Evaluation and real training controls |
 | --lookahead-* | Candidate count/horizon/proxy/gates/selector; see pilot guide |
 | --log-every; --save-every; --out | Terminal/text interval, checkpoint interval, exact optional output path |

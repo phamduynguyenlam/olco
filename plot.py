@@ -65,7 +65,7 @@ def read_runs(inputs):
 
 def method(config):
     local = ''
-    if config.get('policy_arch')=='continuous-ar' and config.get('objective') in POSTERIOR_OBJECTIVES:
+    if config.get('objective') in POSTERIOR_OBJECTIVES:
         ratio = config.get('ppo_ratio_reference','training')
         kl = config.get('ppo_kl_reference','training')
         clip = config.get('surrogate_clipping','on')

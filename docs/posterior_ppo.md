@@ -17,8 +17,9 @@ Both objectives default to a clipped per-position PPO term plus categorical
 KL (old to live). The optional categorical entropy bonus defaults to zero.
 The defaults use the
 frozen policy at the accepted training context for both references.
-Continuous posterior PPO can select the old ratio denominator and KL context
-independently and can disable actor clipping. A generation denominator under
+Continuous and diffusion posterior PPO can select the old ratio denominator
+and KL context independently. Continuous posterior PPO also supports disabling
+actor clipping. A generation denominator under
 posterior reassignment defines an empirical surrogate. MH always scores its
 candidate under the frozen policy at the corresponding context.
 Each diffusion variable is scored exactly once at its reveal step.

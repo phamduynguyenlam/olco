@@ -53,15 +53,16 @@ def run_directory_name(config, started_at=None):
                 algorithm = f'olco-diffusion-{mode}-t{config.diffusion_steps}-{tag}'
         if config.policy_arch=='continuous-ar':
             algorithm = algorithm.replace('olco-','olco-pv-',1)
-            refs = (config.resolved_ratio_reference,config.resolved_kl_reference,config.resolved_surrogate_clipping)
-            if refs!=('training','training','on') and config.replay_variant!='replay-only':
-                ratio,kl,clip = refs
-                tag = f'r{ratio[0]}-k{kl[0]}-{"nc" if clip=="off" else "clip"}'
-                algorithm = algorithm.replace('olco-pv-',f'olco-pv-{tag}-',1)
             if config.latent_conditioning=='bilinear':
                 algorithm += f'-bilin-r{config.latent_interaction_rank}'
             if config.hidden!=64:
                 algorithm += f'-h{config.hidden}'
+        refs = (config.resolved_ratio_reference,config.resolved_kl_reference,config.resolved_surrogate_clipping)
+        if refs!=('training','training','on') and config.replay_variant!='replay-only':
+            ratio,kl,clip = refs
+            tag = f'r{ratio[0]}-k{kl[0]}-{"nc" if clip=="off" else "clip"}'
+            prefix = 'olco-pv-' if config.policy_arch=='continuous-ar' else 'olco-'
+            algorithm = algorithm.replace(prefix,f'{prefix}{tag}-',1)
         return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
             config.instance_source,config.instance,config.seed),started_at)
     if config.policy_arch=='masked-diffusion':

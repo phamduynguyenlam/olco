@@ -10,8 +10,8 @@ from .posterior_ppo import mix_categorical_logits
 class MaskedDiffusionPolicy(nn.Module):
     policy_arch = 'masked-diffusion'
 
-    def __init__(self, dimension, alphabet_size=2, steps=16, hidden=64, layers=2,
-                 heads=4, ffn_dim=128, uniform_mix=0., likelihood_chunk_size=128):
+    def __init__(self, dimension, alphabet_size=2, steps=16, hidden=128, layers=3,
+                 heads=4, ffn_dim=256, uniform_mix=0., likelihood_chunk_size=128):
         super().__init__()
         if min(dimension,alphabet_size,steps,hidden,layers,heads,ffn_dim)<1 or hidden%heads:
             raise ValueError('Invalid masked diffusion model dimensions or attention heads')
