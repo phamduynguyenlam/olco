@@ -3,6 +3,7 @@ from dataclasses import dataclass,field
 
 import torch
 from .loss import preference_transfer_loss
+from .elite_replay import sample_preference_winners
 
 from .soft_coupling import sinkhorn
 
@@ -121,18 +122,12 @@ class PreferenceReplay:
 
     @classmethod
     def prepare(cls, solutions, rewards, elites, temperature, generator):
-        fitness = torch.tensor([entry['fitness'] for entry in elites],dtype=torch.double)
-        rewards = rewards.detach().double().cpu()
-        eligible = fitness[None,:]>rewards[:,None]
-        rows = eligible.any(1).nonzero(as_tuple=True)[0]
-        if not rows.numel():
+        sampled = sample_preference_winners(rewards,elites,temperature,generator)
+        if sampled is None:
             return None
-        logits = ((fitness-fitness.max())/temperature).expand(len(rows),-1)
-        probabilities = logits.masked_fill(~eligible[rows],-torch.inf).softmax(1)
-        indices = torch.multinomial(probabilities,1,generator=generator).squeeze(1)
-        winners = torch.stack([elites[index]['solution'] for index in indices.tolist()]).to(solutions.device)
+        rows,winners,fitness,gap = sampled
         device_rows = rows.to(solutions.device)
-        return cls(device_rows,winners,solutions[device_rows],fitness[indices],fitness[indices]-rewards[rows])
+        return cls(device_rows,winners.to(solutions.device),solutions[device_rows],fitness,gap)
 
     def joint_log_probs(self, policy):
         pair = torch.cat((self.winners,self.losers))

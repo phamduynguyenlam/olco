@@ -543,3 +543,32 @@ and schedule. R diagnoses the old policy's contexts on the current population;
 it is not a guarantee about next-population duplication or improved fitness.
 The existing logger does not measure solution duplication; that needs a
 separate diagnostic before making duplicate-rate comparisons.
+## Replay preference transfer on native RL-EDA
+
+The standalone RL-EDA runner enables preference transfer with
+`--replay-coef 0.1`. The default coefficient is zero. Each instance/restart
+has its own historical buffer. It keeps up to 512 distinct endpoints, takes
+the best 64 by raw fitness, and fills the 128-entry elite view by Hamming
+diversity. For each fresh solution, it samples at most one strictly fitter
+historical endpoint from that view using softmax fitness at temperature 200.
+The first population only fills the archive.
+
+RL-EDA keeps its native fresh rank loss, generation denominator and
+generation KL reference. The winner and loser share the loser's current
+training mask, and the frozen old generator scores both under that mask.
+The joint preference loss uses the same log-sigmoid and normalization as
+continuous preference transfer. It shares the fresh backward pass and adds
+zero FEs. The loss and margin in the logs come from the last training forward.
+
+From the repository root in PowerShell:
+
+```powershell
+python scripts/patch_rl_eda_io.py
+Push-Location baseline/RL-EDA/source_code
+python -u main_rl_eda.py QUBO 128 5 --nb_instances_test 1 --nb_restarts 1 --budget 5000 --lambda_ 10 --nb_train 50 --nh 64 --numberHiddenLayersG 1 --beta 1 --grad-clip 10 --device cuda:0 --log-every 1 --train-pairing independent --replay-coef 0.1 --replay-pool-size 512 --replay-capacity 128 --replay-topk 64 --replay-temperature 200 --seed 0
+Pop-Location
+```
+
+For the matched no-replay control, use `--replay-coef 0` with all other flags
+held fixed. The runner uses Adam with learning rate 0.001 and native RL-EDA
+probability floors and fresh loss.

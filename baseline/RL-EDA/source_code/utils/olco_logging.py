@@ -39,6 +39,14 @@ class BaselineLogger:
             if config.get('train_pairing')=='sinkhorn-soft':
                 self.pairing_fields=(*self.pairing_fields,*SOFT_FIELDS,'pairing_live_pairs')
             self.fields = (*self.fields, *self.pairing_fields)
+        self.preference_replay = config.get('replay_coef',0)>0
+        if self.preference_replay:
+            from utils.rl_eda_replay import REPLAY_FIELDS
+            self.fields = (*self.fields,*REPLAY_FIELDS)
+            self.replay_fields = REPLAY_FIELDS
+            config.update(replay_variant='preference-transfer',
+                          replay_assignment='fresh training permutation shared by winner and loser')
+            self.config.update(replay_variant=config['replay_variant'],replay_assignment=config['replay_assignment'])
         self.first_instance = 1 if config["type_problem"] == "QUBO" else 0
         self.count = config["nb_instances_test"] * config["nb_restarts"]
         self.last = None
@@ -51,6 +59,10 @@ class BaselineLogger:
                   "type": config["type_instance"], "seed": config["seed"], "instances": config["nb_instances_test"],
                   "restarts": config["nb_restarts"], "batch_size": config["lambda_"], "nb_train": config["nb_train"],
                   "budget": config["budget"], "device": config["device"],
+                  **({k:config[k] for k in ('replay_coef','replay_pool_size','replay_capacity',
+                                           'replay_topk','replay_temperature','replay_variant')}
+                     if self.preference_replay else {}),
+                  **({'grad_clip':config['grad_clip']} if config.get('grad_clip') else {}),
                   **({'soft_coupling_chunk_size':config.get('soft_coupling_chunk_size',1),
                       'kl_reference':'generation','surrogate':'soft-context-weighted-cross-training'}
                      if config.get('train_pairing')=='sinkhorn-soft' else {}),
@@ -84,6 +96,8 @@ class BaselineLogger:
             row.update({key: pairing[key] for key in self.pairing_fields})
             with (self.out/'pairing.jsonl').open('a', encoding='utf-8') as stream:
                 stream.write(json.dumps({'fe': fe, **pairing}, allow_nan=False)+'\n')
+        if self.preference_replay:
+            row.update({key:update[key] for key in self.replay_fields})
         with (self.out / "metrics.csv").open("a", newline="", encoding="utf-8") as stream:
             csv.DictWriter(stream, self.fields).writerow(row)
         per_run = []

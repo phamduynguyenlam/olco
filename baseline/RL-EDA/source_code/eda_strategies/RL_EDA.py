@@ -90,6 +90,10 @@ class RL_EDA(Abstract_EDA):
 
 
         self.nb_instances = nb_instances
+        # OLCO preference replay v1
+        preference = getattr(self, 'preference_replay', None)
+        if preference is not None:
+            preference.reset(nb_instances)
 
         if(self.typeModel == "Linear"):
             self.generator = RL_EDA_generator((self.nb_instances, self.lambda_, self.N), -1, self.lambda_,cat_sizes= self.dim_variables,  linear=True).to(self.device)
@@ -342,6 +346,10 @@ class RL_EDA(Abstract_EDA):
             orderGenerator_optimizer = torch.optim.Adam(list(self.orderGenerator.parameters()), lr=0.01)
 
 
+        preference = getattr(self, 'preference_replay', None)
+        if preference is not None:
+            preference.select(self, input_pop, sorted)
+        clip = getattr(self, 'grad_clip', 0.)
         # OLCO population pairing v1
         pairing = getattr(self, 'population_pairing', None)
         # OLCO epoch pairing v2
@@ -369,6 +377,8 @@ class RL_EDA(Abstract_EDA):
                 global_loss, d_kl, _ = soft_loss(self, input_pop, proba_action_init,
                     init_distributions, self.weights, matched_masks,
                     getattr(self, 'soft_coupling_chunk_size', 1), backward=True)
+                if clip:
+                    torch.nn.utils.clip_grad_norm_(self.generator.parameters(), clip)
                 sade_optimizer.step()
                 continue
             if matched_masks is not None:
@@ -436,8 +446,21 @@ class RL_EDA(Abstract_EDA):
                                          
             global_loss = torch.mean(weighted_loss)  + self.beta * d_kl
 
-            global_loss.backward()
+            if preference is not None:
+                if epoch==self.nb_train-1:
+                    preference.metrics['fresh_policy_loss'] = global_loss.detach().item()
+                if preference.behavior is not None:
+                    pref_loss, margin = preference.loss(self, dag, generated_probas)
+                    weighted = preference.args.replay_coef*pref_loss
+                    global_loss = global_loss+weighted
+                    if epoch==self.nb_train-1:
+                        preference.metrics.update(replay_preference_margin_after=margin.item(),
+                            replay_preference_loss_after=pref_loss.detach().item(),
+                            replay_loss_weighted=weighted.detach().item())
 
+            global_loss.backward()
+            if clip:
+                torch.nn.utils.clip_grad_norm_(self.generator.parameters(), clip)
             sade_optimizer.step()
             
             
@@ -463,3 +486,5 @@ class RL_EDA(Abstract_EDA):
 
         # OLCO structured logging v1
         self.last_update_metrics = {'policy_loss': global_loss.detach().item(), 'kl': d_kl.detach().item()}
+        if preference is not None:
+            preference.finish(self, input_pop, sorted)

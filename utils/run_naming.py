@@ -121,6 +121,8 @@ def run_directory_name(config, started_at=None):
 
 def rl_eda_algorithm(config):
     """Compact soft label; digest distinguishes iteration/chunk settings on Windows."""
+    if getattr(config,'replay_coef',0)>0:
+        return 'rl-eda-preference-transfer'
     if config.train_pairing!='sinkhorn-soft':
         return 'rl-eda'
     cost={'conditional-kl':'ckl','alignment':'aln','upper-tail-alignment':'tail',

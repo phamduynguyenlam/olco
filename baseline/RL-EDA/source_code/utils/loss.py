@@ -1,0 +1,51 @@
+"""Tensor-only per-bit surrogates and joint preference loss."""
+import torch
+from torch.nn import functional as F
+
+
+def reduce_per_bit_surrogate(live, log_ratio, kl_old, advantages, *, kl_coef,
+                             entropy_coef, clipping, clip_epsilon):
+    """Reduce the surrogate when the observed-action log ratio is cached."""
+    ratio = log_ratio.exp()
+    advantage = advantages.detach()[:,None]
+    weighted = ratio*advantage
+    if clipping:
+        clipped = ratio.clamp(1-clip_epsilon,1+clip_epsilon)
+        weighted = torch.minimum(weighted,clipped*advantage)
+        clip_fraction = (ratio!=clipped).float().mean()
+    else:
+        clip_fraction = ratio.new_zeros((),dtype=torch.float32)
+    actor = -weighted.mean()
+    kl_old = kl_old.detach()
+    kl = (kl_old.exp()*(kl_old-live)).sum(-1).mean()
+    entropy_input = live if entropy_coef else live.detach()
+    entropy = -(entropy_input.exp()*entropy_input).sum(-1).mean()
+    loss = actor+kl_coef*kl
+    if entropy_coef:
+        loss = loss-entropy_coef*entropy
+    return loss, {
+        'ppo_actor_loss':actor.detach(), 'kl':kl.detach(), 'kl_penalty':(kl_coef*kl).detach(),
+        'ppo_entropy':entropy.detach(), 'ppo_clip_fraction':clip_fraction.detach(),
+        'ratio_mean':ratio.detach().mean(), 'ratio_max':ratio.detach().amax(),
+    }
+
+
+def per_bit_surrogate_loss(live_train_log_probs, old_train_log_probs, old_generation_log_probs,
+                           actions, advantages, *, ratio_reference, kl_reference,
+                           kl_coef, entropy_coef, clipping, clip_epsilon):
+    """Compute a categorical surrogate with independently selected old contexts."""
+    old = {'training':old_train_log_probs.detach(),'generation':old_generation_log_probs.detach()}
+    log_ratio = (live_train_log_probs-old[ratio_reference]).gather(-1,actions.long().unsqueeze(-1)).squeeze(-1)
+    return reduce_per_bit_surrogate(live_train_log_probs,log_ratio,old[kl_reference],
+        advantages.to(log_ratio.dtype),kl_coef=kl_coef,entropy_coef=entropy_coef,
+        clipping=clipping,clip_epsilon=clip_epsilon)
+
+
+def preference_transfer_loss(live_winner_joint_log_probs, live_loser_joint_log_probs,
+                             old_winner_joint_log_probs, old_loser_joint_log_probs, *, dimension):
+    """Return the unweighted loss and live-minus-old joint preference margin."""
+    margin = ((live_winner_joint_log_probs-live_loser_joint_log_probs)
+              -(old_winner_joint_log_probs.detach()-old_loser_joint_log_probs.detach()))
+    if not margin.numel():
+        return margin.sum(), {'preference_margin':margin.detach().sum()}
+    return -F.logsigmoid(margin).mean()/dimension, {'preference_margin':margin.detach().mean()}

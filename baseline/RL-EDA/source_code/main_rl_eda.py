@@ -90,7 +90,11 @@ if __name__ == '__main__':
     parser.add_argument('--pairing-bank-filter', choices=['none', 'low-pop-likelihood'], default='none')
     parser.add_argument('--pairing-candidates', type=int, default=None, help='Number of candidate orders (default: lambda_)')
     parser.add_argument('--soft-coupling-chunk-size', type=int, default=1)
+    # OLCO preference replay v1
+    from utils.rl_eda_replay import RLReplay, add_replay_options, validate_replay_options
+    add_replay_options(parser)
     args = parser.parse_args()
+    validate_replay_options(parser, args)
     if args.soft_coupling_chunk_size < 1:
         parser.error('--soft-coupling-chunk-size must be positive')
     # OLCO bank filter v1
@@ -249,6 +253,9 @@ if __name__ == '__main__':
 
     strategy = factory.createStrategyEA(typeStrategy, dim, lambda_, alpha, beta, device,  typeModel, numberHiddenLayersG, nh, isUnivariate, dropoutGen, dropoutTrain, withoutCausalMaskTraining, dim_variables, learnOrder, 1, modeCritic, shareParameters, nb_train, coeff_dropout, mode_gibbs_sampling, nb_sampling_gibbs)
     strategy.soft_coupling_chunk_size = args.soft_coupling_chunk_size
+    strategy.grad_clip = args.grad_clip
+    if args.replay_coef>0:
+        strategy.preference_replay = RLReplay(args)
     from utils.ot_pairing import PopulationPairing
     strategy.population_pairing = PopulationPairing(args.train_pairing, args.seed, args.ot_eps, args.ot_max_iters, args.pairing_refresh, args.pairing_cost, args.pairing_every, args.tail_window, args.tail_quantile, args.tail_temp_floor, args.pairing_bank_filter, args.pairing_candidates)
 

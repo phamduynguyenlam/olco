@@ -149,9 +149,12 @@ def main():
     patch_naming(args.file.resolve().parent)
     if __package__:
         from .patch_rl_eda_pairing import patch_pairing
+        from .patch_rl_eda_replay import patch_replay
     else:
         from patch_rl_eda_pairing import patch_pairing
+        from patch_rl_eda_replay import patch_replay
     patch_pairing(args.file.resolve().parent)
+    patch_replay(args.file.resolve().parent)
 
 
 if __name__ == "__main__":

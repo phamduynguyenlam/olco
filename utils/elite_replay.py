@@ -4,6 +4,21 @@ import math
 import torch
 
 
+def sample_preference_winners(rewards, elites, temperature, generator):
+    """Pick one strictly fitter historical winner for each eligible fresh row."""
+    fitness = torch.tensor([entry['fitness'] for entry in elites],dtype=torch.double)
+    rewards = rewards.detach().double().cpu()
+    eligible = fitness[None,:]>rewards[:,None]
+    rows = eligible.any(1).nonzero(as_tuple=True)[0]
+    if not rows.numel():
+        return None
+    logits = ((fitness-fitness.max())/temperature).expand(len(rows),-1)
+    probabilities = logits.masked_fill(~eligible[rows],-torch.inf).softmax(1)
+    indices = torch.multinomial(probabilities,1,generator=generator).squeeze(1)
+    winners = torch.stack([elites[index]['solution'] for index in indices.tolist()])
+    return rows,winners,fitness[indices],fitness[indices]-rewards[rows]
+
+
 class EliteReplayBuffer:
     def __init__(self, pool_size, capacity, topk):
         if not pool_size>=capacity>=topk>=1:
