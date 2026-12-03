@@ -156,3 +156,85 @@ def test_diffusion_replay_uses_past_elites_and_preserves_fe(tmp_path,monkeypatch
     plain_policy,_ = load_checkpoint(reference/'checkpoint.pt')
     for a,b in zip(zero_policy.parameters(),plain_policy.parameters()):
         torch.testing.assert_close(a,b,rtol=0,atol=0)
+
+    preference_root = tmp_path/'no-preference'
+    zero_preference = train(replace(cfg,out=str(preference_root),replay_coef=0.,replay_variant='preference-transfer'))
+    assert zero_preference['policy_loss']==plain['policy_loss']
+    zero_preference_policy,_ = load_checkpoint(preference_root/'checkpoint.pt')
+    for a,b in zip(zero_preference_policy.parameters(),plain_policy.parameters()):
+        torch.testing.assert_close(a,b,rtol=0,atol=0)
+
+
+def test_diffusion_preference_refreshes_from_fresh_chain_and_round_trips(tmp_path,monkeypatch):
+    import csv
+    from eda_strategies.DiffusionOLCO import DiffusionOLCO
+    from environment.runner import train
+    from utils.checkpoints import load_checkpoint
+    from utils.replay_weighted_likelihood import PreferenceReplay
+
+    cfg = Config(policy_arch='masked-diffusion',objective='diffusion-posterior-ppo-replay',
+        replay_variant='preference-transfer',n=4,hidden=8,layers=1,diffusion_steps=3,
+        ppo_epochs=2,posterior_refresh_every=1,budget=7,batch_size=3,replay_latent_candidates=0,
+        device='cpu',out=str(tmp_path/'preference'))
+    schedules = []
+    selected = []
+    refreshes = []
+    original_prepare = PreferenceReplay.prepare
+    original_refresh = PreferenceReplay.refresh
+    original_rng = DiffusionOLCO._replay_rng
+
+    def advance(chain,steps):
+        chain.context = chain.context%cfg.diffusion_steps+1
+        chain.old_logs = chain.score(chain.context)
+        schedules.append(chain.context.clone())
+        return torch.tensor(len(chain.context)*steps)
+
+    def prepare(cls,endpoint,rewards,elites,temperature,generator):
+        assert max(entry['round_found'] for entry in elites)==len(selected)
+        pref = original_prepare(endpoint,rewards,elites,temperature,generator)
+        selected.append(pref)
+        return pref
+
+    def refresh(pair,behavior,context):
+        torch.testing.assert_close(context,schedules[-1])
+        assert not any(parameter.requires_grad for parameter in behavior.parameters())
+        original_refresh(pair,behavior,context)
+        for cached,endpoint in zip(pair.old_log_probs,(pair.winners,pair.losers)):
+            torch.testing.assert_close(cached,behavior.log_prob(endpoint,context[pair.rows]))
+        refreshes.append((id(pair),pair.latent.clone()))
+
+    def replay_rng(strategy,stream):
+        assert stream==21
+        return original_rng(strategy,stream)
+
+    monkeypatch.setattr(PosteriorChain,'advance',advance)
+    monkeypatch.setattr(PreferenceReplay,'prepare',classmethod(prepare))
+    monkeypatch.setattr(PreferenceReplay,'refresh',refresh)
+    monkeypatch.setattr(DiffusionOLCO,'_replay_rng',replay_rng)
+    summary = train(cfg)
+    assert summary['fe']==summary['objective_evaluations']==7 and summary['generator_updates']==6
+    assert len(selected)==2 and refreshes
+    for pair in selected:
+        if pair is None:
+            continue
+        first,last = [schedule for pair_id,schedule in refreshes if pair_id==id(pair)]
+        assert not torch.equal(first,last)
+    with (tmp_path/'preference'/'metrics.csv').open() as f:
+        first,*later = csv.DictReader(f)
+    assert first['replay_valid_pairs']=='0' and first['replay_enabled']=='False'
+    assert 'replay_latent_ess' not in first and 'replay_nll_after' not in first
+    for row in later:
+        pairs = int(row['replay_valid_pairs'])
+        if pairs:
+            assert float(row['replay_fitness_gap_mean'])>0
+            assert float(row['replay_loss_weighted'])==pytest.approx(cfg.replay_coef*float(row['replay_preference_loss_after']))
+        else:
+            assert float(row['replay_loss_weighted'])==0.
+    _,checkpoint = load_checkpoint(tmp_path/'preference'/'checkpoint.pt')
+    assert checkpoint['resolved_config'].replay_variant=='preference-transfer'
+    assert checkpoint['posterior_population']==3 and checkpoint['replay_buffer']['entries']
+    assert checkpoint['replay_assignment']=='fresh posterior reveal schedule shared by winner and loser'
+    assert checkpoint['replay_likelihood']=='reference-relative joint preference loss per bit'
+    assert checkpoint['ppo_ratio_reference']==checkpoint['ppo_kl_reference']=='training'
+    assert checkpoint['surrogate_clipping']=='on' and checkpoint['ratio_scope']=='per-token'
+    assert checkpoint['kl_direction']=='old||live'

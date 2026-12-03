@@ -70,7 +70,9 @@ def load_checkpoint(path,device='cpu'):
     # Only known retired fields are ignored, only after verifying the architecture.
     # Original continuous training always used rank, even if config said raw.
     objective = saved.get('objective','rl-eda')
-    if objective in ('diffusion-path-ratio','diffusion-weighted-elbo') and 'surrogate_clipping' not in saved:
+    if objective=='diffusion-path-ratio':
+        raise ValueError('diffusion-path-ratio checkpoints require a historical OLCO revision')
+    if objective=='diffusion-weighted-elbo' and 'surrogate_clipping' not in saved:
         saved.pop('kl_reference',None)
     objective_id = payload.get('objective_id')
     if objective_id is not None and objective_id!=OBJECTIVE_IDS.get(objective):

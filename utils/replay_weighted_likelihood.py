@@ -1,4 +1,4 @@
-"""Frozen-context likelihood and preference replay for continuous PPO."""
+"""Frozen-context likelihood and preference replay for posterior PPO."""
 from dataclasses import dataclass,field
 
 import torch
@@ -18,6 +18,12 @@ REPLAY_FIELDS = ('fresh_policy_loss','replay_enabled','replay_pool_size','replay
                  'replay_latent_logp_std','replay_valid_pairs','replay_fitness_gap_mean',
                  'replay_preference_margin_before','replay_preference_margin_after',
                  'replay_preference_loss_after')
+PREFERENCE_REPLAY_FIELDS = tuple(
+    key for key in REPLAY_FIELDS if key not in (
+        'replay_sampling_ess','replay_latent_ess','replay_nll_before','replay_nll_after',
+        'replay_ot_marginal_error','replay_ot_iterations','replay_assignment_entropy','replay_latent_logp_std',
+    )
+)
 
 
 def joint_log_prob_matrix(policy, solutions, bank):

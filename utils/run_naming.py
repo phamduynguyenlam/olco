@@ -49,7 +49,8 @@ def run_directory_name(config, started_at=None):
             tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
             algorithm = f'olco-replay-{config.replay_variant}-d{config.latent_dim}-{tag}'
             if config.policy_arch=='masked-diffusion':
-                algorithm = f'olco-diffusion-replay-t{config.diffusion_steps}-{tag}'
+                mode = 'preference-transfer' if config.replay_variant=='preference-transfer' else 'replay'
+                algorithm = f'olco-diffusion-{mode}-t{config.diffusion_steps}-{tag}'
         if config.policy_arch=='continuous-ar':
             algorithm = algorithm.replace('olco-','olco-pv-',1)
             refs = (config.resolved_ratio_reference,config.resolved_kl_reference,config.resolved_surrogate_clipping)

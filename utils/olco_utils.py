@@ -38,16 +38,22 @@ def replay_metadata(config):
         'both-generation':'stored generation latent paired with each historical endpoint',
         'replay-only':'frozen behavior posterior on a Gaussian bank',
     }[variant]
+    preference = variant=='preference-transfer'
+    likelihood = ('negative logsigmoid of the reference-relative joint preference margin per bit'
+                  if preference else 'mean negative joint log-likelihood per bit')
     if config.policy_arch=='masked-diffusion':
-        assignment = 'frozen behavior posterior on a uniform reveal schedule bank'
+        if preference:
+            assignment = 'fresh posterior reveal schedule shared by winner and loser'
+            likelihood = 'reference-relative joint preference loss per bit'
+        else:
+            assignment = 'frozen behavior posterior on a uniform reveal schedule bank'
     return {
         **{key:getattr(config,key) for key in REPLAY_SETTINGS},
         'replay_ot_tolerance':REPLAY_OT_TOL,
         'replay_target':('strictly fitter historical elite sampled by softmax fitness per fresh endpoint'
-                         if variant=='preference-transfer' else 'past unique elites sampled by softmax fitness'),
+                         if preference else 'past unique elites sampled by softmax fitness'),
         'replay_assignment':assignment,
-        'replay_likelihood':('negative logsigmoid of the reference-relative joint preference margin per bit'
-                             if variant=='preference-transfer' else 'mean negative joint log-likelihood per bit'),
+        'replay_likelihood':likelihood,
     }
 
 
@@ -96,7 +102,6 @@ def policy_metadata(policy,config):
                 'latent_interaction_rank':policy.latent_interaction_rank}),
         }
     if policy.policy_arch=='masked-diffusion':
-        ratio = config.objective=='diffusion-path-ratio'
         counts = policy.parameter_counts()
         return {
             'architecture_id':ARCHITECTURES[policy.policy_arch], 'policy_arch':policy.policy_arch,
@@ -109,15 +114,10 @@ def policy_metadata(policy,config):
             'trajectory_refresh_every':config.trajectory_refresh_every,
             'trajectory_prior':'iid uniform reveal steps in [1,T]',
             'likelihood_scope':'endpoint-and-trajectory',
-            'surrogate':('importance-weighted trajectory reward with reverse KL' if ratio else
-                         'reward-softmax weighted full-path negative log-likelihood'),
-            'effective_reward':'raw',
-            'effective_baseline':'prior-population-mean' if ratio else 'none',
-            **({'ratio_scope':'joint-path','ppo_ratio_reference':'generation-path',
-                'ppo_kl_reference':'training-path','kl_direction':'live||old',
-                'utility_scale':config.utility_scale} if ratio else
-               {'reward_temperature':config.reward_temperature,
-                'terminal_elbo_proposal':'uniform-reveal-prior' if config.resolved_trajectory_training=='cross' else None}),
+            'surrogate':'reward-softmax weighted full-path negative log-likelihood',
+            'effective_reward':'raw','effective_baseline':'none',
+            'reward_temperature':config.reward_temperature,
+            'terminal_elbo_proposal':'uniform-reveal-prior' if config.resolved_trajectory_training=='cross' else None,
         }
     if policy.policy_arch=='continuous-ar' and config.objective=='joint-ratio':
         counts = policy.parameter_counts()

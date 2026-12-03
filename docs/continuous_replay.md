@@ -72,7 +72,8 @@ reveal schedules and freezes the behavior posterior assignment computed from
 the conditional endpoint likelihood. Each optimizer step samples a schedule
 per historical endpoint, adds the mean per-token replay NLL to fresh PPO, and
 uses the same shared gradient clip. Historical endpoints are never evaluated
-again. Only the baseline replay variant is supported for diffusion.
+again. Diffusion also supports `preference-transfer`, which uses the fresh
+loser's posterior reveal schedule for both endpoints and skips the schedule bank.
 
 ## Baseline replay
 

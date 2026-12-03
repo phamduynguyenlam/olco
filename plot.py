@@ -115,7 +115,7 @@ def problem_group(config):
     if config.get('policy_arch')=='masked-diffusion':
         keys = tuple(key for key in keys if key not in ('latent_dim','embedding_dim'))
         keys += ('diffusion_steps','attention_heads','ffn_dim')
-        if config['objective'] in ('diffusion-path-ratio',*DIFFUSION_POSTERIOR_OBJECTIVES):
+        if config['objective'] in DIFFUSION_POSTERIOR_OBJECTIVES or config.get('ratio_scope')=='joint-path':
             keys += ('utility_scale',)
         else:
             keys = tuple(key for key in keys if key!='ppo_kl_coef') + ('reward_temperature',)

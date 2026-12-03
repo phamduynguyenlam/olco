@@ -31,8 +31,7 @@ def config_log_values(config,out):
                     'ppo_clip','ppo_entropy_coef','ppo_uniform_mix','ppo_epochs','lr','grad_clip')
     elif diffusion:
         settings = ('diffusion_steps','hidden','layers','attention_heads','ffn_dim',
-                    'trajectory_training','trajectory_refresh_every','utility_scale'
-                    if config['objective']=='diffusion-path-ratio' else 'reward_temperature','ppo_epochs')
+                    'trajectory_training','trajectory_refresh_every','reward_temperature','ppo_epochs')
     elif joint:
         settings = ('latent_dim','latent_refresh_every','ppo_epochs')
     else:
@@ -40,9 +39,12 @@ def config_log_values(config,out):
     for key in settings:
         if key in config:values[key]=config[key]
     if config.get('objective','').endswith('-posterior-ppo-replay'):
+        diffusion_preference = diffusion and config.get('replay_variant')=='preference-transfer'
         values.update({key:value for key,value in config.items()
-                       if key=='replay_variant' or key.startswith('replay_') and isinstance(value,(int,float))})
-        if diffusion and 'likelihood_chunk_size' in config:
+                       if (key=='replay_variant' or key.startswith('replay_') and isinstance(value,(int,float)))
+                       and (not diffusion_preference or key in ('replay_variant','replay_pool_size',
+                            'replay_capacity','replay_topk','replay_temperature','replay_coef'))})
+        if diffusion and not diffusion_preference and 'likelihood_chunk_size' in config:
             values['likelihood_chunk_size'] = config['likelihood_chunk_size']
     if 'ppo_kl_coef' in config and config.get('objective')!='diffusion-weighted-elbo':
         values['kl_coef']=config['ppo_kl_coef']

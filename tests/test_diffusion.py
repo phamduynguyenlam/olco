@@ -6,8 +6,9 @@ import pytest
 import torch
 
 from main_olco import Config
-from utils.diffusion_estimators import diffusion_target_weights,path_ratio_loss,weighted_path_loss
+from utils.diffusion_estimators import diffusion_target_weights,weighted_path_loss
 from utils.diffusion_policy import MaskedDiffusionPolicy
+from utils.replay_weighted_likelihood import PreferenceReplay
 
 
 def small_policy(alphabet=2):
@@ -38,38 +39,33 @@ def test_joint_normalization_and_rollout_replay(alphabet):
     torch.testing.assert_close(policy.path_token_log_prob(X,tied),expected)
 
 
-def test_cross_path_ratio_value_and_gradient_match_enumerated_joint_objective():
+def test_diffusion_preference_scores_each_endpoint_on_the_same_schedule():
     old = small_policy().requires_grad_(False)
     live = copy.deepcopy(old).requires_grad_(True)
+    loser = torch.tensor([[0,0]])
+    winner = torch.tensor([[1,1]])
+    rng = torch.Generator().manual_seed(14)
+    elites = [{'solution':winner[0],'fitness':2.}]
+    assert PreferenceReplay.prepare(loser,torch.tensor([2.]),elites,10.,rng) is None
+    pair = PreferenceReplay.prepare(loser,torch.tensor([1.]),elites,10.,rng)
+    schedule = torch.tensor([[1,2]])
+    pair.refresh(old,schedule)
+    assert pair.loss(live).item()==pytest.approx(torch.log(torch.tensor(2.)).item()/2)
+
+    schedule = torch.tensor([[2,1]])
+    pair.refresh(old,schedule)
+    for cached,endpoint in zip(pair.old_log_probs,(winner,loser)):
+        torch.testing.assert_close(cached,old.log_prob(endpoint,schedule))
+        assert not cached.requires_grad
     with torch.no_grad():
         live.head.bias.add_(torch.tensor([.1,-.1]))
-    X,R,endpoints,schedules = enumerate_paths(live)
-    states,paths = len(endpoints),len(schedules)
-    old_tokens = old.path_token_log_prob(X,R).reshape(states,paths)
-    live_tokens = live.path_token_log_prob(X,R).reshape(states,paths)
-    reward = endpoints.double() @ torch.tensor([1.,-2.],dtype=torch.double)
-    source = old_tokens.exp()/paths
-    exact = (live_tokens.exp()/paths*(-reward[:,None]+.7*(live_tokens-old_tokens))).sum()
-
-    # Enumerate generation and fresh training schedules under the proposal.
-    utility = reward[:,None,None].expand(-1,paths,paths)
-    gen = old_tokens[:,:,None].expand(-1,-1,paths)
-    train = live_tokens[:,None,:].expand(-1,paths,-1)
-    ref = old_tokens[:,None,:].expand_as(train)
-    proposal = (source[:,:,None]/paths).expand_as(train)
-    # Scale each singleton estimator by its exact proposal probability.
-    actual = sum(prob*path_ratio_loss(cur[None],g[None],t[None],u[None],.7).loss
-                 for prob,cur,g,t,u in zip(proposal.flatten(),train.flatten(),gen.flatten(),
-                                           ref.flatten(),utility.flatten()))
-    torch.testing.assert_close(actual,exact,atol=1e-12,rtol=1e-10)
-    params = tuple(live.parameters())
-    actual_grad = torch.autograd.grad(actual,params,retain_graph=True)
-    for a,b in zip(actual_grad,torch.autograd.grad(exact,params)):
-        torch.testing.assert_close(a,b,atol=1e-12,rtol=1e-9)
-    same = path_ratio_loss(old_tokens.flatten(),old_tokens.flatten(),old_tokens.flatten(),
-                           utility[:,:,0].flatten(),.7)
-    assert same.diagnostics['log_ratio_min']==same.diagnostics['log_ratio_max']==0
-    assert same.diagnostics['ratio_ess']==pytest.approx(states*paths)
+    margin = ((live.log_prob(winner,schedule)-live.log_prob(loser,schedule))
+              -(old.log_prob(winner,schedule)-old.log_prob(loser,schedule)))
+    loss = pair.loss(live)
+    torch.testing.assert_close(loss,torch.nn.functional.softplus(-margin).mean()/2)
+    loss.backward()
+    assert live.head.weight.grad.count_nonzero()
+    assert all(parameter.grad is None for parameter in old.parameters())
 
 
 def test_weighted_path_loss_bounds_terminal_cross_entropy():
@@ -83,30 +79,38 @@ def test_weighted_path_loss_bounds_terminal_cross_entropy():
     assert bound.item()>=terminal_nll.item()-1e-12
 
 
-@pytest.mark.parametrize('objective,mode',[('diffusion-path-ratio','same'),
-    ('diffusion-path-ratio','cross'),('diffusion-weighted-elbo','cross')])
-def test_diffusion_runner_checkpoint_and_compute_counts(tmp_path,objective,mode):
+@pytest.mark.parametrize('mode',['same','cross'])
+def test_diffusion_runner_checkpoint_and_compute_counts(tmp_path,mode):
     import csv
     from environment.runner import train
     from utils.checkpoints import load_checkpoint
 
-    config = Config(policy_arch='masked-diffusion',objective=objective,trajectory_training=mode,
+    config = Config(policy_arch='masked-diffusion',objective='diffusion-weighted-elbo',trajectory_training=mode,
         n=3,hidden=8,layers=1,attention_heads=2,ffn_dim=12,diffusion_steps=3,
         trajectory_refresh_every=2,budget=7,batch_size=3,ppo_epochs=3,device='cpu',out=str(tmp_path/'run'))
     summary = train(config)
     assert summary['fe']==summary['objective_evaluations']==7
     assert summary['generator_updates']==9 and summary['latent_dim'] is None
-    assert summary['generation_denoiser_forwards']==(4 if objective=='diffusion-path-ratio' else 3)
-    assert summary['update_denoiser_forwards']==(6 if objective=='diffusion-path-ratio' and mode=='cross' else 4)
+    assert summary['generation_denoiser_forwards']==3
+    assert summary['update_denoiser_forwards']==4
     assert 1<=summary['training_active_steps']<=3
     policy,payload = load_checkpoint(tmp_path/'run'/'checkpoint.pt')
     assert isinstance(policy,MaskedDiffusionPolicy) and policy.sample(1,False).shape==(1,3)
     assert payload['config']['latent_dim'] is None and payload['trajectory_rng'].numel()>0
     with (tmp_path/'run'/'metrics.csv').open() as stream:
         rows = list(csv.DictReader(stream))
-    if objective=='diffusion-path-ratio':
-        assert [row['utility_history_count'] for row in rows]==['0','3','6']
-        assert all(float(row['utility_scale'])==200. for row in rows)
-        assert float(rows[-1]['ratio_ess'])==1.
-    else:
-        assert 'ratio_ess' not in rows[-1] and float(rows[-1]['target_weight_ess'])==1.
+    assert 'ratio_ess' not in rows[-1] and float(rows[-1]['target_weight_ess'])==1.
+
+
+def test_removed_diffusion_path_ratio_and_replay_variant_validation():
+    from dataclasses import replace
+
+    base = Config(policy_arch='masked-diffusion',objective='diffusion-posterior-ppo-replay',
+                  replay_variant='preference-transfer')
+    base.validate()
+    with pytest.raises(ValueError,match='was removed'):
+        replace(base,objective='diffusion-path-ratio').validate()
+    with pytest.raises(ValueError,match='replay objective'):
+        replace(base,objective='diffusion-posterior-ppo').validate()
+    with pytest.raises(ValueError,match='Diffusion replay supports'):
+        replace(base,replay_variant='balanced').validate()

@@ -6,7 +6,6 @@ import math
 OBJECTIVE_IDS = {
     'rl-eda': 'rl-eda-per-bit-v1',
     'joint-ratio': 'joint-ratio-reverse-kl-v1',
-    'diffusion-path-ratio': 'diffusion-path-ratio-v1',
     'diffusion-weighted-elbo': 'diffusion-weighted-elbo-v1',
     'continuous-posterior-ppo': 'continuous-posterior-ppo-v1',
     'continuous-posterior-ppo-replay': 'continuous-posterior-ppo-replay-v1',
@@ -16,7 +15,7 @@ OBJECTIVE_IDS = {
 CONTINUOUS_POSTERIOR_OBJECTIVES = ('continuous-posterior-ppo','continuous-posterior-ppo-replay')
 DIFFUSION_POSTERIOR_OBJECTIVES = ('diffusion-posterior-ppo','diffusion-posterior-ppo-replay')
 POSTERIOR_OBJECTIVES = (*CONTINUOUS_POSTERIOR_OBJECTIVES,*DIFFUSION_POSTERIOR_OBJECTIVES)
-DIFFUSION_OBJECTIVES = ('diffusion-path-ratio','diffusion-weighted-elbo',*DIFFUSION_POSTERIOR_OBJECTIVES)
+DIFFUSION_OBJECTIVES = ('diffusion-weighted-elbo',*DIFFUSION_POSTERIOR_OBJECTIVES)
 REPLAY_OBJECTIVES = ('continuous-posterior-ppo-replay','diffusion-posterior-ppo-replay')
 
 
@@ -96,6 +95,8 @@ class Config:
     threads: int = 1
 
     def validate(self):
+        if self.objective=='diffusion-path-ratio':
+            raise ValueError('diffusion-path-ratio was removed; choose a diffusion posterior PPO or weighted ELBO objective')
         choices = {'problem':('qubo','nk'),
             'instance_source':('generated','file','rl-eda'),
             'policy_arch':('continuous-ar','masked-diffusion'),
@@ -146,12 +147,14 @@ class Config:
                 raise ValueError('Posterior refresh interval, MH steps and reveal block must be positive')
             if not 0<self.posterior_pcn_beta<=1:
                 raise ValueError('posterior-pcn-beta must be in (0,1]')
-        if self.objective!='continuous-posterior-ppo-replay' and self.replay_variant!='baseline':
-            raise ValueError('Replay variants require --objective continuous-posterior-ppo-replay')
+        if not self.uses_replay and self.replay_variant!='baseline':
+            raise ValueError('Non-baseline replay variants require a posterior PPO replay objective')
+        if self.objective=='diffusion-posterior-ppo-replay' and self.replay_variant not in ('baseline','preference-transfer'):
+            raise ValueError('Diffusion replay supports baseline and preference-transfer')
         if self.uses_replay:
             if not self.replay_pool_size>=self.replay_capacity>=self.replay_topk>=1:
                 raise ValueError('Replay requires pool size >= capacity >= topk >= 1')
-            if self.replay_batch_size<1 or self.replay_latent_candidates<1:
+            if self.replay_variant!='preference-transfer' and min(self.replay_batch_size,self.replay_latent_candidates)<1:
                 raise ValueError('Replay batch size and latent candidates must be positive')
             if not math.isfinite(self.replay_temperature) or self.replay_temperature<=0:
                 raise ValueError('Replay temperature must be finite and positive')
@@ -306,7 +309,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'ffn_dim': 'Masked diffusion Transformer feedforward width',
  'trajectory_training': 'Diffusion schedule: same, cross (independent), posterior (MH), or auto by objective',
  'trajectory_refresh_every': 'Adam epochs between cross-trajectory schedule draws',
- 'utility_scale': 'Fixed fitness scale for posterior PPO or diffusion-path-ratio',
+ 'utility_scale': 'Fixed scale for raw-fitness posterior PPO advantages',
  'ppo_clip': 'Per-position PPO ratio clip radius for posterior objectives',
  'ppo_entropy_coef': 'Categorical entropy bonus coefficient for posterior PPO',
  'ppo_uniform_mix': 'Uniform probability mass mixed into every conditional in posterior PPO',
@@ -321,7 +324,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'replay_latent_candidates': 'Gaussian candidates for the frozen replay latent assignment',
  'replay_temperature': 'Softmax fitness temperature for sampling historical endpoints',
  'replay_coef': 'Coefficient of the auxiliary weighted likelihood loss; zero bypasses replay',
- 'replay_variant': 'Continuous replay mode: baseline, latent-off, balanced, preference-transfer, fresh-generation, replay-generation, both-generation, or replay-only',
+ 'replay_variant': 'Replay mode: baseline or preference-transfer for either replay objective; continuous also supports latent-off, balanced, fresh-generation, replay-generation, both-generation, and replay-only',
  'replay_ot_eps': 'Balanced replay Sinkhorn epsilon on full-solution NLL',
  'replay_ot_iters': 'Maximum Sinkhorn iterations for balanced replay',
  'reward_temperature': 'Raw fitness softmax temperature for diffusion-weighted-elbo',
