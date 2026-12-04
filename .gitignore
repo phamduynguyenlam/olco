@@ -7,3 +7,4 @@ dist/
 .venv/
 venv/
 figures/
+/runs/olco-pv-fg-replay-preference-transfer-d16-689572_nk256-k4-rleda-i1-s0_20261204-014548-364393/checkpoint.pt
