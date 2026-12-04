@@ -1,0 +1,122 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 10000
+unique_solutions: 3274
+duplicates: 6726
+duplicate_rate: 0.6726
+policy_arch: "continuous-ar"
+step: 1000
+best: 914.0
+mean_reward: 908.6000366210938
+policy_loss: 0.025431366349948803
+ppo_actor_loss: -0.0010223679710179567
+kl: 0.002382130129262805
+kl_penalty: 0.002382130129262805
+ppo_entropy: 0.03907430171966553
+ppo_clip_fraction: 0.012500000186264515
+ratio_mean: 0.9974714517593384
+ratio_max: 1.8836733102798462
+grad_norm: 0.023424989469431175
+advantage_mean: 0.0
+advantage_std: 0.6382846832275391
+posterior_mh_acceptance: null
+posterior_proposals: 0
+posterior_refreshes: 0
+fresh_policy_loss: 0.0013597621582448483
+replay_enabled: true
+replay_pool_size: 512
+replay_buffer_size: 128
+replay_batch_size: 14
+replay_fitness_mean: null
+replay_fitness_best: null
+replay_sampling_ess: null
+replay_latent_ess: null
+replay_nll_before: 0.06378664009272532
+replay_nll_after: 0.024071604191703955
+replay_loss_weighted: 0.024071604191703955
+replay_seconds: 0.04236839999794029
+replay_ot_marginal_error: null
+replay_ot_iterations: null
+replay_assignment_entropy: null
+replay_latent_logp_std: null
+replay_valid_pairs: null
+replay_fitness_gap_mean: null
+replay_preference_margin_before: null
+replay_preference_margin_after: null
+replay_preference_loss_after: null
+transfer_valid_anchors: 7
+transfer_teacher_samples: 14
+transfer_teacher_ess: 44.7071114028964
+transfer_teacher_entropy: 3.2682887413961175
+transfer_fitness_gap_mean: 3.8372394216127725
+transfer_nll_before: 0.06378664009272532
+transfer_nll_after: 0.024071604191703955
+transfer_actor_grad_norm: null
+transfer_grad_norm: null
+transfer_grad_cosine: null
+transfer_effective_coef: 1.0
+transfer_initial_weighted_grad_ratio: null
+transfer_loss_weighted: 0.024071604191703955
+transfer_balance_seconds: 0.0
+transfer_balance_status: "fixed"
+generator_updates: 50000
+population_unique_fraction: 0.8
+posterior_latent_l2: 0.0
+latent_context_sensitivity: 0.0
+elapsed: 883.9252006000024
+architecture_id: "continuous-ar-v1"
+objective_id: "continuous-posterior-ppo-replay-v1"
+optimizer: "adam"
+parameter_counts:
+  backbone: 3836160
+  latent: 2048
+  total: 3838208
+parameter_count: 3838208
+latent_dim: 16
+alphabet_size: 2
+effective_reward: "rank"
+effective_baseline: "none"
+utility_scale: 200.0
+surrogate: "clipped local categorical surrogate plus conditional-transfer replay"
+surrogate_clipping: "on"
+fresh_training_context: "generation"
+ratio_scope: "per-bit"
+kl_direction: "old||live"
+ppo_ratio_reference: "training"
+ppo_kl_reference: "training"
+ppo_clip: 0.2
+ppo_kl_coef: 1.0
+ppo_entropy_coef: 0.0
+ppo_uniform_mix: 0.005
+probability_convention: "softmax plus uniform mixture"
+posterior_refresh_every: 5
+posterior_mh_steps: 4
+replay_variant: "conditional-transfer"
+replay_assignment: "teacher endpoints use the training latent of their fresh anchor"
+teacher_prior: "empirical-softmax-elite-view"
+teacher_condition: "strict-fitness-improvement"
+transfer_projection: "forward-kl"
+transfer_loss: "per-variable-weighted-nll"
+replay_coef_role: "fixed-coefficient"
+order: "fixed-natural"
+latent_prior: "N(0,I)"
+posterior_proposal: "none"
+effective_cross_training: "none"
+posterior_pcn_beta: 0.3
+cross_training: "posterior"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "per-variable-prefix-mlp+variable-linear-latent"
+latent_conditioning: "linear"
+latent_interaction_rank: 4
+started_at: "2026-12-05T03:12:31.524945+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+out: "runs\\olco-pv-fg-replay-conditional-transfer-d1-87375f_qubo128-t5-puboi-i1-s0_20261205-031231-524945"
+best_solution: [0, 1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0]
+best_by_fe:
+  1000: 760.0
+  2000: 812.0
+  5000: 904.0
+  10000: 914.0
+native_objective_score: 914.0
+instance_id: "puboi_evo_n_128_t_5_i_1"

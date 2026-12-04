@@ -88,6 +88,8 @@ def method(config):
                 label += f"/rank={config.get('latent_interaction_rank',4)}"
         if variant=='balanced':
             label += f"/eps={config['replay_ot_eps']:g}/iters={config['replay_ot_iters']}"
+        if variant in ('preference-transfer','conditional-transfer'):
+            label += f"/fresh-ppo-coef={config.get('fresh_ppo_coef',1.):g}"
         if variant=='conditional-transfer':
             label += (f"/weight={config['transfer_weight']}/target={config['transfer_grad_ratio']:g}"
                       f"/delta={config['transfer_delta']:g}/samples={config['transfer_samples']}")

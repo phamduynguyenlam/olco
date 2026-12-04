@@ -67,6 +67,8 @@ def run_directory_name(config, started_at=None):
                 algorithm = f'olco-diffusion-{mode}-t{config.diffusion_steps}-{tag}'
         if config.policy_arch=='continuous-ar':
             algorithm = algorithm.replace('olco-','olco-pv-',1)
+            if config.fresh_ppo_coef!=1:
+                algorithm = algorithm.replace('olco-pv-',f'olco-pv-ppo{config.fresh_ppo_coef:g}-',1)
             if config.fresh_latent!='auto':
                 tag = 'fg' if config.fresh_generation_latent else 'fmh'
                 algorithm = algorithm.replace('olco-pv-',f'olco-pv-{tag}-',1)

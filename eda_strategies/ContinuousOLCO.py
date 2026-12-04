@@ -301,7 +301,7 @@ class ContinuousOLCO(Abstract_EDA):
             seconds += replay_clock()-start
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         self.latent_records = []
-        if replay_only:
+        if replay_only or (config.fresh_ppo_coef==0 and auxiliary is None and transfer is None):
             steps,metrics = self._train_replay_only(auxiliary)
         else:
             steps = config.ppo_epochs
@@ -309,6 +309,7 @@ class ContinuousOLCO(Abstract_EDA):
                 lambda latent:self.policy.action_logits(X,latent).log_softmax(-1),config,
                 auxiliary_loss_fn=auxiliary,
                 auxiliary_controller=transfer,
+                fresh_coef=config.fresh_ppo_coef,
                 old_generation_log_probs=old_logs.detach().clone(),
                 advance_posterior=not (config.latent_off or config.fresh_generation_latent))
         if config.uses_replay:
@@ -327,9 +328,10 @@ class ContinuousOLCO(Abstract_EDA):
                         replay_loss_weighted=transfer_metrics['transfer_loss_weighted'])
                 buffer.add(X,rewards,generation_latent,self.population)
                 seconds += replay_clock()-start
-            replay_metrics['fresh_policy_loss'] = None if replay_only else metrics['policy_loss']
+            fresh_enabled = not replay_only and config.fresh_ppo_coef>0
+            replay_metrics['fresh_policy_loss'] = metrics['policy_loss'] if fresh_enabled else None
             replay_metrics['replay_seconds'] = seconds
-            metrics['policy_loss'] += replay_metrics['replay_loss_weighted']
+            metrics['policy_loss'] = config.fresh_ppo_coef*metrics['policy_loss']+replay_metrics['replay_loss_weighted']
             metrics.update(replay_metrics)
         if conditional:
             metrics.update(transfer_metrics)

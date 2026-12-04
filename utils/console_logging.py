@@ -46,6 +46,8 @@ def config_log_values(config,out):
     for key in settings:
         if key in config:values[key]=config[key]
     if config.get('objective','').endswith('-posterior-ppo-replay'):
+        if config.get('replay_variant') in ('preference-transfer','conditional-transfer') and 'fresh_ppo_coef' in config:
+            values['fresh_ppo_coef'] = config['fresh_ppo_coef']
         diffusion_preference = diffusion and config.get('replay_variant')=='preference-transfer'
         conditional = config.get('replay_variant')=='conditional-transfer'
         replay_settings = ('replay_variant','replay_pool_size','replay_capacity','replay_topk',

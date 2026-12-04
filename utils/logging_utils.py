@@ -1,6 +1,6 @@
 """Logging, reproducibility, timing, checkpoints, and query-budget accounting."""
 import random
-from time import perf_counter
+from time import perf_counter, sleep
 import numpy as np
 import csv
 import json
@@ -62,7 +62,17 @@ def line(prefix, values, path=None):
 def save_checkpoint(path, payload):
     temporary = Path(path).with_suffix(".tmp")
     torch.save(payload, temporary)
-    temporary.replace(path)
+    # Windows can briefly deny replacement while a reader holds either file.
+    # Retry only the rename so the completed temporary checkpoint is preserved.
+    delays = (0.1, 0.2, 0.4, 0.8, 1.0, 1.0, 1.0)
+    for attempt in range(len(delays) + 1):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33) or attempt == len(delays):
+                raise
+            sleep(delays[attempt])
 
 
 def load_checkpoint_data(path, device="cpu"):

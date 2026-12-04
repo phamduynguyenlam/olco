@@ -63,6 +63,8 @@ def replay_metadata(config):
             likelihood = 'reference-relative joint preference loss per bit'
         else:
             assignment = 'frozen behavior posterior on a uniform reveal schedule bank'
+    elif preference and config.fresh_generation_latent:
+        assignment = 'fresh generation latent shared by historical winner and fresh loser'
     return {
         **{key:getattr(config,key) for key in REPLAY_SETTINGS},
         'replay_ot_tolerance':REPLAY_OT_TOL,
@@ -99,13 +101,18 @@ def policy_metadata(policy,config):
     if config.uses_posterior_ppo:
         diffusion = policy.policy_arch=='masked-diffusion'
         replay_only = config.replay_variant=='replay-only'
+        fresh_enabled = not replay_only and config.fresh_ppo_coef>0
         has_mh = not (replay_only or config.latent_off or config.fresh_generation_latent)
         context = ('none' if replay_only else 'zero' if config.latent_off else
                    'generation' if config.fresh_generation_latent else 'posterior')
-        clipping = 'off' if replay_only else config.resolved_surrogate_clipping
-        surrogate = ('fitness-weighted historical likelihood replay only' if replay_only
-                     else f'{"clipped" if clipping=="on" else "unclipped"} local categorical surrogate')
-        if config.uses_replay and not replay_only:
+        clipping = config.resolved_surrogate_clipping if fresh_enabled else 'off'
+        if replay_only:
+            surrogate = 'fitness-weighted historical likelihood replay only'
+        elif not fresh_enabled:
+            surrogate = f'{config.replay_variant} replay only'
+        else:
+            surrogate = f'{"clipped" if clipping=="on" else "unclipped"} local categorical surrogate'
+        if config.uses_replay and fresh_enabled:
             surrogate += f' plus {config.replay_variant} replay'
         counts = policy.parameter_counts()
         return {
@@ -117,10 +124,10 @@ def policy_metadata(policy,config):
             'effective_baseline':'none' if replay_only or config.resolved_reward=='rank' else 'leave-one-out',
             'utility_scale':config.utility_scale,
             'surrogate':surrogate,'surrogate_clipping':clipping,'fresh_training_context':context,
-            'ratio_scope':'none' if replay_only else 'per-token' if diffusion else 'per-bit',
-            'kl_direction':'none' if replay_only else 'old||live',
-            'ppo_ratio_reference':'none' if replay_only else config.resolved_ratio_reference,
-            'ppo_kl_reference':'none' if replay_only else config.resolved_kl_reference,
+            'ratio_scope':('per-token' if diffusion else 'per-bit') if fresh_enabled else 'none',
+            'kl_direction':'old||live' if fresh_enabled else 'none',
+            'ppo_ratio_reference':config.resolved_ratio_reference if fresh_enabled else 'none',
+            'ppo_kl_reference':config.resolved_kl_reference if fresh_enabled else 'none',
             'ppo_clip':config.ppo_clip, 'ppo_kl_coef':config.ppo_kl_coef,
             'ppo_entropy_coef':config.ppo_entropy_coef, 'ppo_uniform_mix':policy.uniform_mix,
             'probability_convention':'softmax plus uniform mixture',

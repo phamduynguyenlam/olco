@@ -90,11 +90,17 @@ class PosteriorChain:
 
 def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score, config,
                         auxiliary_loss_fn=None, *, advance_posterior=True, old_generation_log_probs=None,
-                        auxiliary_controller=None):
+                        auxiliary_controller=None, fresh_coef=1.):
     """Run one population with persistent MH state and frozen rewards."""
     if auxiliary_loss_fn is not None and auxiliary_controller is not None:
         raise ValueError('Choose one PPO auxiliary mechanism')
-    if config.resolved_reward=='rank':
+    if fresh_coef==0:
+        if auxiliary_loss_fn is None and auxiliary_controller is None:
+            raise ValueError('Disabling fresh PPO requires an auxiliary loss')
+        if auxiliary_controller is not None and config.transfer_weight!='fixed':
+            raise ValueError('Disabling fresh PPO requires a fixed auxiliary coefficient')
+        advantage = None
+    elif config.resolved_reward=='rank':
         advantage = RewardProcessor(reward='rank').advantages(rewards)
     else:
         advantage = leave_one_out_advantage(rewards,config.utility_scale)
@@ -120,27 +126,36 @@ def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score,
             if auxiliary_controller is not None:
                 auxiliary_controller.refresh_context(chain.context)
         optimizer.zero_grad(set_to_none=True)
-        needs_balance = auxiliary_controller is not None and epoch==0 and config.transfer_weight=='grad'
-        loss,_,*actor = fresh_loss(return_actor=needs_balance)
-        if auxiliary_loss_fn is not None:
-            loss = loss+auxiliary_loss_fn(epoch)
-        elif auxiliary_controller is not None:
-            transfer = auxiliary_controller.loss(policy)
-            if needs_balance:
-                auxiliary_controller.balance(actor[0],transfer,policy)
-            loss = loss+auxiliary_controller.coefficient*transfer
+        if advantage is None:
+            loss = (auxiliary_loss_fn(epoch) if auxiliary_controller is None
+                    else auxiliary_controller.coefficient*auxiliary_controller.loss(policy))
+        else:
+            needs_balance = auxiliary_controller is not None and epoch==0 and config.transfer_weight=='grad'
+            loss,_,*actor = fresh_loss(return_actor=needs_balance)
+            if fresh_coef!=1:
+                loss = fresh_coef*loss
+            if auxiliary_loss_fn is not None:
+                loss = loss+auxiliary_loss_fn(epoch)
+            elif auxiliary_controller is not None:
+                transfer = auxiliary_controller.loss(policy)
+                if needs_balance:
+                    auxiliary_controller.balance(actor[0],transfer,policy)
+                loss = loss+auxiliary_controller.coefficient*transfer
         if not torch.isfinite(loss):
             raise FloatingPointError('Nonfinite posterior PPO loss')
         loss.backward()
         norm = clip_joint_grad_norm(policy.parameters(),config.grad_clip)
         optimizer.step()
-    with torch.no_grad():
-        loss,diagnostics = fresh_loss()
+    fresh_metrics = {}
+    if advantage is not None:
+        with torch.no_grad():
+            loss,diagnostics = fresh_loss()
+        fresh_metrics = {'policy_loss':loss.item(),**{key:value.item() for key,value in diagnostics.items()},
+                         'advantage_mean':advantage.mean().item(),
+                         'advantage_std':advantage.std(unbiased=False).item()}
     proposals = refreshes*config.posterior_mh_steps*len(endpoint)
     return {
-        'policy_loss':loss.item(), **{key:value.item() for key,value in diagnostics.items()},
-        'grad_norm':norm.item(), 'advantage_mean':advantage.mean().item(),
-        'advantage_std':advantage.std(unbiased=False).item(),
+        'policy_loss':0., **fresh_metrics, 'grad_norm':norm.item(),
         'posterior_mh_acceptance':accepted.item()/proposals if proposals else None,
         'posterior_proposals':proposals,
         'posterior_refreshes':refreshes,

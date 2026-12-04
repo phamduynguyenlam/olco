@@ -27,6 +27,45 @@ def seeded(seed=7):
     return torch.Generator().manual_seed(seed)
 
 
+@pytest.mark.parametrize('context', ['generation','posterior'])
+def test_preference_only_skips_ppo_and_updates_only_with_valid_pairs(monkeypatch,context):
+    import utils.posterior_ppo
+
+    def unexpected(*args,**kwargs):
+        pytest.fail('Preference-only run evaluated the fresh PPO surrogate')
+
+    monkeypatch.setattr(utils.posterior_ppo,'per_bit_surrogate_loss',unexpected)
+    cfg = config(replay_variant='preference-transfer',fresh_ppo_coef=0.,replay_coef=1.,
+                 fresh_latent=context,ppo_epochs=2,batch_size=4,posterior_mh_steps=1,
+                 posterior_refresh_every=1)
+    strategy = ContinuousOLCO(cfg,2,'cpu')
+    initial = {key:value.clone() for key,value in strategy.policy.state_dict().items()}
+    X = strategy.sample_solutions()
+    empty = strategy.updateDistribution(X,torch.full((4,),10.))
+    assert empty['generator_updates']==0 and empty['fresh_policy_loss'] is None
+    assert empty['policy_loss']==0 and len(strategy.replay_buffer)>0
+    assert not strategy.optimizer.state
+    for key,value in strategy.policy.state_dict().items():
+        torch.testing.assert_close(value,initial[key],rtol=0,atol=0)
+    X = strategy.sample_solutions()
+    result = strategy.updateDistribution(X,torch.zeros(4))
+    assert result['replay_valid_pairs']==4 and result['generator_updates']==2
+    assert result['posterior_proposals']==(8 if context=='posterior' else 0)
+    assert result['fresh_policy_loss'] is None and 'ppo_actor_loss' not in result
+    assert result['policy_loss']==result['replay_loss_weighted']==result['replay_preference_loss_after']
+    assert any(not torch.equal(value,initial[key]) for key,value in strategy.policy.state_dict().items())
+    X = strategy.sample_solutions()
+    no_winners = strategy.updateDistribution(X,torch.full((4,),20.))
+    assert no_winners['replay_valid_pairs']==0 and no_winners['generator_updates']==2
+
+
+def test_preference_only_requires_preference_replay_and_positive_replay_coef():
+    with pytest.raises(ValueError,match='continuous preference-transfer'):
+        config(replay_variant='baseline',fresh_ppo_coef=0.)
+    with pytest.raises(ValueError,match='positive replay-coef'):
+        config(replay_variant='preference-transfer',fresh_ppo_coef=0.,replay_coef=0.)
+
+
 def test_balanced_rectangular_assignment_has_uniform_marginals_and_uses_joint_cost():
     cfg = config(replay_variant='balanced')
     policy = make_policy(cfg,2).double()

@@ -51,6 +51,12 @@ skip fresh MH. Fresh PPO uses the endpoint's generation latent, and the
 preference term scores both the historical winner and the fresh loser at
 that same latent. `--fresh-latent auto` preserves the variant's usual behavior.
 
+Use `--fresh-ppo-coef 0 --replay-coef 1` with continuous
+`preference-transfer` to train on the preference loss alone. Fresh rollouts
+still use the oracle and enter the archive after the update. A population
+with no eligible preference pairs uses its FE budget and skips Adam updates.
+The default PPO coefficient is 1.
+
 ## Prefix-dependent continuous latent conditioning
 
 The default `--latent-conditioning linear` adds a variable-specific latent
@@ -93,6 +99,11 @@ coefficient directly. Zero bypasses replay in either case. Inspect
 `transfer_effective_coef` and `transfer_balance_status` for the coefficient
 used that population and how it was chosen. Compare `elapsed` for total
 runtime, including all training forwards and backwards.
+
+Use `--fresh-ppo-coef 0 --transfer-weight fixed --replay-coef 1` to train only
+on conditional teacher NLL. Fresh populations still provide the anchors and
+enter the archive after the update. Without an eligible anchor, the
+population consumes FE and skips Adam updates.
 
 ## Masked diffusion replay
 

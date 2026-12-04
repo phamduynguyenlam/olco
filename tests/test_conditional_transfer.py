@@ -43,6 +43,37 @@ def test_validation(changes):
         config(**changes)
 
 
+def test_conditional_only_requires_fixed_weight():
+    with pytest.raises(ValueError,match='requires --transfer-weight fixed'):
+        config(fresh_ppo_coef=0.)
+
+
+@pytest.mark.parametrize('samples', [0,2])
+def test_conditional_only_trains_with_eligible_teacher(monkeypatch,samples):
+    import utils.posterior_ppo
+
+    def unexpected(*args,**kwargs):
+        pytest.fail('Conditional-only update computed fresh PPO or gradient calibration')
+
+    monkeypatch.setattr(utils.posterior_ppo,'per_bit_surrogate_loss',unexpected)
+    monkeypatch.setattr(ConditionalTransferContext,'balance',unexpected)
+    cfg = config(fresh_ppo_coef=0.,transfer_weight='fixed',replay_coef=1.,
+                 transfer_samples=samples,fresh_latent='generation',batch_size=4)
+    strategy = ContinuousOLCO(cfg,2,'cpu')
+    first = strategy.updateDistribution(strategy.sample_solutions(),torch.full((4,),10.))
+    assert first['generator_updates']==0 and first['transfer_balance_status']=='empty_archive'
+    assert not strategy.optimizer.state
+    second = strategy.updateDistribution(strategy.sample_solutions(),torch.zeros(4))
+    assert second['generator_updates']==cfg.ppo_epochs and second['transfer_valid_anchors']==4
+    assert second['transfer_effective_coef']==1. and second['transfer_balance_status']=='fixed'
+    assert second['policy_loss']==second['transfer_nll_after']==second['transfer_loss_weighted']
+    assert second['fresh_policy_loss'] is None and 'ppo_actor_loss' not in second
+    assert second['posterior_proposals']==0 and strategy.optimizer.state
+    third = strategy.updateDistribution(strategy.sample_solutions(),torch.full((4,),20.))
+    assert third['generator_updates']==cfg.ppo_epochs and third['transfer_balance_status']=='no_eligible_anchors'
+    assert third['policy_loss']==0.
+
+
 def test_weights_eligibility_ties_and_empty_teacher():
     cfg = config(transfer_samples=0,transfer_delta=1.,replay_batch_size=0,replay_latent_candidates=0)
     teacher = prepare(cfg)

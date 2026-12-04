@@ -34,6 +34,7 @@ class Config:
     objective: str = "rl-eda"
     cross_training: str = "auto"
     fresh_latent: str = "auto"
+    fresh_ppo_coef: float = 1.
     latent_dim: int = 16
     latent_conditioning: str = 'linear'
     latent_interaction_rank: int = 4
@@ -170,7 +171,14 @@ class Config:
             raise ValueError('Posterior latent training requires a continuous posterior PPO objective and vice versa')
         if self.fresh_latent!='auto' and (self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES
                                          or self.replay_variant in ('latent-off','replay-only')):
-            raise ValueError('fresh-latent requires a continuous posterior PPO fresh loss with active latents')
+            raise ValueError('fresh-latent requires a continuous posterior PPO objective with active latents')
+        if not math.isfinite(self.fresh_ppo_coef) or self.fresh_ppo_coef<0:
+            raise ValueError('fresh-ppo-coef must be finite and nonnegative')
+        if self.fresh_ppo_coef!=1 and (self.objective!='continuous-posterior-ppo-replay'
+                                     or self.replay_variant not in ('preference-transfer','conditional-transfer')):
+            raise ValueError('Changing fresh-ppo-coef requires continuous preference-transfer or conditional-transfer replay')
+        if self.fresh_ppo_coef==0 and self.replay_coef==0:
+            raise ValueError('Disabling fresh PPO requires a positive replay-coef')
         if (self.resolved_trajectory_training=='posterior')!=(self.objective in DIFFUSION_POSTERIOR_OBJECTIVES):
             raise ValueError('Posterior trajectory training requires a diffusion posterior PPO objective and vice versa')
         if not self.uses_categorical_ppo:
@@ -206,6 +214,8 @@ class Config:
                 raise ValueError('conditional-transfer requires continuous-posterior-ppo-replay')
             if self.transfer_weight not in ('grad','fixed'):
                 raise ValueError('transfer-weight must be grad or fixed')
+            if self.fresh_ppo_coef!=1 and self.transfer_weight!='fixed':
+                raise ValueError('Changing fresh-ppo-coef for conditional-transfer requires --transfer-weight fixed')
             if not 0<self.transfer_grad_ratio<1:
                 raise ValueError('transfer-grad-ratio must be finite and in (0,1)')
             if (not math.isfinite(self.transfer_delta) or self.transfer_delta<0
@@ -451,6 +461,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'epistasis': 'NK epistasis K; RL-EDA QUBO type t',
  'cross_training': 'auto: none for rl-eda, prior for joint-ratio; prior draws Gaussian training latents',
  'fresh_latent': 'Continuous posterior PPO fresh context: posterior MH or generation; auto preserves the replay variant default',
+ 'fresh_ppo_coef': 'Full fresh PPO weight for continuous preference-transfer or fixed conditional-transfer; zero uses only the selected replay loss',
  'lookahead_steps': 'Virtual full-policy Adam horizon H; does not count as real generator updates',
  'lookahead_selector': 'nonlinear proxy or linear control; same proposals/virtual Adam updates/gates',
  'layers': 'Hidden/encoder layers (continuous AR: 2; masked diffusion: 3)',

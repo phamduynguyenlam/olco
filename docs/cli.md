@@ -30,6 +30,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --permutation-mode fixed/independent | Natural order (default), or fresh uniform generation/training permutations; independent requires prior/random and refreshes training orders every epoch |
 | --cross-training auto/none/prior/low-pop-likelihood/posterior | Auto resolves to none for rl-eda, prior for joint-ratio and posterior for continuous-posterior-ppo |
 | --fresh-latent auto/posterior/generation | Continuous posterior PPO fresh context. `generation` skips fresh MH and keeps the selected replay loss. Auto preserves the legacy replay variant's behavior |
+| --fresh-ppo-coef | Weight of fresh PPO for continuous preference-transfer or fixed conditional-transfer. Zero trains only when the selected replay loss has valid targets |
 | --prior-mode off/empirical/learned | With `--policy-arch ar --objective prior-ppo --latent-dim 0`, use fresh PPO alone, add elite NLL, or distill an online AR prior |
 | --prior-coef; --prior-warmup-fe; --prior-capacity | Auxiliary loss weight, evaluated-solution threshold, and maximum unique elites |
 | --prior-every; --prior-steps; --prior-batch-size; --prior-samples; --prior-lr | Prior activation and learned-fit interval, fit update count, fit minibatch size, frozen auxiliary panel size, and prior learning rate |
