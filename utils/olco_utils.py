@@ -34,6 +34,16 @@ def make_policy(config,alphabet_size,device='cpu'):
 
 def replay_metadata(config):
     variant = config.replay_variant
+    if variant=='conditional-transfer':
+        return {
+            'replay_variant':variant,
+            'replay_assignment':'teacher endpoints use the training latent of their fresh anchor',
+            'teacher_prior':'empirical-softmax-elite-view',
+            'teacher_condition':'strict-fitness-improvement',
+            'transfer_projection':'forward-kl',
+            'transfer_loss':'per-variable-weighted-nll',
+            'replay_coef_role':'upper-bound' if config.transfer_weight=='grad' else 'fixed-coefficient',
+        }
     assignment = {
         'baseline':'frozen behavior posterior on a Gaussian bank',
         'latent-off':'zero latent for all contexts',

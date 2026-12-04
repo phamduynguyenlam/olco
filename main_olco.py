@@ -81,6 +81,10 @@ class Config:
     replay_variant: str = 'baseline'
     replay_ot_eps: float = .25
     replay_ot_iters: int = 1000
+    transfer_weight: str = 'grad'
+    transfer_grad_ratio: float = .25
+    transfer_delta: float = 0.
+    transfer_samples: int = 2
     prior_mode: str = 'off'
     prior_coef: float = .1
     prior_warmup_fe: int = 200
@@ -134,7 +138,7 @@ class Config:
             'surrogate_clipping':('auto','on','off'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear'),
             'trajectory_training':('auto','same','cross','posterior'),
-            'replay_variant':('baseline','latent-off','balanced','preference-transfer',
+            'replay_variant':('baseline','latent-off','balanced','preference-transfer','conditional-transfer',
                               'fresh-generation','replay-generation','both-generation','replay-only')}
         for name,options in choices.items():
             if getattr(self,name) not in options:
@@ -196,6 +200,17 @@ class Config:
                 raise ValueError('Posterior refresh interval, MH steps and reveal block must be positive')
             if not 0<self.posterior_pcn_beta<=1:
                 raise ValueError('posterior-pcn-beta must be in (0,1]')
+        conditional = self.replay_variant=='conditional-transfer'
+        if conditional:
+            if self.objective!='continuous-posterior-ppo-replay':
+                raise ValueError('conditional-transfer requires continuous-posterior-ppo-replay')
+            if self.transfer_weight not in ('grad','fixed'):
+                raise ValueError('transfer-weight must be grad or fixed')
+            if not 0<self.transfer_grad_ratio<1:
+                raise ValueError('transfer-grad-ratio must be finite and in (0,1)')
+            if (not math.isfinite(self.transfer_delta) or self.transfer_delta<0
+                    or type(self.transfer_samples) is not int or self.transfer_samples<0):
+                raise ValueError('transfer-delta must be finite and nonnegative; transfer-samples must be nonnegative')
         if not self.uses_replay and self.replay_variant!='baseline':
             raise ValueError('Non-baseline replay variants require a posterior PPO replay objective')
         if self.objective=='diffusion-posterior-ppo-replay' and self.replay_variant not in ('baseline','preference-transfer'):
@@ -203,7 +218,7 @@ class Config:
         if self.uses_replay:
             if not self.replay_pool_size>=self.replay_capacity>=self.replay_topk>=1:
                 raise ValueError('Replay requires pool size >= capacity >= topk >= 1')
-            if self.replay_variant!='preference-transfer' and min(self.replay_batch_size,self.replay_latent_candidates)<1:
+            if self.replay_variant not in ('preference-transfer','conditional-transfer') and min(self.replay_batch_size,self.replay_latent_candidates)<1:
                 raise ValueError('Replay batch size and latent candidates must be positive')
             if not math.isfinite(self.replay_temperature) or self.replay_temperature<=0:
                 raise ValueError('Replay temperature must be finite and positive')
@@ -211,7 +226,7 @@ class Config:
                 raise ValueError('Replay coefficient must be finite and nonnegative')
             if self.replay_variant=='replay-only' and self.replay_coef==0:
                 raise ValueError('replay-only requires a positive replay coefficient')
-            if not math.isfinite(self.replay_ot_eps) or self.replay_ot_eps<=0 or self.replay_ot_iters<1:
+            if not conditional and (not math.isfinite(self.replay_ot_eps) or self.replay_ot_eps<=0 or self.replay_ot_iters<1):
                 raise ValueError('Replay OT epsilon and iteration limit must be positive')
         if diffusion:
             if (self.resolved_cross_training!='none' or self.permutation_mode!='fixed' or self.mi_coef!=0
@@ -392,10 +407,14 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'replay_batch_size': 'Historical endpoints drawn per round, with replacement',
  'replay_latent_candidates': 'Gaussian candidates for the frozen replay latent assignment',
  'replay_temperature': 'Softmax fitness temperature for sampling historical endpoints',
- 'replay_coef': 'Coefficient of the auxiliary weighted likelihood loss; zero bypasses replay',
- 'replay_variant': 'Replay mode: baseline or preference-transfer for either replay objective; continuous also supports latent-off, balanced, fresh-generation, replay-generation, both-generation, and replay-only',
+ 'replay_coef': 'Auxiliary loss coefficient; for conditional-transfer grad mode, its upper bound; zero bypasses replay',
+ 'replay_variant': 'Replay mode: baseline or preference-transfer for either replay objective; continuous also supports conditional-transfer, latent-off, balanced, fresh-generation, replay-generation, both-generation, and replay-only',
  'replay_ot_eps': 'Balanced replay Sinkhorn epsilon on full-solution NLL',
  'replay_ot_iters': 'Maximum Sinkhorn iterations for balanced replay',
+ 'transfer_weight': 'Conditional-transfer coefficient: grad (population-start gradient balance) or fixed',
+ 'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
+ 'transfer_delta': 'Strict fitness improvement margin for eligible teacher endpoints',
+ 'transfer_samples': 'Teacher draws per eligible anchor; zero uses the exact weighted expectation',
  'reward_temperature': 'Raw fitness softmax temperature for diffusion-weighted-elbo',
  'mi_coef': 'Batch contrastive MI bonus added AFTER signed fitness rank; v1 requires none/fixed; 0 disables',
  'ot_eps': 'Soft Sinkhorn entropic temperature in the units of the selected cost',

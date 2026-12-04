@@ -47,10 +47,16 @@ def config_log_values(config,out):
         if key in config:values[key]=config[key]
     if config.get('objective','').endswith('-posterior-ppo-replay'):
         diffusion_preference = diffusion and config.get('replay_variant')=='preference-transfer'
+        conditional = config.get('replay_variant')=='conditional-transfer'
+        replay_settings = ('replay_variant','replay_pool_size','replay_capacity','replay_topk',
+                           'replay_temperature','replay_coef')
         values.update({key:value for key,value in config.items()
                        if (key=='replay_variant' or key.startswith('replay_') and isinstance(value,(int,float)))
-                       and (not diffusion_preference or key in ('replay_variant','replay_pool_size',
-                            'replay_capacity','replay_topk','replay_temperature','replay_coef'))})
+                       and (not (diffusion_preference or conditional) or key in replay_settings)})
+        if conditional:
+            fields = ('transfer_weight','transfer_grad_ratio','transfer_delta','transfer_samples',
+                      'replay_coef_role','teacher_prior','teacher_condition','transfer_projection','transfer_loss')
+            values.update({key:config[key] for key in fields})
         if diffusion and not diffusion_preference and 'likelihood_chunk_size' in config:
             values['likelihood_chunk_size'] = config['likelihood_chunk_size']
     if 'ppo_kl_coef' in config and config.get('objective')!='diffusion-weighted-elbo':
@@ -94,7 +100,7 @@ def train_log_values(row,gate_name=None):
         values.update({key:value for key,value in row.items() if key.startswith(('posterior_','ppo_','advantage_'))})
     if 'replay_enabled' in row:
         values['fresh_policy_loss'] = row['fresh_policy_loss']
-        values.update({key:value for key,value in row.items() if key.startswith('replay_')})
+        values.update({key:value for key,value in row.items() if key.startswith(('replay_','transfer_'))})
     if 'prior_mode' in row:
         values['fresh_policy_loss'] = row['fresh_policy_loss']
         values.update({key:value for key,value in row.items() if key.startswith(('prior_','ppo_','advantage_'))})
@@ -105,4 +111,5 @@ def train_log_values(row,gate_name=None):
 
 
 def done_log_values(summary):
-    return {key:summary[key] for key in ('fe','best','mean_reward','grad_norm','elapsed','out') if key in summary}
+    fields = ('fe','best','mean_reward','grad_norm','elapsed','out','transfer_effective_coef','transfer_balance_status')
+    return {key:summary[key] for key in fields if key in summary}

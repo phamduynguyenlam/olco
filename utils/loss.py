@@ -4,7 +4,7 @@ from torch.nn import functional as F
 
 
 def reduce_per_bit_surrogate(live, log_ratio, kl_old, advantages, *, kl_coef,
-                             entropy_coef, clipping, clip_epsilon):
+                             entropy_coef, clipping, clip_epsilon, return_actor=False):
     """Reduce the surrogate when the observed-action log ratio is cached."""
     ratio = log_ratio.exp()
     advantage = advantages.detach()[:,None]
@@ -23,22 +23,23 @@ def reduce_per_bit_surrogate(live, log_ratio, kl_old, advantages, *, kl_coef,
     loss = actor+kl_coef*kl
     if entropy_coef:
         loss = loss-entropy_coef*entropy
-    return loss, {
+    diagnostics = {
         'ppo_actor_loss':actor.detach(), 'kl':kl.detach(), 'kl_penalty':(kl_coef*kl).detach(),
         'ppo_entropy':entropy.detach(), 'ppo_clip_fraction':clip_fraction.detach(),
         'ratio_mean':ratio.detach().mean(), 'ratio_max':ratio.detach().amax(),
     }
+    return (loss, diagnostics, actor) if return_actor else (loss, diagnostics)
 
 
 def per_bit_surrogate_loss(live_train_log_probs, old_train_log_probs, old_generation_log_probs,
                            actions, advantages, *, ratio_reference, kl_reference,
-                           kl_coef, entropy_coef, clipping, clip_epsilon):
+                           kl_coef, entropy_coef, clipping, clip_epsilon, return_actor=False):
     """Compute a categorical surrogate with independently selected old contexts."""
     old = {'training':old_train_log_probs.detach(),'generation':old_generation_log_probs.detach()}
     log_ratio = (live_train_log_probs-old[ratio_reference]).gather(-1,actions.long().unsqueeze(-1)).squeeze(-1)
     return reduce_per_bit_surrogate(live_train_log_probs,log_ratio,old[kl_reference],
         advantages.to(log_ratio.dtype),kl_coef=kl_coef,entropy_coef=entropy_coef,
-        clipping=clipping,clip_epsilon=clip_epsilon)
+        clipping=clipping,clip_epsilon=clip_epsilon,return_actor=return_actor)
 
 
 def preference_transfer_loss(live_winner_joint_log_probs, live_loser_joint_log_probs,
@@ -60,3 +61,12 @@ def prior_distillation_loss(live_log_probs, teacher_log_probs):
 def empirical_prior_loss(live_log_probs, actions):
     """Mean negative log likelihood per variable on the elite panel."""
     return -live_log_probs.gather(-1, actions.long().unsqueeze(-1)).mean()
+
+
+def conditional_transfer_loss(joint_log_probs, *, dimension, weights=None):
+    """Per-variable NLL under exact teacher weights or an already sampled panel."""
+    if joint_log_probs.numel()==0:
+        return joint_log_probs.sum()*0.
+    if weights is None:
+        return -joint_log_probs.mean()/dimension
+    return -(weights.detach().to(joint_log_probs)*joint_log_probs).sum(-1).mean()/dimension

@@ -18,6 +18,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --replay-pool-size; --replay-capacity; --replay-topk | Limits for the historical candidate pool, replay view, and mandatory highest-fitness entries |
 | --replay-batch-size; --replay-latent-candidates; --replay-temperature; --replay-coef | Replay sampling, frozen latent bank and auxiliary loss settings |
 | --replay-variant; --replay-ot-eps; --replay-ot-iters | Replay mode and balanced replay Sinkhorn controls. Modes are `baseline`, `latent-off`, `balanced`, `preference-transfer`, `fresh-generation`, `replay-generation`, `both-generation`, and `replay-only` |
+| --transfer-weight; --transfer-grad-ratio; --transfer-delta; --transfer-samples | `conditional-transfer` controls for continuous posterior PPO replay. Set samples to zero for exact teacher NLL. See [conditional transfer](continuous_replay.md#conditional-transfer) |
 | --policy-arch continuous-ar/ar/masked-diffusion | Generator architecture. Pair unconditional AR with `prior-ppo` and masked diffusion with a diffusion objective |
 | --diffusion-steps 16; --attention-heads 4; --ffn-dim 256 | Reveal stages and bidirectional Transformer settings |
 | --trajectory-training auto/same/cross/posterior | Generation schedule, independent redraw or posterior MH. Auto selects by objective |

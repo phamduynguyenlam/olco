@@ -68,6 +68,32 @@ sets the probes independently of rollout and training draws. On QUBO128, the
 64-wide per-variable linear and rank-4 bilinear models have 3,838,208 and
 3,846,656 parameters.
 
+## Conditional transfer
+
+Use `--replay-variant conditional-transfer` with
+`continuous-posterior-ppo-replay`. For each fresh anchor, the teacher uses only
+past elites whose fitness is strictly greater than the anchor's fitness plus
+`--transfer-delta`. Its distribution over those elites is a softmax of raw
+fitness divided by `--replay-temperature`. Teacher likelihood is evaluated
+at the fresh anchor's training latent. The teacher endpoints and weights
+are held fixed across epochs, and the context follows the anchor's MH refreshes.
+
+`--transfer-samples 2` draws two endpoints per eligible anchor with replacement.
+`--transfer-samples 0` scores all eligible pairs and computes the exact weighted
+NLL. `transfer_teacher_samples` counts total scored teacher pairs in the panel.
+ESS, entropy, and mean fitness gap describe the underlying teacher distribution.
+Both NLL diagnostics score the same panel at the final training contexts, using
+the round-start behavior policy for `transfer_nll_before`.
+
+With `--transfer-weight grad`, the coefficient is calibrated once after the
+first context refresh using the PPO actor gradient and the transfer gradient.
+The target ratio is `--transfer-grad-ratio`, and `--replay-coef` is the
+coefficient cap. With `--transfer-weight fixed`, `--replay-coef` sets the
+coefficient directly. Zero bypasses replay in either case. Inspect
+`transfer_effective_coef` and `transfer_balance_status` for the coefficient
+used that population and how it was chosen. Compare `elapsed` for total
+runtime, including all training forwards and backwards.
+
 ## Masked diffusion replay
 
 `--policy-arch masked-diffusion --objective diffusion-posterior-ppo-replay`

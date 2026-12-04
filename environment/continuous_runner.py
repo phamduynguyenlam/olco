@@ -12,6 +12,7 @@ from utils.estimators import JOINT_RATIO_FIELDS
 from utils.rewards import HISTORICAL_UTILITY_FIELDS
 from utils.posterior_ppo import POSTERIOR_PPO_FIELDS
 from utils.replay_weighted_likelihood import REPLAY_FIELDS
+from utils.conditional_transfer import TRANSFER_FIELDS
 from utils.run_naming import run_start_time
 from utils.benchmark_protocol import REPORT_FES
 from utils.console_logging import config_log_values,train_log_values,done_log_values
@@ -31,6 +32,8 @@ def train_continuous(config):
         fields.extend((*POSTERIOR_PPO_FIELDS,'posterior_latent_l2','latent_context_sensitivity','ratio_mean','ratio_max'))
     if config.uses_replay:
         fields.extend(REPLAY_FIELDS)
+        if config.replay_variant=='conditional-transfer':
+            fields.extend(TRANSFER_FIELDS)
     if config.objective=='joint-ratio':
         fields.extend(JOINT_RATIO_FIELDS)
         if config.resolved_reward=='raw':

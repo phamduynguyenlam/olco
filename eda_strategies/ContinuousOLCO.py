@@ -16,6 +16,7 @@ from utils.latent_specialization import specialization_bonus
 from utils.posterior_ppo import PosteriorChain,propose_pcn,train_posterior_ppo
 from utils.elite_replay import EliteReplayBuffer
 from utils.replay_weighted_likelihood import REPLAY_FIELDS,PreferenceReplay,ReplayContext
+from utils.conditional_transfer import TRANSFER_FIELDS,ConditionalTransferContext
 
 
 def select_latents(ell, batch_size, mode):
@@ -230,8 +231,15 @@ class ContinuousOLCO(Abstract_EDA):
         buffer = self.replay_buffer
         replay = None
         preference = None
+        transfer = None
         auxiliary = None
         seconds = 0.
+        conditional = config.replay_variant=='conditional-transfer'
+        if conditional:
+            transfer_metrics = dict.fromkeys(TRANSFER_FIELDS)
+            transfer_metrics.update(transfer_valid_anchors=0,transfer_teacher_samples=0,
+                transfer_effective_coef=0.,transfer_loss_weighted=0.,transfer_balance_seconds=0.,
+                transfer_balance_status='disabled' if buffer is None else 'empty_archive')
         if config.uses_replay:
             replay_metrics = dict.fromkeys(REPLAY_FIELDS)
             replay_metrics.update(replay_enabled=False,replay_pool_size=0,replay_buffer_size=0,
@@ -255,7 +263,13 @@ class ContinuousOLCO(Abstract_EDA):
             start = replay_clock()
             elites = buffer.select_elites()
             replay_metrics.update(replay_pool_size=len(buffer),replay_buffer_size=len(elites))
-            if config.replay_variant=='preference-transfer':
+            if conditional:
+                transfer = ConditionalTransferContext.prepare(X,rewards,elites,config,self.rng(24,-1))
+                if transfer is not None:
+                    replay_metrics.update(replay_enabled=True,replay_batch_size=transfer.columns.numel())
+                else:
+                    transfer_metrics['transfer_balance_status'] = 'no_eligible_anchors'
+            elif config.replay_variant=='preference-transfer':
                 preference = PreferenceReplay.prepare(X,rewards,elites,config.replay_temperature,self.rng(21,-1))
                 if preference is not None:
                     count = len(preference.rows)
@@ -272,20 +286,18 @@ class ContinuousOLCO(Abstract_EDA):
                 replay_metrics.update(replay_enabled=True,replay_batch_size=len(replay_x),
                                       replay_sampling_ess=sampling_ess,replay_nll_before=replay.nll_before)
 
-            def auxiliary(epoch):
-                nonlocal seconds
-                start = replay_clock()
-                if preference is None:
-                    loss = replay.loss(self.policy,replay_rng)
-                else:
-                    if epoch%config.posterior_refresh_every==0:
-                        preference.refresh(self._behavior,chain.context)
-                    loss = preference.loss(self.policy)
-                seconds += replay_clock()-start
-                return config.replay_coef*loss
-
-            if replay is None and preference is None:
-                auxiliary = None
+            if replay is not None or preference is not None:
+                def auxiliary(epoch):
+                    nonlocal seconds
+                    start = replay_clock()
+                    if preference is None:
+                        loss = replay.loss(self.policy,replay_rng)
+                    else:
+                        if epoch%config.posterior_refresh_every==0:
+                            preference.refresh(self._behavior,chain.context)
+                        loss = preference.loss(self.policy)
+                    seconds += replay_clock()-start
+                    return config.replay_coef*loss
             seconds += replay_clock()-start
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         self.latent_records = []
@@ -296,6 +308,7 @@ class ContinuousOLCO(Abstract_EDA):
             metrics = train_posterior_ppo(self.policy,self.optimizer,X,rewards,chain,
                 lambda latent:self.policy.action_logits(X,latent).log_softmax(-1),config,
                 auxiliary_loss_fn=auxiliary,
+                auxiliary_controller=transfer,
                 old_generation_log_probs=old_logs.detach().clone(),
                 advance_posterior=not (config.latent_off or config.fresh_generation_latent))
         if config.uses_replay:
@@ -307,12 +320,19 @@ class ContinuousOLCO(Abstract_EDA):
                 elif preference is not None:
                     replay_metrics.update(preference.diagnostics(self.policy))
                     replay_metrics['replay_loss_weighted'] = config.replay_coef*replay_metrics['replay_preference_loss_after']
+                elif transfer is not None:
+                    transfer_metrics.update(transfer.diagnostics(self.policy,self._behavior))
+                    replay_metrics.update(replay_nll_before=transfer_metrics['transfer_nll_before'],
+                        replay_nll_after=transfer_metrics['transfer_nll_after'],
+                        replay_loss_weighted=transfer_metrics['transfer_loss_weighted'])
                 buffer.add(X,rewards,generation_latent,self.population)
                 seconds += replay_clock()-start
             replay_metrics['fresh_policy_loss'] = None if replay_only else metrics['policy_loss']
             replay_metrics['replay_seconds'] = seconds
             metrics['policy_loss'] += replay_metrics['replay_loss_weighted']
             metrics.update(replay_metrics)
+        if conditional:
+            metrics.update(transfer_metrics)
         self.generator_updates += steps
         self.population += 1
         return {
