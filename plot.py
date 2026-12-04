@@ -119,6 +119,8 @@ def problem_group(config):
           'ppo_epochs','ppo_kl_coef','latent_dim','hidden','layers','embedding_dim','reward','adam_state','objective_id')
     defaults={'reward':'rank','adam_state':'reset','ppo_kl_coef':1.,'latent_dim':4,
               'objective_id':OBJECTIVE_IDS['rl-eda']}
+    if config.get('problem')=='bot':
+        keys = tuple(key for key in keys if key!='epistasis') + ('bot_k','bot_modes')
     if config.get('policy_arch')=='masked-diffusion':
         keys = tuple(key for key in keys if key not in ('latent_dim','embedding_dim'))
         keys += ('diffusion_steps','attention_heads','ffn_dim')

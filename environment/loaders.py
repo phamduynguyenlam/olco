@@ -129,7 +129,25 @@ def load_nk(path, alphabet_size):
               {"source": str(path.resolve()), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
 
 
+def load_bot(path, n, k, modes):
+    from .bot import BestOfTraps
+    return BestOfTraps.load(path,n=n,k=k,modes=modes)
+
+
 def make_benchmark(config):
+    if config.problem == "bot":
+        from benchmark_functions.bot import instance_filename
+        from .bot import BestOfTraps
+        shape = (config.n, config.bot_k, config.bot_modes)
+        if config.instance_source == "generated":
+            return BestOfTraps.generated(*shape,config.instance,config.instance_seed)
+        path = Path(config.instance_path)
+        if path.is_dir():
+            path /= instance_filename(*shape,config.instance)
+        benchmark = load_bot(path,*shape)
+        if benchmark.instance_id != str(config.instance):
+            raise ValueError('BoT file instance_id differs from --instance')
+        return benchmark
     if config.instance_source == "generated":
         offset = int.from_bytes(hashlib.sha256(str(config.instance).encode()).digest()[:4], "little")
         seed = (config.instance_seed + offset) % (2**32)
@@ -155,6 +173,6 @@ def make_benchmark(config):
     benchmark = load_qubo(path) if config.problem == "qubo" else load_nk(path, 3 if config.problem == "nk3" else 2)
     if benchmark.dimension != config.n:
         raise ValueError("Loaded instance dimension differs from --n")
-    if config.problem != "qubo" and benchmark.epistasis != config.epistasis:
+    if config.problem in ("nk", "nk3") and benchmark.epistasis != config.epistasis:
         raise ValueError("Loaded epistasis differs from --epistasis")
     return benchmark

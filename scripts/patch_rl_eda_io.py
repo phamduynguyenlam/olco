@@ -150,11 +150,14 @@ def main():
     if __package__:
         from .patch_rl_eda_pairing import patch_pairing
         from .patch_rl_eda_replay import patch_replay
+        from .patch_rl_eda_bot import patch_bot
     else:
         from patch_rl_eda_pairing import patch_pairing
         from patch_rl_eda_replay import patch_replay
+        from patch_rl_eda_bot import patch_bot
     patch_pairing(args.file.resolve().parent)
     patch_replay(args.file.resolve().parent)
+    patch_bot(args.file.resolve().parent)
 
 
 if __name__ == "__main__":

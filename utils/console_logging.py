@@ -8,6 +8,8 @@ def format_line(prefix, values):
 
 def config_log_values(config,out):
     values={'problem':config['problem'],'instance':config.get('instance_id',config.get('instance'))}
+    if config['problem']=='bot':
+        values.update({key:config[key] for key in ('n','bot_k','bot_modes','raw_optimum','instance_sha256')})
     diffusion = config.get('policy_arch')=='masked-diffusion'
     for key in (('optimizer','adam_state') if diffusion else ('optimizer','adam_state','cross_training')):
         if key in config:values[key]=config[key]
@@ -96,6 +98,9 @@ def train_log_values(row,gate_name=None):
     if 'prior_mode' in row:
         values['fresh_policy_loss'] = row['fresh_policy_loss']
         values.update({key:value for key,value in row.items() if key.startswith(('prior_','ppo_','advantage_'))})
+    if 'best_normalized' in row:
+        values.update({key:row[key] for key in ('unique_solutions','best_normalized','optimal_modes_seen',
+                                              'optimal_mode_coverage','first_optimum_fe','all_optima_fe')})
     return values
 
 

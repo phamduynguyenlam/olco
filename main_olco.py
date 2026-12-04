@@ -25,6 +25,8 @@ class Config:
     problem: str = "qubo"
     n: int = 128
     epistasis: int = 5
+    bot_k: int = 5
+    bot_modes: int = 4
     instance: str | None = None
     instance_source: str | None = None
     instance_path: str | None = None
@@ -120,7 +122,7 @@ class Config:
     def validate(self):
         if self.objective=='diffusion-path-ratio':
             raise ValueError('diffusion-path-ratio was removed; choose a diffusion posterior PPO or weighted ELBO objective')
-        choices = {'problem':('qubo','nk'),
+        choices = {'problem':('qubo','nk','bot'),
             'instance_source':('generated','file','rl-eda'),
             'policy_arch':('continuous-ar','masked-diffusion','ar'),
             'prior_mode':('off','empirical','learned'),
@@ -271,6 +273,11 @@ class Config:
             raise ValueError('seed must lie in [0,2**32)')
         if self.problem=='nk' and not 0<=self.epistasis<self.n:
             raise ValueError('NK epistasis must satisfy 0 <= K < n')
+        if self.problem=='bot':
+            from benchmark_functions.bot import validate_shape
+            validate_shape(self.n,self.bot_k,self.bot_modes)
+            if self.instance_source not in ('generated','file'):
+                raise ValueError('BoT supports instance-source generated or file')
         if not self.instance_path and (self.instance_source=='file' or (self.instance_source=='rl-eda' and self.problem!='qubo')):
             raise ValueError('instance-path is required for file sources and RL-EDA NK')
         if self.instance_source=='generated' and self.instance_path:
@@ -414,7 +421,9 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'grad_clip': 'Gradient norm cap for each optimizer; 0 disables',
  'budget': 'Attempted queries including duplicate samples and cache hits',
  'latent_refresh_every': 'continuous-ar training latent refresh interval in Adam epochs',
- 'problem': 'qubo, nk, or nk3',
+ 'problem': 'qubo, nk, or bot',
+ 'bot_k': 'BoT trap block size',
+ 'bot_modes': 'BoT number of trap components',
  'hidden': 'Hidden width (continuous AR: 64; masked diffusion: 128)',
  'latent_pairing': 'continuous-ar assignment: random, hungarian, sinkhorn-soft, or finite-step lookahead (alignment '
                    'proposals); optimized matchers require prior/filter',

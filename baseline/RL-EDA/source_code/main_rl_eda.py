@@ -33,7 +33,7 @@ if __name__ == '__main__':
 
     #General arguments
     # OLCO benchmark defaults
-    parser.add_argument('type_problem', type=str, nargs='?', default='QUBO', help='type_problem : QUBO, NK or NK3')
+    parser.add_argument('type_problem', type=str, nargs='?', default='QUBO', help='type_problem : QUBO, NK, NK3 or BOT')
     parser.add_argument('dim', type=int, nargs='?', default=128, help='Instance size')
     parser.add_argument('type_instance', type=int, nargs='?', default=5,  help='Type instance. Corresponding to K for NK landscape, or to the type of PUBOi distribution for QUBO instances')
     
@@ -94,7 +94,11 @@ if __name__ == '__main__':
     # OLCO preference replay v1
     from utils.rl_eda_replay import RLReplay, add_replay_options, validate_replay_options
     add_replay_options(parser)
+    # OLCO Best-of-Traps v1
+    from environment.bot import add_bot_options, load_bot_instances, run_bot
+    add_bot_options(parser)
     args = parser.parse_args()
+    bot_instances = load_bot_instances(parser, args) if args.type_problem == 'BOT' else None
     validate_replay_options(parser, args)
     if args.soft_coupling_chunk_size < 1:
         parser.error('--soft-coupling-chunk-size must be positive')
@@ -183,6 +187,15 @@ if __name__ == '__main__':
 
     N = dim
 
+    bot_metadata = {}
+    if bot_instances is not None:
+        type_instance = args.bot_k
+        metadata = [benchmark.instance_metadata for benchmark in bot_instances]
+        hashes = [item['sha256'] for item in metadata]
+        bot_metadata = dict(n=dim, instance_source='file', raw_optimum=dim,
+                            instance_metadata=metadata,
+                            instance_sha256=hashes[0] if len(hashes) == 1 else hashes)
+
     # OLCO: portable output paths; algorithm and RNG behavior unchanged.
     pathResult = os.path.join("results", "results_Multivariate-RL-EDA", typeStrategy,
                               type_problem, str(dim), str(type_instance)) + os.sep
@@ -192,13 +205,17 @@ if __name__ == '__main__':
     first_instance = 1 if type_problem == "QUBO" else 0
     instance_range = f"{first_instance}to{first_instance + nb_instances_test - 1}"
     problem_tag = problem_label(type_problem.lower(), N, type_instance, "rl-eda", instance_range, seed)
+    if bot_instances is not None:
+        instances = str(args.instance) if nb_instances_test == 1 else f'{args.instance}to{args.instance + nb_instances_test - 1}'
+        problem_tag = problem_label('bot', N, None, 'file', instances, seed,
+                                    bot_k=args.bot_k, bot_modes=args.bot_modes)
     # OLCO soft run naming v1
     from utils.run_naming import rl_eda_algorithm
     result_stem = experiment_name(rl_eda_algorithm(args), problem_tag + f"-r{nb_restarts}", started_at)
     name_file_result = result_stem + ".txt"
     # Preserve every original CLI setting in a short sidecar instead of the filename.
     with open(os.path.join(pathResult, result_stem + ".config.json"), "x", encoding="utf-8") as config_file:
-        json.dump(vars(args), config_file, indent=2)
+        json.dump({**vars(args), **bot_metadata}, config_file, indent=2)
     print("RESULT_FILE=" + os.path.abspath(pathResult + name_file_result), flush=True)
 
     if (type_problem == "QUBO"):
@@ -263,7 +280,7 @@ if __name__ == '__main__':
         
         
     # OLCO structured logging v1
-    run_logger = BaselineLogger(pathResult + name_file_result, {**vars(args), "started_at": started_at.isoformat(), "time_zone": "Asia/Saigon"})
+    run_logger = BaselineLogger(pathResult + name_file_result, {**vars(args), **bot_metadata, "started_at": started_at.isoformat(), "time_zone": "Asia/Saigon"})
     strategy.run_logger = run_logger
 
     if(knownIG):
@@ -289,7 +306,9 @@ if __name__ == '__main__':
 
     
 
-    if (type_problem == "QUBO"):
+    if bot_instances is not None:
+        run_bot(strategy, bot_instances, nb_restarts, budget, run_logger, pathResult + name_file_result)
+    elif (type_problem == "QUBO"):
         list_scores = get_Score_trajectoriesQUBO_cuda(strategy, N, nb_instances_test, nb_restarts, budget, lambda_, tensor_Q_test, device, verbose, pathResult + name_file_result)
     
     elif (type_problem == "NK" or type_problem == "NK3"):

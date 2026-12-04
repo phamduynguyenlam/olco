@@ -27,10 +27,16 @@ def experiment_name(algorithm, problem, started_at=None):
     return f"{slug(algorithm)}_{slug(problem, 64)}_{stamp}"
 
 
-def problem_label(problem, n, epistasis, source, instance=None, seed=None):
-    kind = "t" if problem.lower() == "qubo" else "k"
-    source_tag = "puboi" if problem.lower() == "qubo" and source == "rl-eda" else {"generated": "gen", "rl-eda": "rleda"}.get(source, source)
-    label = f"{problem.lower()}{n}-{kind}{epistasis}-{source_tag}"
+def problem_label(problem, n, epistasis, source, instance=None, seed=None, *, bot_k=None, bot_modes=None):
+    problem = problem.lower()
+    if problem == "bot":
+        label = f"bot{n}-k{bot_k}-m{bot_modes}"
+        if source == "generated":
+            label += "-gen"
+    else:
+        kind = "t" if problem == "qubo" else "k"
+        source_tag = "puboi" if problem == "qubo" and source == "rl-eda" else {"generated": "gen", "rl-eda": "rleda"}.get(source, source)
+        label = f"{problem}{n}-{kind}{epistasis}-{source_tag}"
     if instance is not None:
         label += "-i" + slug(instance, 16)
     if seed is not None:
@@ -39,10 +45,12 @@ def problem_label(problem, n, epistasis, source, instance=None, seed=None):
 
 
 def run_directory_name(config, started_at=None):
+    bot = dict(bot_k=config.bot_k,bot_modes=config.bot_modes) if config.problem=='bot' else {}
+    problem = problem_label(config.problem,config.n,config.epistasis,
+        config.instance_source,config.instance,config.seed,**bot)
     if config.objective=='prior-ppo':
         algorithm = f'olco-prior-ppo-{config.prior_mode}-c{config.prior_coef:g}'
-        return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
-            config.instance_source,config.instance,config.seed),started_at)
+        return experiment_name(algorithm,problem,started_at)
     if config.uses_posterior_ppo:
         model = (f'diffusion-t{config.diffusion_steps}-b{config.posterior_reveal_block}'
                  if config.policy_arch=='masked-diffusion' else
@@ -70,20 +78,17 @@ def run_directory_name(config, started_at=None):
             tag = f'r{ratio[0]}-k{kl[0]}-{"nc" if clip=="off" else "clip"}'
             prefix = 'olco-pv-' if config.policy_arch=='continuous-ar' else 'olco-'
             algorithm = algorithm.replace(prefix,f'{prefix}{tag}-',1)
-        return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
-            config.instance_source,config.instance,config.seed),started_at)
+        return experiment_name(algorithm,problem,started_at)
     if config.policy_arch=='masked-diffusion':
         training = config.resolved_trajectory_training
         algorithm = f'olco-{config.objective}-t{config.diffusion_steps}-{training}'
         if training=='cross':
             algorithm += f'-r{config.trajectory_refresh_every}'
-        return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
-            config.instance_source,config.instance,config.seed),started_at)
+        return experiment_name(algorithm,problem,started_at)
     if config.objective=='joint-ratio':
         algorithm = (f'olco-pv-joint-ratio-d{config.latent_dim}-kl{config.ppo_kl_coef:g}'
                      f'-r{config.latent_refresh_every}-pf{config.probability_floor:g}')
-        return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
-            config.instance_source,config.instance,config.seed),started_at)
+        return experiment_name(algorithm,problem,started_at)
     if config.policy_arch == 'continuous-ar':
         algorithm = f'olco-continuous-ar-d{config.latent_dim}-{config.resolved_cross_training}-rl-eda'
         if config.resolved_kl_reference != 'generation':
@@ -122,8 +127,7 @@ def run_directory_name(config, started_at=None):
             ref='t' if config.resolved_kl_reference=='training' else 'g'
             algorithm=f'olco-mi{config.mi_coef:g}-d{config.latent_dim}-kl{ref}-pf{config.probability_floor:g}'
         algorithm = algorithm.replace('olco-','olco-pv-',1)
-        return experiment_name(algorithm,problem_label(config.problem,config.n,config.epistasis,
-            config.instance_source,config.instance,config.seed),started_at)
+        return experiment_name(algorithm,problem,started_at)
     raise ValueError(f'Unsupported policy architecture: {config.policy_arch}')
 
 

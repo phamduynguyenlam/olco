@@ -9,7 +9,8 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 
 | Options | Meaning |
 |---|---|
-| --problem qubo or nk; --n; --epistasis | Binary benchmark; QUBO type / NK K |
+| --problem qubo/nk/bot; --n; --epistasis | Binary benchmark. Epistasis selects the QUBO type or NK K |
+| --bot-k; --bot-modes | BoT block size and number of trap components. See [the BoT benchmark](bot.md) |
 | --instance-source; --instance; --instance-path; --instance-seed | Existing benchmark loaders |
 | --latent-dim 16 | One fixed-prior Gaussian vector per solution |
 | --objective | `continuous-posterior-ppo` and `diffusion-posterior-ppo` select the posterior pilots. Their `-replay` objectives add elite replay. `rl-eda` remains the CLI default |

@@ -2,6 +2,7 @@
 import json
 import torch
 from environment import make_benchmark
+from benchmark_functions.bot import BOT_METRICS, OptimumCoverage
 from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
 from utils.olco_utils import policy_metadata
 from utils.continuous_lookahead import LOOKAHEAD_FIELDS
@@ -51,11 +52,17 @@ def run_populations(config,extra_fields):
     torch.set_num_threads(config.threads)
     seed_all(config.seed)
     benchmark = make_benchmark(config)
+    coverage = OptimumCoverage(benchmark) if config.problem=='bot' else None
+    benchmark_meta = ({'bot_k':benchmark.k,'bot_modes':benchmark.modes,'n':benchmark.dimension,
+                       'instance_seed':benchmark.instance_seed,
+                       'raw_optimum':benchmark.dimension,'instance_sha256':benchmark.instance_metadata['sha256']}
+                      if coverage is not None else {})
     strategy = FactoryStrategyEA().createStrategyEA('OLCO',config,benchmark.alphabet_size,device)
     policy = strategy.policy
     counter = EvaluationCounter(benchmark,config.budget,cache=False)
     out = output_directory(config,started_at)
-    metadata = {**policy_metadata(policy,config),'started_at':started_at.isoformat(),'time_zone':'Asia/Saigon'}
+    metadata = {**policy_metadata(policy,config),**benchmark_meta,
+                'started_at':started_at.isoformat(),'time_zone':'Asia/Saigon'}
     architecture = metadata['architecture_id']
     run_config = {**config.to_dict(),**metadata,'architecture':architecture,
         'parameters':policy.parameter_counts(),'resolved_device':str(device),'out':str(out),
@@ -63,7 +70,7 @@ def run_populations(config,extra_fields):
         'full_batch_updates':True,'adam_reset':'once per population',
         'budget_convention':'one evaluation per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
-    fields = [*counter.state(),*METRICS,*extra_fields]
+    fields = [*counter.state(),*METRICS,*extra_fields,*(BOT_METRICS if coverage is not None else ())]
     logger = CSVLogger(out/'metrics.csv',fields)
     terminal = out/'metrics.txt'
     line('CONFIG',config_log_values(run_config,out),path=terminal)
@@ -89,6 +96,8 @@ def run_populations(config,extra_fields):
             update = strategy.updateDistribution(X,rewards)
             row = {**counter.state(),'policy_arch':config.policy_arch,'step':step,'best':best,
                    'mean_reward':rewards.mean().item(),**update,'elapsed':perf_counter()-start}
+            if coverage is not None:
+                row.update(coverage.observe(X,rewards,counter.queries-len(X),best))
             logger.write(row)
             if counter.queries in REPORT_FES:
                 best_by_fe[str(counter.queries)] = best

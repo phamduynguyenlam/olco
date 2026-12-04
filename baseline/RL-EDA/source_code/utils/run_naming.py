@@ -27,10 +27,16 @@ def experiment_name(algorithm, problem, started_at=None):
     return f"{slug(algorithm)}_{slug(problem, 64)}_{stamp}"
 
 
-def problem_label(problem, n, epistasis, source, instance=None, seed=None):
-    kind = "t" if problem.lower() == "qubo" else "k"
-    source_tag = "puboi" if problem.lower() == "qubo" and source == "rl-eda" else {"generated": "gen", "rl-eda": "rleda"}.get(source, source)
-    label = f"{problem.lower()}{n}-{kind}{epistasis}-{source_tag}"
+def problem_label(problem, n, epistasis, source, instance=None, seed=None, *, bot_k=None, bot_modes=None):
+    problem = problem.lower()
+    if problem == "bot":
+        label = f"bot{n}-k{bot_k}-m{bot_modes}"
+        if source == "generated":
+            label += "-gen"
+    else:
+        kind = "t" if problem == "qubo" else "k"
+        source_tag = "puboi" if problem == "qubo" and source == "rl-eda" else {"generated": "gen", "rl-eda": "rleda"}.get(source, source)
+        label = f"{problem}{n}-{kind}{epistasis}-{source_tag}"
     if instance is not None:
         label += "-i" + slug(instance, 16)
     if seed is not None:
