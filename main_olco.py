@@ -30,6 +30,7 @@ class Config:
     instance_seed: int = 123
     objective: str = "rl-eda"
     cross_training: str = "auto"
+    fresh_latent: str = "auto"
     latent_dim: int = 16
     latent_conditioning: str = 'linear'
     latent_interaction_rank: int = 4
@@ -115,6 +116,7 @@ class Config:
             'objective':tuple(OBJECTIVE_IDS), 'reward':('auto','rank','raw'),
             'permutation_mode':('fixed','independent'), 'latent_conditioning':('linear','bilinear'),
             'cross_training':('auto','none','prior','low-pop-likelihood','posterior'),
+            'fresh_latent':('auto','posterior','generation'),
             'ratio_reference':('auto','generation','training'), 'kl_reference':('auto','generation','training'),
             'surrogate_clipping':('auto','on','off'), 'latent_pairing':('random','hungarian','lookahead','sinkhorn-soft'),
             'latent_pairing_cost':('logprob','alignment'), 'lookahead_selector':('nonlinear','linear'),
@@ -133,6 +135,9 @@ class Config:
             raise ValueError('Diffusion objectives require --policy-arch masked-diffusion and vice versa')
         if (self.resolved_cross_training=='posterior')!=(self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES):
             raise ValueError('Posterior latent training requires a continuous posterior PPO objective and vice versa')
+        if self.fresh_latent!='auto' and (self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES
+                                         or self.replay_variant in ('latent-off','replay-only')):
+            raise ValueError('fresh-latent requires a continuous posterior PPO fresh loss with active latents')
         if (self.resolved_trajectory_training=='posterior')!=(self.objective in DIFFUSION_POSTERIOR_OBJECTIVES):
             raise ValueError('Posterior trajectory training requires a diffusion posterior PPO objective and vice versa')
         if not self.uses_posterior_ppo:
@@ -286,6 +291,8 @@ class Config:
 
     @property
     def fresh_generation_latent(self):
+        if self.fresh_latent!='auto':
+            return self.fresh_latent=='generation'
         return self.replay_variant in ('fresh-generation','both-generation')
 
     @property
@@ -370,6 +377,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'ppo_kl_coef': 'KL coefficient for ratio and PPO objectives',
  'epistasis': 'NK epistasis K; RL-EDA QUBO type t',
  'cross_training': 'auto: none for rl-eda, prior for joint-ratio; prior draws Gaussian training latents',
+ 'fresh_latent': 'Continuous posterior PPO fresh context: posterior MH or generation; auto preserves the replay variant default',
  'lookahead_steps': 'Virtual full-policy Adam horizon H; does not count as real generator updates',
  'lookahead_selector': 'nonlinear proxy or linear control; same proposals/virtual Adam updates/gates',
  'layers': 'Hidden/encoder layers (continuous AR: 2; masked diffusion: 3)',

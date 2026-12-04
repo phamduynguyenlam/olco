@@ -128,6 +128,45 @@ def test_generation_replay_keeps_sampled_rows_paired_with_saved_latents():
     torch.testing.assert_close(context.loss(policy,None),-policy.log_prob(replay_x,latents).mean()/cfg.n)
 
 
+def test_preference_transfer_at_generation_latent(tmp_path,monkeypatch):
+    from utils.posterior_ppo import PosteriorChain
+
+    sampled_latents = []
+    refreshed = []
+    sample = ContinuousOLCO.sample_solutions
+    refresh = PreferenceReplay.refresh
+
+    def sample_and_record(strategy,count):
+        endpoints = sample(strategy,count)
+        sampled_latents.append(strategy._rollout[1].clone())
+        return endpoints
+
+    def reject_mh(*args):
+        pytest.fail('Generation latent training must skip posterior MH')
+
+    def check_refresh(context,behavior,latent):
+        torch.testing.assert_close(latent,sampled_latents[-1],rtol=0,atol=0)
+        refresh(context,behavior,latent)
+        torch.testing.assert_close(context.latent,latent[context.rows],rtol=0,atol=0)
+        refreshed.append(len(context.rows))
+
+    monkeypatch.setattr(ContinuousOLCO,'sample_solutions',sample_and_record)
+    monkeypatch.setattr(PosteriorChain,'advance',reject_mh)
+    monkeypatch.setattr(PreferenceReplay,'refresh',check_refresh)
+    out = tmp_path/'generation-preference'
+    cfg = config(replay_variant='preference-transfer',fresh_latent='generation',
+                 budget=11,batch_size=3,ppo_epochs=2,out=str(out))
+    summary = train(cfg)
+    assert refreshed and summary['posterior_proposals']==0 and summary['posterior_latent_l2']==0
+    assert summary['fe']==summary['objective_evaluations']==11 and summary['generator_updates']==8
+    _,payload = load_checkpoint(out/'checkpoint.pt')
+    assert payload['fresh_training_context']=='generation'
+    assert payload['resolved_config'].fresh_latent=='generation'
+    assert payload['resolved_config'].replay_variant=='preference-transfer'
+    assert not replace(cfg,fresh_latent='posterior').validate().fresh_generation_latent
+    assert not replace(cfg,fresh_latent='auto').validate().fresh_generation_latent
+
+
 def test_dedup_and_elite_selection_keep_top_fitness_and_break_ties_deterministically():
     x = torch.tensor([[0,0,0],[0,0,1],[1,0,1],[1,1,0],[1,1,1],[0,1,0]])
     fitness = torch.tensor([10.,9.,1.,6.,6.,-2.],dtype=torch.double)

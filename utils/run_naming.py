@@ -53,6 +53,9 @@ def run_directory_name(config, started_at=None):
                 algorithm = f'olco-diffusion-{mode}-t{config.diffusion_steps}-{tag}'
         if config.policy_arch=='continuous-ar':
             algorithm = algorithm.replace('olco-','olco-pv-',1)
+            if config.fresh_latent!='auto':
+                tag = 'fg' if config.fresh_generation_latent else 'fmh'
+                algorithm = algorithm.replace('olco-pv-',f'olco-pv-{tag}-',1)
             if config.latent_conditioning=='bilinear':
                 algorithm += f'-bilin-r{config.latent_interaction_rank}'
             if config.hidden!=64:

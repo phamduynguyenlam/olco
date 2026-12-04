@@ -26,6 +26,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --mi-coef 0 | Optional batch contrastive MI weight, added after fitness rank; requires cross-training none and fixed order |
 | --permutation-mode fixed/independent | Natural order (default), or fresh uniform generation/training permutations; independent requires prior/random and refreshes training orders every epoch |
 | --cross-training auto/none/prior/low-pop-likelihood/posterior | Auto resolves to none for rl-eda, prior for joint-ratio and posterior for continuous-posterior-ppo |
+| --fresh-latent auto/posterior/generation | Continuous posterior PPO fresh context. `generation` skips fresh MH and keeps the selected replay loss. Auto preserves the legacy replay variant's behavior |
 | --latent-candidates 40; --latent-refresh-every 5 | Training bank size and refresh epochs |
 | --latent-pairing random/hungarian/lookahead/sinkhorn-soft | Hard matching, finite-step selection, or detached soft coupling after bank selection |
 | --ot-eps 0.1; --ot-max-iters 200 | Soft Sinkhorn temperature and iteration limit; residual tolerance 1e-6 |

@@ -70,6 +70,11 @@ def method(config):
         kl = config.get('ppo_kl_reference','training')
         clip = config.get('surrogate_clipping','on')
         local = f'/ratio={ratio}/kl={kl}/clip={clip}'
+        if config.get('policy_arch')=='continuous-ar':
+            variant = config.get('replay_variant','baseline')
+            context = {'fresh-generation':'generation','both-generation':'generation',
+                       'latent-off':'zero','replay-only':'none'}.get(variant,'posterior')
+            local += f"/fresh={config.get('fresh_training_context',context)}"
     if config.get('objective') in REPLAY_OBJECTIVES:
         variant = config.get('replay_variant','baseline')
         label = (f"{config['objective']}/{variant}/capacity={config['replay_capacity']}/coef={config['replay_coef']}"

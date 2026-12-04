@@ -46,6 +46,11 @@ training contexts. Each mode uses the same fresh oracle budget and number
 of optimizer steps once a past archive is available. The first round of
 `replay-only` only populates the archive and performs zero updates.
 
+Use `--replay-variant preference-transfer --fresh-latent generation` to
+skip fresh MH. Fresh PPO uses the endpoint's generation latent, and the
+preference term scores both the historical winner and the fresh loser at
+that same latent. `--fresh-latent auto` preserves the variant's usual behavior.
+
 ## Prefix-dependent continuous latent conditioning
 
 The default `--latent-conditioning linear` adds a variable-specific latent
