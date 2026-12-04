@@ -26,9 +26,12 @@ class ContinuousARPolicy(nn.Module):
             raise ValueError('Continuous uniform mixture must be in [0,1) and separate from the hard floor')
         self.uniform_mix = uniform_mix
         self.backbone = MaskedConditionalNetwork(dimension,2,hidden,layers,embedding_dim)
-        self.latent_weight = nn.Parameter(torch.empty(dimension,latent_dim).normal_(std=.01))
         if latent_conditioning not in ('linear','bilinear') or latent_interaction_rank<1:
             raise ValueError('Invalid latent conditioning or interaction rank')
+        if latent_dim==0 and latent_conditioning!='linear':
+            raise ValueError('Bilinear conditioning requires a nonempty latent')
+        self.latent_weight = (nn.Parameter(torch.empty(dimension,latent_dim).normal_(std=.01))
+                              if latent_dim else None)
         self.latent_conditioning = latent_conditioning
         self.latent_interaction_rank = latent_interaction_rank
         if latent_conditioning=='bilinear':
@@ -44,10 +47,10 @@ class ContinuousARPolicy(nn.Module):
     def latent_parameters(self):
         if self.latent_conditioning=='bilinear':
             return self.latent_weight,self.latent_interaction,self.context_projection
-        return (self.latent_weight,)
+        return () if self.latent_weight is None else (self.latent_weight,)
 
     def _bit_logits(self, X, U, visibility, variables, variable_index=None):
-        latent = (self.latent_weight[variables]*U).sum(-1)
+        latent = 0 if self.latent_weight is None else (self.latent_weight[variables]*U).sum(-1)
         if self.latent_conditioning=='bilinear':
             raw,hidden = self.backbone(X,visibility,variables,return_hidden=True,variable_index=variable_index)
             if visibility.ndim==3:
@@ -118,7 +121,7 @@ class ContinuousARPolicy(nn.Module):
         return contrast.double().std(dim=0,unbiased=False).mean().item()/math.sqrt(self.latent_interaction_rank)
 
     @torch.no_grad()
-    def sample(self, U, return_action_log_probs=False, orders=None):
+    def sample(self, U, return_action_log_probs=False, orders=None, *, generator=None):
         if U.ndim != 2 or U.shape[1] != self.latent_dim:
             raise ValueError('Expected Gaussian latents [B,latent_dim]')
         X = torch.zeros(len(U),self.dimension,dtype=torch.long,device=U.device)
@@ -127,11 +130,17 @@ class ContinuousARPolicy(nn.Module):
         logs = []
         ordered_logs = torch.empty_like(X,dtype=U.dtype) if orders is not None else None
         prefix = torch.zeros_like(X,dtype=torch.bool)
+        uniforms = None
+        if generator is not None:
+            uniforms = torch.rand(X.shape,device=generator.device,dtype=U.dtype,generator=generator).to(X.device)
         for j in range(self.dimension):
             variables = (torch.full((len(U),),j,device=U.device,dtype=torch.long)
                          if orders is None else orders[:,j])
             logits = self._logits(X,U,prefix,variables,variable_index=j if orders is None else None)
-            bits = torch.distributions.Categorical(logits=logits).sample()
+            if uniforms is None:
+                bits = torch.distributions.Categorical(logits=logits).sample()
+            else:
+                bits = (uniforms[:,j]>=logits.softmax(-1)[:,0]).long()
             X.scatter_(1,variables[:,None],bits[:,None])
             observed = logits.log_softmax(-1).gather(1,bits[:,None]).squeeze(1)
             if orders is None:
@@ -159,7 +168,7 @@ class ContinuousARPolicy(nn.Module):
 
     def parameter_counts(self):
         return {'backbone':sum(p.numel() for p in self.backbone.parameters()),
-                'latent':self.latent_weight.numel(),
+                'latent':0 if self.latent_weight is None else self.latent_weight.numel(),
                 **({'latent_adapter':self.latent_interaction.numel()+self.context_projection.numel()}
                    if self.latent_conditioning=='bilinear' else {}),
                 'total':sum(p.numel() for p in self.parameters())}

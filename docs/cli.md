@@ -1,7 +1,8 @@
 # OLCO CLI
 
 `python run.py --help` is the current full option list. The main entry point
-supports continuous-ar and masked diffusion. Adam resets once per population.
+supports continuous-ar, unconditional AR, and masked diffusion. The main policy's
+Adam resets once per population.
 Structural diagnostics, graph/gate flags,
 and the legacy DAG optimizer flags have been removed.
 Their historical instructions are archived at [history/cli_dag_legacy.md](history/cli_dag_legacy.md).
@@ -16,7 +17,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --replay-pool-size; --replay-capacity; --replay-topk | Limits for the historical candidate pool, replay view, and mandatory highest-fitness entries |
 | --replay-batch-size; --replay-latent-candidates; --replay-temperature; --replay-coef | Replay sampling, frozen latent bank and auxiliary loss settings |
 | --replay-variant; --replay-ot-eps; --replay-ot-iters | Replay mode and balanced replay Sinkhorn controls. Modes are `baseline`, `latent-off`, `balanced`, `preference-transfer`, `fresh-generation`, `replay-generation`, `both-generation`, and `replay-only` |
-| --policy-arch continuous-ar/masked-diffusion | Generator architecture. Pair masked diffusion with a diffusion objective |
+| --policy-arch continuous-ar/ar/masked-diffusion | Generator architecture. Pair unconditional AR with `prior-ppo` and masked diffusion with a diffusion objective |
 | --diffusion-steps 16; --attention-heads 4; --ffn-dim 256 | Reveal stages and bidirectional Transformer settings |
 | --trajectory-training auto/same/cross/posterior | Generation schedule, independent redraw or posterior MH. Auto selects by objective |
 | --posterior-refresh-every 5; --posterior-mh-steps 4 | Updates between posterior refreshes and MH steps per refresh |
@@ -27,6 +28,9 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 | --permutation-mode fixed/independent | Natural order (default), or fresh uniform generation/training permutations; independent requires prior/random and refreshes training orders every epoch |
 | --cross-training auto/none/prior/low-pop-likelihood/posterior | Auto resolves to none for rl-eda, prior for joint-ratio and posterior for continuous-posterior-ppo |
 | --fresh-latent auto/posterior/generation | Continuous posterior PPO fresh context. `generation` skips fresh MH and keeps the selected replay loss. Auto preserves the legacy replay variant's behavior |
+| --prior-mode off/empirical/learned | With `--policy-arch ar --objective prior-ppo --latent-dim 0`, use fresh PPO alone, add elite NLL, or distill an online AR prior |
+| --prior-coef; --prior-warmup-fe; --prior-capacity | Auxiliary loss weight, evaluated-solution threshold, and maximum unique elites |
+| --prior-every; --prior-steps; --prior-batch-size; --prior-samples; --prior-lr | Prior activation and learned-fit interval, fit update count, fit minibatch size, frozen auxiliary panel size, and prior learning rate |
 | --latent-candidates 40; --latent-refresh-every 5 | Training bank size and refresh epochs |
 | --latent-pairing random/hungarian/lookahead/sinkhorn-soft | Hard matching, finite-step selection, or detached soft coupling after bank selection |
 | --ot-eps 0.1; --ot-max-iters 200 | Soft Sinkhorn temperature and iteration limit; residual tolerance 1e-6 |

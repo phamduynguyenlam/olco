@@ -42,10 +42,10 @@ def read_runs(inputs):
     for path in sorted(paths):
         config = json.loads(path.read_text(encoding='utf-8'))
         architecture = config.get('architecture_id',config.get('architecture'))
-        if architecture not in ('continuous-ar-v1','masked-diffusion-v1'):
+        if architecture not in ('continuous-ar-v1','masked-diffusion-v1','unconditional-ar-v1'):
             legacy += 1
             continue
-        config.setdefault('policy_arch',architecture.removesuffix('-v1'))
+        config.setdefault('policy_arch','ar' if architecture=='unconditional-ar-v1' else architecture.removesuffix('-v1'))
         config.setdefault('objective','rl-eda')
         if architecture=='continuous-ar-v1' and config['objective']=='rl-eda' and 'objective_id' not in config and config.get('reward') in (None,'raw'):
             config['reward']='rank'
@@ -64,6 +64,8 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('objective')=='prior-ppo':
+        return f"prior-ppo/{config['prior_mode']}/coef={config['prior_coef']:g}"
     local = ''
     if config.get('objective') in POSTERIOR_OBJECTIVES:
         ratio = config.get('ppo_ratio_reference','training')
@@ -127,6 +129,8 @@ def problem_group(config):
     if config.get('objective') in POSTERIOR_OBJECTIVES:
         keys += ('ppo_clip','ppo_entropy_coef','ppo_uniform_mix','posterior_mh_steps','posterior_refresh_every')
         keys += ('posterior_reveal_block',) if config.get('policy_arch')=='masked-diffusion' else ('utility_scale','posterior_pcn_beta')
+    if config.get('objective')=='prior-ppo':
+        keys += ('ppo_clip','ppo_entropy_coef','ppo_uniform_mix')
     if config.get('objective') in REPLAY_OBJECTIVES:
         keys += ('replay_pool_size','replay_topk','replay_batch_size','replay_latent_candidates','replay_temperature')
     if config.get('objective')=='continuous-posterior-ppo-replay':

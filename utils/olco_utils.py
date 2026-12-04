@@ -3,18 +3,24 @@ from .continuous_policy import ContinuousARPolicy
 from main_olco import OBJECTIVE_IDS
 from .replay_weighted_likelihood import REPLAY_OT_TOL,REPLAY_SETTINGS
 
-ARCHITECTURES = {'continuous-ar':'continuous-ar-v1','masked-diffusion':'masked-diffusion-v1'}
+ARCHITECTURES = {'continuous-ar':'continuous-ar-v1','masked-diffusion':'masked-diffusion-v1',
+                 'ar':'unconditional-ar-v1'}
 
 
 def make_policy(config,alphabet_size,device='cpu'):
-    uniform_mix = config.ppo_uniform_mix if config.uses_posterior_ppo else 0.
+    uniform_mix = config.ppo_uniform_mix if config.uses_categorical_ppo else 0.
     if config.policy_arch=='masked-diffusion':
         from .diffusion_policy import MaskedDiffusionPolicy
         return MaskedDiffusionPolicy(config.n,alphabet_size,config.diffusion_steps,config.hidden,
             config.layers,config.attention_heads,config.ffn_dim,uniform_mix=uniform_mix,
             likelihood_chunk_size=config.likelihood_chunk_size).to(device)
-    if config.policy_arch!='continuous-ar' or alphabet_size!=2:
-        raise ValueError('OLCO supports continuous-ar with a binary alphabet only')
+    if alphabet_size!=2:
+        raise ValueError('OLCO autoregressive policies require a binary alphabet')
+    if config.policy_arch=='ar':
+        from .unconditional_policy import UnconditionalARPolicy
+        return UnconditionalARPolicy(config.n,config.hidden,config.layers,config.embedding_dim,uniform_mix).to(device)
+    if config.policy_arch!='continuous-ar':
+        raise ValueError(f'Unsupported policy architecture: {config.policy_arch}')
     policy = ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
         config.embedding_dim,config.likelihood_chunk_size,config.probability_floor,uniform_mix=uniform_mix,
         latent_conditioning=config.latent_conditioning,latent_interaction_rank=config.latent_interaction_rank,
@@ -58,6 +64,28 @@ def replay_metadata(config):
 
 
 def policy_metadata(policy,config):
+    if config.objective=='prior-ppo':
+        counts = policy.parameter_counts()
+        prior_count = counts['total'] if config.prior_enabled and config.prior_mode=='learned' else 0
+        auxiliary = ({'learned':' + prior||live conditional KL','empirical':' + elite NLL'}[config.prior_mode]
+                     if config.prior_enabled else '')
+        return {
+            'architecture_id':ARCHITECTURES['ar'], 'policy_arch':'ar',
+            'objective_id':OBJECTIVE_IDS[config.objective], 'optimizer':'adam',
+            'order':'fixed-natural', 'effective_cross_training':'none',
+            'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
+            'probability_convention':'softmax plus uniform mixture',
+            'effective_reward':'rank', 'effective_baseline':'none',
+            'surrogate':'clipped local categorical PPO'+auxiliary,
+            'ratio_scope':'per-bit', 'kl_direction':'old||live', 'surrogate_clipping':'on',
+            'ppo_ratio_reference':config.resolved_ratio_reference, 'ppo_kl_reference':config.resolved_kl_reference,
+            'parameter_counts':counts, 'parameter_count':counts['total'],
+            'policy_parameter_count':counts['total'], 'prior_parameter_count':prior_count,
+            'total_trainable_model_parameters':counts['total']+prior_count,
+            'prior_target':'top-fitness-unique-archive' if config.prior_enabled else None,
+            'prior_direction':'prior||live' if prior_count else None,
+            'prior_teacher_lag':'next-population' if config.prior_enabled else None,
+        }
     if config.uses_posterior_ppo:
         diffusion = policy.policy_arch=='masked-diffusion'
         replay_only = config.replay_variant=='replay-only'

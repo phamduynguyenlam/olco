@@ -23,6 +23,9 @@ METRICS=['policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalt
 
 def train_continuous(config):
     fields = []
+    if config.objective=='prior-ppo':
+        from eda_strategies.PriorPPO import PRIOR_PPO_FIELDS
+        fields.extend(PRIOR_PPO_FIELDS)
     if config.uses_posterior_ppo:
         fields.extend((*POSTERIOR_PPO_FIELDS,'posterior_latent_l2','latent_context_sensitivity','ratio_mean','ratio_max'))
     if config.uses_replay:
@@ -89,9 +92,9 @@ def run_populations(config,extra_fields):
             logger.write(row)
             if counter.queries in REPORT_FES:
                 best_by_fe[str(counter.queries)] = best
-            if strategy.latent_records:
+            if records := getattr(strategy,'latent_records',None):
                 with (out/'latents.jsonl').open('a',encoding='utf-8') as stream:
-                    for record in strategy.latent_records:
+                    for record in records:
                         stream.write(json.dumps({'fe':counter.queries,**record},allow_nan=False)+'\n')
             if step%config.log_every==0 or not counter.remaining:
                 line('TRAIN',train_log_values(row),path=terminal)

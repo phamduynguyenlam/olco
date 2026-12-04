@@ -1,0 +1,78 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 10000
+unique_solutions: 2255
+duplicates: 7745
+duplicate_rate: 0.7745
+policy_arch: "ar"
+step: 1000
+best: 632.0
+mean_reward: 585.4000244140625
+policy_loss: -0.0007116843480616808
+fresh_policy_loss: -0.0007116843480616808
+ppo_actor_loss: -0.0021006842143833637
+kl: 0.001388999866321683
+kl_penalty: 0.001388999866321683
+ppo_entropy: 0.024631237611174583
+ppo_clip_fraction: 0.0015625000232830644
+ratio_mean: 0.9982186555862427
+ratio_max: 1.2652268409729004
+grad_norm: 0.006772962285070552
+generator_updates: 50000
+population_unique_fraction: 0.3
+advantage_mean: 0.0
+advantage_std: 0.6382847428321838
+prior_mode: "off"
+prior_ready: false
+prior_version_used: 0
+prior_aux_loss_before: 0.0
+prior_aux_loss_after: 0.0
+prior_loss_weighted: 0.0
+prior_sample_seconds: 0.0
+prior_fit_this_round: false
+prior_fit_train_nll: null
+prior_fit_val_nll: null
+prior_fit_seconds: 0.0
+prior_version_after: 0
+prior_updates_total: 0
+prior_archive_size: 0
+elapsed: 810.6547413999797
+architecture_id: "unconditional-ar-v1"
+objective_id: "prior-ppo-v1"
+optimizer: "adam"
+order: "fixed-natural"
+effective_cross_training: "none"
+input_encoding: "masked-onehot+visibility+target-embedding"
+combiner_type: "per-variable-prefix-mlp"
+probability_convention: "softmax plus uniform mixture"
+effective_reward: "rank"
+effective_baseline: "none"
+surrogate: "clipped local categorical PPO"
+ratio_scope: "per-bit"
+kl_direction: "old||live"
+surrogate_clipping: "on"
+ppo_ratio_reference: "training"
+ppo_kl_reference: "training"
+parameter_counts:
+  backbone: 3836160
+  latent: 0
+  total: 3836160
+parameter_count: 3836160
+policy_parameter_count: 3836160
+prior_parameter_count: 0
+total_trainable_model_parameters: 3836160
+prior_target: null
+prior_direction: null
+prior_teacher_lag: null
+started_at: "2026-12-04T17:44:22.358639+07:00"
+time_zone: "Asia/Saigon"
+architecture: "unconditional-ar-v1"
+out: "runs\\olco-prior-ppo-off-c0_qubo128-t5-puboi-i1-s0_20261204-174422-358639"
+best_solution: [0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0]
+best_by_fe:
+  1000: 548.0
+  2000: 576.0
+  5000: 620.0
+  10000: 632.0
+native_objective_score: 632.0
+instance_id: "puboi_evo_n_128_t_5_i_1"

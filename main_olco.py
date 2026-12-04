@@ -11,6 +11,7 @@ OBJECTIVE_IDS = {
     'continuous-posterior-ppo-replay': 'continuous-posterior-ppo-replay-v1',
     'diffusion-posterior-ppo': 'diffusion-posterior-ppo-v1',
     'diffusion-posterior-ppo-replay': 'diffusion-posterior-ppo-replay-v1',
+    'prior-ppo': 'prior-ppo-v1',
 }
 CONTINUOUS_POSTERIOR_OBJECTIVES = ('continuous-posterior-ppo','continuous-posterior-ppo-replay')
 DIFFUSION_POSTERIOR_OBJECTIVES = ('diffusion-posterior-ppo','diffusion-posterior-ppo-replay')
@@ -78,6 +79,15 @@ class Config:
     replay_variant: str = 'baseline'
     replay_ot_eps: float = .25
     replay_ot_iters: int = 1000
+    prior_mode: str = 'off'
+    prior_coef: float = .1
+    prior_warmup_fe: int = 200
+    prior_capacity: int = 128
+    prior_every: int = 10
+    prior_steps: int = 50
+    prior_batch_size: int = 32
+    prior_samples: int = 32
+    prior_lr: float = .0001
     ppo_epochs: int = 50
     hidden: int | None = None
     layers: int | None = None
@@ -112,7 +122,8 @@ class Config:
             raise ValueError('diffusion-path-ratio was removed; choose a diffusion posterior PPO or weighted ELBO objective')
         choices = {'problem':('qubo','nk'),
             'instance_source':('generated','file','rl-eda'),
-            'policy_arch':('continuous-ar','masked-diffusion'),
+            'policy_arch':('continuous-ar','masked-diffusion','ar'),
+            'prior_mode':('off','empirical','learned'),
             'objective':tuple(OBJECTIVE_IDS), 'reward':('auto','rank','raw'),
             'permutation_mode':('fixed','independent'), 'latent_conditioning':('linear','bilinear'),
             'cross_training':('auto','none','prior','low-pop-likelihood','posterior'),
@@ -127,6 +138,22 @@ class Config:
             if getattr(self,name) not in options:
                 raise ValueError(f'{name} must be one of {options}')
         diffusion = self.policy_arch=='masked-diffusion'
+        prior_ppo = self.objective=='prior-ppo'
+        if (self.policy_arch=='ar')!=prior_ppo:
+            raise ValueError('prior-ppo requires --policy-arch ar and vice versa')
+        if not prior_ppo and self.prior_mode!='off':
+            raise ValueError('An active prior mode requires --objective prior-ppo')
+        if prior_ppo:
+            if (self.latent_dim!=0 or self.resolved_cross_training!='none'
+                    or self.resolved_trajectory_training!='same' or self.resolved_reward!='rank'):
+                raise ValueError('prior-ppo requires latent-dim 0, no cross-training, and rank reward')
+            if not math.isfinite(self.prior_coef) or self.prior_coef<0:
+                raise ValueError('prior-coef must be finite and nonnegative')
+            if self.prior_warmup_fe<0 or min(self.prior_capacity,self.prior_every,self.prior_steps,
+                    self.prior_batch_size,self.prior_samples)<1:
+                raise ValueError('Prior warmup must be nonnegative and prior sizes and intervals must be positive')
+            if not math.isfinite(self.prior_lr) or self.prior_lr<=0:
+                raise ValueError('prior-lr must be finite and positive')
         if self.latent_interaction_rank<1:
             raise ValueError('latent-interaction-rank must be positive')
         if self.latent_conditioning=='bilinear' and self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES:
@@ -140,7 +167,7 @@ class Config:
             raise ValueError('fresh-latent requires a continuous posterior PPO fresh loss with active latents')
         if (self.resolved_trajectory_training=='posterior')!=(self.objective in DIFFUSION_POSTERIOR_OBJECTIVES):
             raise ValueError('Posterior trajectory training requires a diffusion posterior PPO objective and vice versa')
-        if not self.uses_posterior_ppo:
+        if not self.uses_categorical_ppo:
             if self.ratio_reference!='auto' and (self.objective,self.ratio_reference)!=('rl-eda','generation'):
                 raise ValueError('ratio-reference is configurable for posterior PPO; RL-EDA uses generation')
             if self.objective=='joint-ratio' and self.kl_reference=='generation':
@@ -148,20 +175,21 @@ class Config:
             if diffusion and self.kl_reference!='auto':
                 raise ValueError('kl-reference is fixed for diffusion objectives')
         if self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES:
-            supported = ('auto','on') if self.uses_posterior_ppo else ('auto','off') if self.objective=='rl-eda' else ('auto',)
+            supported = ('auto','on') if self.uses_categorical_ppo else ('auto','off') if self.objective=='rl-eda' else ('auto',)
             if self.surrogate_clipping not in supported:
                 raise ValueError(f'surrogate-clipping for {self.objective} must be one of {supported}')
-        if self.uses_posterior_ppo:
+        if self.uses_categorical_ppo:
             if (self.permutation_mode!='fixed' or self.mi_coef!=0
                     or self.latent_pairing!='random' or self.latent_pairing_cost!='logprob'
                     or self.probability_floor!=0):
-                raise ValueError('Posterior PPO uses the uniform mixture; leave permutation, MI, pairing and hard floor at their defaults')
+                raise ValueError('Categorical PPO uses the uniform mixture; leave permutation, MI, pairing and hard floor at their defaults')
             if not 0<self.ppo_uniform_mix<1 or (self.resolved_surrogate_clipping=='on' and not 0<self.ppo_clip<1):
                 raise ValueError('Posterior PPO uniform mixture and enabled clipping epsilon must be in (0,1)')
             if not math.isfinite(self.ppo_entropy_coef) or self.ppo_entropy_coef<0:
                 raise ValueError('ppo-entropy-coef must be finite and nonnegative')
             if not math.isfinite(self.utility_scale) or self.utility_scale<=0:
                 raise ValueError('utility-scale must be finite and positive')
+        if self.uses_posterior_ppo:
             if min(self.posterior_refresh_every,self.posterior_mh_steps,self.posterior_reveal_block)<1:
                 raise ValueError('Posterior refresh interval, MH steps and reveal block must be positive')
             if not 0<self.posterior_pcn_beta<=1:
@@ -221,7 +249,7 @@ class Config:
                      'log_every','save_every','threads'):
             if getattr(self,name)<1:
                 raise ValueError(f'{name} must be positive')
-        if not diffusion:
+        if not diffusion and not prior_ppo:
             for name in ('latent_dim','latent_candidates','latent_refresh_every','lookahead_candidates',
                          'lookahead_steps','ot_max_iters','soft_coupling_chunk_size'):
                 if getattr(self,name)<1:
@@ -262,16 +290,24 @@ class Config:
         return self.objective in POSTERIOR_OBJECTIVES
 
     @property
+    def uses_categorical_ppo(self):
+        return self.uses_posterior_ppo or self.objective=='prior-ppo'
+
+    @property
+    def prior_enabled(self):
+        return self.objective=='prior-ppo' and self.prior_mode!='off' and self.prior_coef>0
+
+    @property
     def resolved_ratio_reference(self):
         if self.ratio_reference!='auto':
             return self.ratio_reference
-        return 'training' if self.uses_posterior_ppo else 'generation'
+        return 'training' if self.uses_categorical_ppo else 'generation'
 
     @property
     def resolved_kl_reference(self):
         if self.kl_reference!='auto':
             return self.kl_reference
-        if self.uses_posterior_ppo or self.objective=='joint-ratio':
+        if self.uses_categorical_ppo or self.objective=='joint-ratio':
             return 'training'
         return 'generation' if self.objective=='rl-eda' else 'auto'
 
@@ -279,7 +315,7 @@ class Config:
     def resolved_surrogate_clipping(self):
         if self.surrogate_clipping!='auto':
             return self.surrogate_clipping
-        return 'on' if self.uses_posterior_ppo else 'off'
+        return 'on' if self.uses_categorical_ppo else 'off'
 
     @property
     def uses_replay(self):
@@ -314,10 +350,19 @@ class Config:
                 'kl_reference':self.resolved_kl_reference,
                 **({'ratio_reference':self.resolved_ratio_reference,
                     'surrogate_clipping':self.resolved_surrogate_clipping}
-                   if self.uses_posterior_ppo else {})}
+                   if self.uses_categorical_ppo else {})}
 
 
 HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
+ 'prior_mode': 'Unconditional prior PPO auxiliary: off, empirical, or learned',
+ 'prior_coef': 'Weight of the prior auxiliary loss',
+ 'prior_warmup_fe': 'Minimum evaluated solutions before prior activation',
+ 'prior_capacity': 'Maximum unique elites retained',
+ 'prior_every': 'Population interval for fitting the learned prior',
+ 'prior_steps': 'Adam updates per learned prior fit',
+ 'prior_batch_size': 'Elite minibatch size for prior fitting',
+ 'prior_samples': 'Fixed auxiliary panel size per population',
+ 'prior_lr': 'Learning rate for the learned prior',
  'latent_conditioning': 'Continuous latent conditioning: linear or context-dependent bilinear',
  'latent_interaction_rank': 'Rank of the bilinear continuous latent adapter',
  'objective': ', '.join(OBJECTIVE_IDS),
@@ -351,7 +396,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'soft_coupling_chunk_size': 'Soft bank columns per backward chunk; one optimizer step per epoch',
  'permutation_mode': 'fixed: natural order; independent: uniform generation order per solution and fresh uniform training order every Adam epoch (prior/random pilot only)',
  'instance_seed': 'Benchmark seed independent of training seed',
- 'policy_arch': 'continuous-ar or masked-diffusion',
+ 'policy_arch': 'continuous-ar, masked-diffusion, or unconditional ar',
  'latent_pairing_cost': 'continuous bank cost: logprob (default, reverse NLL) or alignment (centered '
                         'raw-fitness reference; output-layer + latent-W gradients)',
  'lookahead_max_probe_kl': 'Trust gate: conditional live||virtual KL summed over bits, mean over behavior '

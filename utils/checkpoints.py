@@ -81,7 +81,7 @@ def load_checkpoint(path,device='cpu'):
         saved['reward']='rank'
     unknown=set(saved)-set(Config.__dataclass_fields__)
     if unknown:
-        label = 'continuous' if architecture==ARCHITECTURE else 'diffusion'
+        label = {'ar':'AR','continuous-ar':'continuous','masked-diffusion':'diffusion'}[saved['policy_arch']]
         raise ValueError(f'Unknown {label} checkpoint config fields: {sorted(unknown)}')
     config=Config(**saved).validate()
     if config.uses_replay and config.replay_coef>0:
@@ -93,6 +93,17 @@ def load_checkpoint(path,device='cpu'):
             raise ValueError('Replay checkpoint candidate pool does not match its config')
     policy=make_policy(config,payload['benchmark'].alphabet_size,device)
     policy.load_state_dict(payload['policy'],strict=True)
+    if config.objective=='prior-ppo':
+        state = payload.get('online_prior')
+        if config.prior_enabled:
+            from .online_prior import OnlinePrior
+            if not isinstance(state,dict) or state.get('round_id')!=payload.get('step'):
+                raise ValueError('Prior checkpoint is missing online prior state for its population')
+            prior = OnlinePrior(policy,config,device)
+            prior.load_state_dict(state)
+            payload['restored_prior'] = prior
+        elif state is not None:
+            raise ValueError('Disabled prior checkpoint unexpectedly contains online prior state')
     if config.latent_off and any(parameter.detach().count_nonzero().item() for parameter in policy.latent_parameters()):
         raise ValueError('Latent-off checkpoint must have zero latent parameters')
     payload['structural_distribution'],payload['resolved_config']=None,config

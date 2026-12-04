@@ -49,3 +49,14 @@ def preference_transfer_loss(live_winner_joint_log_probs, live_loser_joint_log_p
     if not margin.numel():
         return margin.sum(), {'preference_margin':margin.detach().sum()}
     return -F.logsigmoid(margin).mean()/dimension, {'preference_margin':margin.detach().mean()}
+
+
+def prior_distillation_loss(live_log_probs, teacher_log_probs):
+    """Mean conditional KL from a frozen teacher to the live policy."""
+    teacher = teacher_log_probs.detach()
+    return (teacher.exp() * (teacher - live_log_probs)).sum(-1).mean()
+
+
+def empirical_prior_loss(live_log_probs, actions):
+    """Mean negative log likelihood per variable on the elite panel."""
+    return -live_log_probs.gather(-1, actions.long().unsqueeze(-1)).mean()

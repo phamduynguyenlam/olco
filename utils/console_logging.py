@@ -22,7 +22,12 @@ def config_log_values(config,out):
         values.update(permutation_mode='independent',training_permutation_refresh_every=1)
     joint = config.get('objective')=='joint-ratio'
     posterior = config.get('objective','').endswith(('-posterior-ppo','-posterior-ppo-replay'))
-    if posterior:
+    if config.get('objective')=='prior-ppo':
+        settings = ('hidden','layers','embedding_dim','ppo_clip','ppo_entropy_coef','ppo_uniform_mix',
+                    'ppo_epochs','lr','grad_clip','prior_mode','prior_coef','prior_warmup_fe',
+                    'prior_capacity','prior_every','prior_steps','prior_batch_size','prior_samples','prior_lr',
+                    'policy_parameter_count','prior_parameter_count','total_trainable_model_parameters')
+    elif posterior:
         model = ('diffusion_steps','hidden','layers','attention_heads','ffn_dim','trajectory_training',
                  'posterior_reveal_block') if diffusion else ('latent_dim','latent_conditioning',
                      'latent_interaction_rank','hidden','posterior_pcn_beta')
@@ -88,6 +93,9 @@ def train_log_values(row,gate_name=None):
     if 'replay_enabled' in row:
         values['fresh_policy_loss'] = row['fresh_policy_loss']
         values.update({key:value for key,value in row.items() if key.startswith('replay_')})
+    if 'prior_mode' in row:
+        values['fresh_policy_loss'] = row['fresh_policy_loss']
+        values.update({key:value for key,value in row.items() if key.startswith(('prior_','ppo_','advantage_'))})
     return values
 
 
