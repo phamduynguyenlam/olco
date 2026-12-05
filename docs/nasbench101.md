@@ -19,10 +19,16 @@ with uniform exploration. The same support applies to fresh PPO and replay.
 A graph with more than 9 encoded edges or with no path from input to output
 gets fitness 0 and costs one FE. For other graphs, the evaluator prunes nodes
 outside input-to-output paths and looks up the isomorphism-invariant hash.
-The objective is mean validation accuracy across the 3 official repeats.
-The BB-DOB wrapper queries a randomly chosen repeat and reports validation
-error. Keep this difference in mind when comparing curves. Logs record the
-invalid count for each population and its cumulative rate.
+Each valid evaluation samples one of the three official repeats uniformly
+and reports its validation accuracy. Repeated evaluations of the same
+architecture draw again. Both runners seed the oracle RNG from the run seed,
+independently of the policy RNG. Invalid graphs keep fitness 0 and do not
+draw a repeat. OLCO logs the invalid count for each population and its
+cumulative rate.
+
+Run the installer again to build `nasbench_only108_repeats.sqlite3` from an
+existing official TFRecord. Older mean-score indexes and research logs are
+separate from this evaluation protocol.
 
 Example for conditional transfer without latents and with fixed replay
 coefficient 1. The replay temperature is 0.01 on the accuracy scale [0,1].

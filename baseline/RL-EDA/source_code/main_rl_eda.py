@@ -108,7 +108,7 @@ if __name__ == '__main__':
         if args.nb_restarts<1 or args.lambda_<1 or args.budget<1 or args.budget%args.lambda_:
             parser.error('nasbench101 requires positive restarts and a positive budget divisible by lambda_')
         try:
-            nasbench = NASBench101(args.instance_path or DEFAULT_INDEX)
+            nasbench = NASBench101(args.instance_path or DEFAULT_INDEX,seed=args.seed)
         except (OSError, ValueError) as error:
             parser.error(str(error))
     validate_replay_options(parser, args)

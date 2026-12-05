@@ -1,9 +1,11 @@
+import random
+import pickle
 import sqlite3
 
 import pytest
 import torch
 
-from benchmark_functions.nasbench101 import ACTION_SIZES, EDGE_ROWS, EDGE_COLS, NASBench101, architecture_hash
+from benchmark_functions.nasbench101 import ACTION_SIZES, EDGE_ROWS, EDGE_COLS, INDEX_FORMAT, NASBench101, architecture_hash
 from main_olco import Config
 from utils.elite_replay import EliteReplayBuffer
 from utils.loss import per_bit_surrogate_loss
@@ -25,9 +27,9 @@ def test_graph_validity_pruning_and_operation_labels(tmp_path):
     assert architecture_hash(op1)!=architecture_hash(op2)
     with sqlite3.connect(path) as db:
         db.execute('CREATE TABLE metadata(key TEXT, value TEXT)')
-        db.execute("INSERT INTO metadata VALUES ('format','olco-nasbench101-v1')")
+        db.execute("INSERT INTO metadata VALUES ('format',?)",(INDEX_FORMAT,))
         db.execute('CREATE TABLE scores(digest TEXT, validation REAL)')
-        db.executemany('INSERT INTO scores VALUES (?,?)',[(architecture_hash(direct),.8),(architecture_hash(op1),.9)])
+        db.executemany('INSERT INTO scores VALUES (?,?)',[(architecture_hash(direct),.8),(architecture_hash(op1),.9)]*3)
     benchmark = NASBench101(path)
     too_many = encoded(list(zip(EDGE_ROWS,EDGE_COLS,strict=True))[:10])
     batch = torch.tensor([direct, pruned, op1, encoded(), too_many])
@@ -38,6 +40,31 @@ def test_graph_validity_pruning_and_operation_labels(tmp_path):
     batch[0,0] = 2
     with pytest.raises(ValueError,match='edges must be binary'):
         benchmark.evaluate(batch)
+
+
+def test_repeat_draws_are_per_valid_attempt_seeded_and_pickleable(tmp_path):
+    path = tmp_path/'repeats.sqlite3'
+    valid = encoded([(0,6)])
+    scores = [.7,.8,.95]
+    with sqlite3.connect(path) as db:
+        db.execute('CREATE TABLE metadata(key TEXT, value TEXT)')
+        db.execute("INSERT INTO metadata VALUES ('format',?)",(INDEX_FORMAT,))
+        db.execute('CREATE TABLE scores(digest TEXT, validation REAL)')
+        db.executemany('INSERT INTO scores VALUES (?,?)',[(architecture_hash(valid),s) for s in scores])
+    benchmark = NASBench101(path,seed=42)
+    reference = random.Random(42)
+    global_state = random.getstate()
+    batch = torch.tensor([encoded(),valid,valid,valid])
+    expected = torch.tensor([0.,*(reference.choice(scores) for _ in range(3))])
+    torch.testing.assert_close(benchmark.evaluate(batch),expected,rtol=0,atol=0)
+    assert benchmark.last_invalid==1 and random.getstate()==global_state
+    restored = pickle.loads(pickle.dumps(benchmark))
+    expected = torch.tensor([0.,*(reference.choice(scores) for _ in range(3))])
+    torch.testing.assert_close(restored.evaluate(batch),expected,rtol=0,atol=0)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE metadata SET value='olco-nasbench101-v1'")
+    with pytest.raises(ValueError,match='per-repeat index'):
+        NASBench101(path)
 
 
 @pytest.mark.parametrize('uniform', [0.,.005])

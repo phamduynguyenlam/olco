@@ -137,7 +137,7 @@ def load_bot(path, n, k, modes):
 def make_benchmark(config):
     if config.problem == "nasbench101":
         from benchmark_functions.nasbench101 import DEFAULT_INDEX, NASBench101
-        return NASBench101(config.instance_path or DEFAULT_INDEX)
+        return NASBench101(config.instance_path or DEFAULT_INDEX,seed=config.seed)
     if config.problem == "bot":
         from benchmark_functions.bot import instance_filename
         from .bot import BestOfTraps

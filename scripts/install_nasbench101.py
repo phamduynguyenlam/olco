@@ -13,7 +13,7 @@ from urllib.request import urlretrieve
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from benchmark_functions.nasbench101 import DEFAULT_INDEX
+from benchmark_functions.nasbench101 import DEFAULT_INDEX, INDEX_FORMAT
 
 
 URL = 'https://storage.googleapis.com/nasbench/nasbench_only108.tfrecord'
@@ -65,7 +65,7 @@ def build_index(source, target, sha256):
     try:
         with closing(sqlite3.connect(partial)) as db, db:
             db.execute('CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID')
-            db.execute('CREATE TABLE scores(digest TEXT PRIMARY KEY, validation REAL, test REAL, repeats INTEGER) WITHOUT ROWID')
+            db.execute('CREATE TABLE scores(digest TEXT NOT NULL, validation REAL NOT NULL, test REAL NOT NULL)')
 
             def results():
                 for key, epochs, _, _, encoded in records(source):
@@ -74,15 +74,15 @@ def build_index(source, target, sha256):
                     final = metrics.FromString(b64decode(encoded)).evaluation_data[-1]
                     yield key, final.validation_accuracy, final.test_accuracy
 
-            db.executemany('INSERT INTO scores VALUES (?, ?, ?, 1) ON CONFLICT(digest) DO UPDATE SET '
-                           'validation=validation+excluded.validation,test=test+excluded.test,repeats=repeats+1',
-                           results())
-            count, lowest, highest = db.execute('SELECT COUNT(*), MIN(repeats), MAX(repeats) FROM scores').fetchone()
+            db.executemany('INSERT INTO scores VALUES (?, ?, ?)',results())
+            db.execute('CREATE INDEX scores_by_digest ON scores(digest)')
+            count, lowest, highest = db.execute(
+                'SELECT COUNT(*), MIN(repeats), MAX(repeats) '
+                'FROM (SELECT COUNT(*) AS repeats FROM scores GROUP BY digest)').fetchone()
             if (count, lowest, highest) != (423624, 3, 3):
                 raise ValueError(f'Unexpected NAS-Bench-101 table size or repeat counts: {count}, {lowest}, {highest}')
-            db.execute('UPDATE scores SET validation=validation/repeats,test=test/repeats')
             db.executemany('INSERT INTO metadata VALUES (?,?)',
-                           [('format', 'olco-nasbench101-v1'), ('sha256', sha256), ('dataset_url', URL)])
+                           [('format', INDEX_FORMAT), ('sha256', sha256), ('dataset_url', URL)])
         partial.replace(target)
         return count
     finally:
