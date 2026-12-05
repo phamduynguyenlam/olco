@@ -117,7 +117,7 @@ def test_txt_constant_singleton_repeated_terms(tmp_path):
 
 
 def test_bundled_rl_eda_qubo_catalog_and_integrity():
-    root = Path(__file__).resolve().parents[1]/'instances'/'QUBO'
+    root = Path(__file__).resolve().parents[1]/'problems'/'QUBO'
     with (root/'catalog.csv').open(newline='', encoding='utf-8') as handle:
         rows = list(csv.DictReader(handle))
     assert len(rows) == 180
@@ -133,12 +133,38 @@ def test_bundled_rl_eda_qubo_catalog_and_integrity():
 
 
 def test_rl_eda_directory_resolution_and_bundled_default():
-    for directory in (None, str(Path(__file__).resolve().parents[1]/'instances'),
-                      str(Path(__file__).resolve().parents[1]/'instances'/'QUBO')):
-        config = Config(instance_source='rl-eda', instance_path=directory, n=64, epistasis=0, instance='1')
+    for directory in (None, str(Path(__file__).resolve().parents[1]/'problems'),
+                      str(Path(__file__).resolve().parents[1]/'problems'/'QUBO')):
+        config = Config(instance_path=directory, n=64, epistasis=0, instance='1')
         config.validate()
         benchmark = make_benchmark(config)
         assert benchmark.instance_id == 'puboi_evo_n_64_t_0_i_1'
         assert benchmark.instance_metadata['source'].endswith('.txt')
     with pytest.raises(FileNotFoundError, match='IDs are 1..10'):
-        make_benchmark(Config(instance_source='rl-eda', n=64, epistasis=0, instance='0'))
+        make_benchmark(Config(n=64, epistasis=0, instance='0'))
+
+
+def test_nk_catalog_covers_all_seeds_for_both_alphabets():
+    from benchmark_functions.catalog import NK_INSTANCE_COUNT, NK_SHAPES
+
+    for problem,alphabet in [('nk',2), ('nk3',3)]:
+        for n,k in NK_SHAPES:
+            hashes = set()
+            for instance in range(NK_INSTANCE_COUNT):
+                benchmark = make_benchmark(Config(problem=problem,n=n,epistasis=k,instance=str(instance),seed=99))
+                assert (benchmark.dimension,benchmark.epistasis,benchmark.alphabet_size)==(n,k,alphabet)
+                assert benchmark.instance_metadata['instance_seed']==instance
+                hashes.add(benchmark.instance_metadata['sha256'])
+            assert len(hashes)==NK_INSTANCE_COUNT
+    with pytest.raises(FileNotFoundError, match='catalog IDs are 0..9'):
+        make_benchmark(Config(problem='nk',n=128,epistasis=4,instance='10'))
+
+
+def test_nk3_catalog_supports_conditional_transfer_policy():
+    from utils.olco_utils import make_policy
+
+    config = Config(problem='nk3',n=64,epistasis=1,instance='3',
+                    objective='continuous-posterior-ppo-replay',replay_variant='conditional-transfer').validate()
+    benchmark = make_benchmark(config)
+    policy = make_policy(config,benchmark.alphabet_size)
+    assert policy.action_sizes == (3,)*config.n

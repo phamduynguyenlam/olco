@@ -8,9 +8,10 @@ import sqlite3
 import numpy as np
 import torch
 
+from .catalog import PROBLEMS_DIR
 
 ACTION_SIZES = (2,) * 21 + (3,) * 5
-DEFAULT_INDEX = Path(__file__).resolve().parents[1] / 'instances/NASBench101/nasbench_only108_repeats.sqlite3'
+DEFAULT_INDEX = PROBLEMS_DIR / 'NASBench101/nasbench_only108_repeats.sqlite3'
 INDEX_FORMAT = 'olco-nasbench101-v2'
 ENCODING_OPS = ('conv1x1-bn-relu', 'conv3x3-bn-relu', 'maxpool3x3')
 CANONICAL_LABELS = (1, 0, 2)  # Google hashes conv3x3 before conv1x1.

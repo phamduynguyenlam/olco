@@ -55,7 +55,7 @@ def load_checkpoint(path,device='cpu'):
         raise ValueError('Checkpoint architecture and architecture_id disagree')
     saved=dict(payload['config'])
     old_mlp_sharing = saved.pop('mlp_sharing',None)
-    for field in ('mode','optimizer','adam_state','cache','lookahead_bestof'):
+    for field in ('mode','optimizer','adam_state','cache','lookahead_bestof','instance_source'):
         saved.pop(field,None)
     if architecture==ARCHITECTURE:
         first_weight = payload['policy'].get('backbone.net.0.weight')

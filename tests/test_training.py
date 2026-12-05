@@ -92,6 +92,6 @@ def test_plotting_cli_and_sweep(tmp_path):
     result=subprocess.run([sys.executable,str(root/'plot.py'),str(tmp_path),'--out',str(tmp_path/'figures'),'--bootstrap-samples','20'],capture_output=True,text=True)
     assert result.returncode==0,result.stdout+result.stderr
     assert len(list((tmp_path/'figures').glob('*.pdf')))>=2
-    result=subprocess.run([sys.executable,str(root/'scripts/sweep_continuous.py'),'--dry-run','--instances','1','--seeds','0','--n','64','--instance-source','rl-eda'],capture_output=True,text=True)
+    result=subprocess.run([sys.executable,str(root/'scripts/sweep_continuous.py'),'--dry-run','--instances','1','--seeds','0','--n','64'],capture_output=True,text=True)
     assert result.returncode==0,result.stdout+result.stderr
-    assert '--instance-source rl-eda' in result.stdout
+    assert '--instance-source' not in result.stdout

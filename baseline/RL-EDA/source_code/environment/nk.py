@@ -4,7 +4,8 @@ from tqdm import tqdm
 
 
 
-def getTensorInstances_NK(path, nb_instances, nb_restarts, size_pop,  N, D,  K, device):
+# OLCO shared problems
+def getTensorInstances_NK(path, nb_instances, nb_restarts, size_pop,  N, D,  K, device, first_instance=0):
 
 
     list_matrix_locus = []
@@ -13,7 +14,7 @@ def getTensorInstances_NK(path, nb_instances, nb_restarts, size_pop,  N, D,  K, 
 
     if(path != ""):
 
-        for num_instance in range(nb_instances):
+        for num_instance in range(first_instance, first_instance + nb_instances):
 
             if(D > 2):
                 name_instance = path + "nk_" + str(N) + "_" + str(K) + "_" + str(D) + "_" + str(num_instance) + ".txt"

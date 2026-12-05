@@ -17,7 +17,7 @@ from utils.run_naming import run_directory_name
 
 def config(**overrides):
     defaults = dict(objective='continuous-posterior-ppo-replay',replay_variant='conditional-transfer',
-                    n=4,epistasis=1,instance_source='generated',hidden=5,layers=1,
+                    n=4,epistasis=1,hidden=5,layers=1,
                     embedding_dim=3,latent_dim=2,likelihood_chunk_size=2,
                     batch_size=10,budget=30,ppo_epochs=3,posterior_mh_steps=1,
                     posterior_refresh_every=2,replay_temperature=2.,replay_coef=.7,device='cpu',
@@ -96,6 +96,23 @@ def test_teacher_zscore_uses_full_elite_view_and_keeps_raw_margin():
     tied = tuple(dict(solution=x,fitness=2.) for x in X[1:])
     equal = ConditionalTransferContext.prepare(X,torch.zeros(4),tied,cfg,torch.Generator().manual_seed(7))
     torch.testing.assert_close(equal.weights,torch.full_like(equal.weights,1/3))
+
+
+def test_teacher_rank_uses_full_elite_view_and_averages_ties():
+    cfg = config(transfer_teacher_normalization='rank',replay_temperature=1.,
+                 transfer_samples=0,transfer_delta=1.)
+    elites = tuple(dict(solution=x,fitness=f) for x,f in zip(X,[9.,2.,9.,5.],strict=True))
+    rng = torch.Generator().manual_seed(7)
+    panel = ConditionalTransferContext.prepare(X,FITNESS,elites,cfg,rng)
+    scores = torch.tensor([2/3,-1.,2/3,-1/3],dtype=torch.double)
+    mask = torch.tensor([[True,False,True,True]]*3+[[True,True,True,True]])
+    mask[2,3] = False
+    expected = scores.expand_as(mask).masked_fill(~mask,-torch.inf).softmax(-1)
+    assert torch.equal(panel.eligible,mask)
+    torch.testing.assert_close(panel.weights,expected)
+    assert panel.metrics['transfer_teacher_ess']==pytest.approx(expected.square().sum(-1).reciprocal().mean().item())
+    singleton = ConditionalTransferContext.prepare(X,FITNESS,elites[:1],cfg,rng)
+    torch.testing.assert_close(singleton.weights,torch.ones_like(singleton.weights))
 
 
 @pytest.mark.parametrize('samples', [0,2])

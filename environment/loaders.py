@@ -125,8 +125,14 @@ def load_nk(path, alphabet_size):
             raise ValueError("Incorrect NK instance length")
         neighbors = np.array(values[:split], dtype=int).reshape(n, k + 1)
         tables = np.array(values[split:], dtype=float).reshape(n, d ** (k + 1))
-    return NK(neighbors, tables, alphabet_size, path.stem,
-              {"source": str(path.resolve()), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+    metadata = {"source": str(path.resolve()), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    sidecar = path.with_suffix('.generated.json')
+    if sidecar.is_file():
+        provenance = json.loads(sidecar.read_text(encoding='utf-8'))
+        if provenance.get('sha256') != metadata['sha256']:
+            raise ValueError(f'NK instance checksum differs from {sidecar}')
+        metadata.update(generation=provenance, instance_seed=provenance['instance_seed'])
+    return NK(neighbors, tables, alphabet_size, path.stem, metadata)
 
 
 def load_bot(path, n, k, modes):
@@ -135,6 +141,8 @@ def load_bot(path, n, k, modes):
 
 
 def make_benchmark(config):
+    from benchmark_functions.catalog import NK_INSTANCE_COUNT, PROBLEMS_DIR
+
     if config.problem == "nasbench101":
         from benchmark_functions.nasbench101 import DEFAULT_INDEX, NASBench101
         return NASBench101(config.instance_path or DEFAULT_INDEX,seed=config.seed)
@@ -144,7 +152,7 @@ def make_benchmark(config):
         shape = (config.n, config.bot_k, config.bot_modes)
         if config.instance_source == "generated":
             return BestOfTraps.generated(*shape,config.instance,config.instance_seed)
-        path = Path(config.instance_path)
+        path = Path(config.instance_path) if config.instance_path else PROBLEMS_DIR / 'BoT'
         if path.is_dir():
             path /= instance_filename(*shape,config.instance)
         benchmark = load_bot(path,*shape)
@@ -157,7 +165,7 @@ def make_benchmark(config):
         if config.problem == "qubo":
             return QUBO.generated(config.n, seed)
         return NK.generated(config.n, config.epistasis, 3 if config.problem == "nk3" else 2, seed)
-    path = Path(config.instance_path) if config.instance_path else Path(__file__).resolve().parents[1] / "instances"
+    path = Path(config.instance_path) if config.instance_path else PROBLEMS_DIR
     if path.is_dir():
         if config.problem == "qubo":
             stem = f"puboi_evo_n_{config.n}_t_{config.epistasis}_i_{config.instance}"
@@ -173,6 +181,9 @@ def make_benchmark(config):
             folder = "nk3" if config.problem == "nk3" else "nk"
             options = [path / name, path / folder / str(config.n) / str(config.epistasis) / name]
             path = next((p for p in options if p.is_file()), options[0])
+            if not path.is_file() and config.instance_source == 'catalog':
+                raise FileNotFoundError(f'NK instance {name} not found in {options[1].parent}; '
+                                        f'catalog IDs are 0..{NK_INSTANCE_COUNT-1}')
     benchmark = load_qubo(path) if config.problem == "qubo" else load_nk(path, 3 if config.problem == "nk3" else 2)
     if benchmark.dimension != config.n:
         raise ValueError("Loaded instance dimension differs from --n")

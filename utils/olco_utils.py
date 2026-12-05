@@ -17,6 +17,8 @@ def make_policy(config,alphabet_size,device='cpu'):
     if config.problem=='nasbench101':
         from benchmark_functions.nasbench101 import ACTION_SIZES
         action_sizes = ACTION_SIZES
+    elif config.problem=='nk3':
+        action_sizes = (alphabet_size,)*config.n
     if alphabet_size!=2 and action_sizes is None:
         raise ValueError('OLCO autoregressive policies require a binary alphabet')
     if config.policy_arch=='ar':
@@ -135,7 +137,7 @@ def policy_metadata(policy,config):
             'effective_baseline':'none' if replay_only or config.resolved_reward=='rank' else 'leave-one-out',
             'utility_scale':config.utility_scale,
             'surrogate':surrogate,'surrogate_clipping':clipping,'fresh_training_context':context,
-            'ratio_scope':('per-token' if diffusion else 'per-variable' if config.problem=='nasbench101'
+            'ratio_scope':('per-token' if diffusion else 'per-variable' if config.problem in ('nasbench101','nk3')
                            else 'per-bit') if fresh_enabled else 'none',
             'kl_direction':'old||live' if fresh_enabled else 'none',
             'ppo_ratio_reference':config.resolved_ratio_reference if fresh_enabled else 'none',

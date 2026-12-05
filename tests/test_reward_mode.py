@@ -73,7 +73,7 @@ def test_rank_training_logs_checkpoints_and_raw_scores(tmp_path,problem,capsys,m
 def test_rank_sweep_command_three_instances(tmp_path):
     root=Path(__file__).resolve().parents[1]
     result=subprocess.run([sys.executable,str(root/'scripts/sweep_continuous.py'),'--instances','1','2','3',
-        '--seeds','0','--n','128','--epistasis','5','--instance-source','rl-eda','--budget','10000',
+        '--seeds','0','--n','128','--epistasis','5','--budget','10000',
         '--batch-size','10','--ppo-epochs','50','--reward','rank','--device','cuda:0','--dry-run'],
         capture_output=True,text=True,check=True)
     assert len(result.stdout.strip().splitlines())==3

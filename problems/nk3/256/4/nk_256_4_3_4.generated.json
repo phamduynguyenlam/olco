@@ -1,0 +1,10 @@
+{
+  "source": "generated-random-NK; not original paper dataset",
+  "n": 256,
+  "k": 4,
+  "instance": 4,
+  "instance_seed": 4,
+  "sha256": "4edb7254dde195b173f0ec991cfbed1f72bd6704ae245505bb298a8776b9c285",
+  "alphabet_size": 3,
+  "rng": "NumPy PCG64, seeded by instance ID"
+}

@@ -3,6 +3,8 @@ import argparse
 from dataclasses import asdict, dataclass
 import math
 
+from benchmark_functions.catalog import resolve_instance_source
+
 
 @dataclass
 class Config:
@@ -10,7 +12,6 @@ class Config:
     n: int = 128
     epistasis: int = 5
     instance: str = "1"
-    instance_source: str = "generated"
     instance_path: str | None = None
     instance_seed: int = 123
     budget: int = 10000
@@ -60,13 +61,15 @@ class Config:
             raise ValueError("ppo_clip must be in (0,1)")
         if not math.isfinite(self.target_tau) or not 0 < self.target_tau <= 1:
             raise ValueError("target_tau must be in (0,1]")
-        if self.instance_source not in ("generated", "file", "rl-eda"):
-            raise ValueError("Unknown instance_source")
         if self.problem == "nk" and not 0 <= self.epistasis < self.n:
             raise ValueError("NK requires 0 <= epistasis < n")
 
     def to_dict(self):
         return asdict(self)
+
+    @property
+    def instance_source(self):
+        return resolve_instance_source(self)
 
 
 def parser():

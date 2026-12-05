@@ -1,5 +1,9 @@
 # Keep imported instance checksums stable across Windows and Linux checkouts.
-instances/QUBO/*.txt text eol=lf
-instances/QUBO/catalog.csv text eol=lf
+problems/QUBO/*.txt text eol=lf
+problems/QUBO/*.json -text
+problems/QUBO/catalog.csv text eol=lf
+problems/nk/**/*.txt text eol=lf
+problems/nk3/**/*.txt text eol=lf
+problems/legacy_rl_eda/nk/**/*.txt text eol=lf
 # Unified patches must remain directly applicable on Windows checkouts.
 scripts/patches/*.patch text eol=lf

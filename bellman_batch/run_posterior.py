@@ -3,6 +3,7 @@ import argparse
 from dataclasses import dataclass, asdict
 import math
 from .posterior_trainer import train
+from benchmark_functions.catalog import resolve_instance_source
 
 
 @dataclass
@@ -11,7 +12,6 @@ class PosteriorConfig:
     n: int = 16
     epistasis: int = 5
     instance: str = '1'
-    instance_source: str = 'generated'
     instance_path: str | None = None
     instance_seed: int = 123
     budget: int = 1000
@@ -48,11 +48,13 @@ class PosteriorConfig:
         for name in ('lr', 'posterior_atol', 'posterior_rtol'):
             if not math.isfinite(getattr(self, name)) or getattr(self, name) <= 0:
                 raise ValueError(f'{name} must be positive and finite')
-        if self.instance_source not in ('generated', 'file', 'rl-eda'):
-            raise ValueError('Unknown instance source')
 
     def to_dict(self):
         return asdict(self)
+
+    @property
+    def instance_source(self):
+        return resolve_instance_source(self)
 
 
 def main():

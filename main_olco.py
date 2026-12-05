@@ -3,6 +3,8 @@ import argparse
 from dataclasses import asdict,dataclass,fields
 import math
 
+from benchmark_functions.catalog import resolve_instance_source
+
 OBJECTIVE_IDS = {
     'rl-eda': 'rl-eda-per-bit-v1',
     'joint-ratio': 'joint-ratio-reverse-kl-v1',
@@ -28,7 +30,6 @@ class Config:
     bot_k: int = 5
     bot_modes: int = 4
     instance: str | None = None
-    instance_source: str | None = None
     instance_path: str | None = None
     instance_seed: int = 123
     objective: str = "rl-eda"
@@ -137,17 +138,17 @@ class Config:
             self.hidden = 128 if diffusion else 64
         if self.layers is None:
             self.layers = 3 if diffusion else 2
-        if self.instance_source is None:
-            puboi = (self.problem,self.n,self.epistasis)==('qubo',128,5)
-            self.instance_source = 'file' if self.instance_path or self.problem=='nasbench101' else 'rl-eda' if puboi else 'generated'
         if self.instance is None:
-            self.instance = '1' if self.problem=='qubo' and self.instance_source=='rl-eda' else '0'
+            self.instance = '1' if self.problem=='qubo' and self.instance_source!='generated' else '0'
+
+    @property
+    def instance_source(self):
+        return resolve_instance_source(self)
 
     def validate(self):
         if self.objective=='diffusion-path-ratio':
             raise ValueError('diffusion-path-ratio was removed; choose a diffusion posterior PPO or weighted ELBO objective')
-        choices = {'problem':('qubo','nk','bot','nasbench101'),
-            'instance_source':('generated','file','rl-eda'),
+        choices = {'problem':('qubo','nk','nk3','bot','nasbench101'),
             'policy_arch':('continuous-ar','masked-diffusion','ar'),
             'prior_mode':('off','empirical','learned'),
             'objective':tuple(OBJECTIVE_IDS), 'reward':('auto','rank','raw'),
@@ -237,8 +238,8 @@ class Config:
                 raise ValueError('conditional-transfer requires continuous-posterior-ppo-replay')
             if self.transfer_weight not in ('grad','fixed'):
                 raise ValueError('transfer-weight must be grad or fixed')
-            if self.transfer_teacher_normalization not in ('elite-zscore','raw'):
-                raise ValueError('transfer-teacher-normalization must be elite-zscore or raw')
+            if self.transfer_teacher_normalization not in ('elite-zscore','rank','raw'):
+                raise ValueError('transfer-teacher-normalization must be elite-zscore, rank, or raw')
             if self.latent_conditioning!='linear':
                 raise ValueError('Conditional-transfer requires linear latent conditioning')
             if self.transfer_loss not in ('nll','relative') or self.transfer_scale_mode not in ('recent-std','fixed'):
@@ -335,22 +336,18 @@ class Config:
             raise ValueError('latent-candidates must cover the largest actual population')
         if not 0<=self.seed<2**32:
             raise ValueError('seed must lie in [0,2**32)')
-        if self.problem=='nk' and not 0<=self.epistasis<self.n:
+        if self.problem in ('nk','nk3') and not 0<=self.epistasis<self.n:
             raise ValueError('NK epistasis must satisfy 0 <= K < n')
+        if self.problem=='nk3' and (self.policy_arch!='continuous-ar' or self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES or self.latent_conditioning!='linear'):
+            raise ValueError('NK3 requires continuous-ar with a continuous posterior PPO objective and linear conditioning')
         if self.problem=='bot':
             from benchmark_functions.bot import validate_shape
             validate_shape(self.n,self.bot_k,self.bot_modes)
-            if self.instance_source not in ('generated','file'):
-                raise ValueError('BoT supports instance-source generated or file')
         if self.problem=='nasbench101':
-            if self.n!=26 or self.instance_source!='file' or str(self.instance)!='0':
-                raise ValueError('NAS-Bench-101 requires --n 26, instance 0 and file source')
+            if self.n!=26 or str(self.instance)!='0':
+                raise ValueError('NAS-Bench-101 requires --n 26 and instance 0')
             if self.policy_arch!='continuous-ar' or self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES or self.latent_conditioning!='linear':
                 raise ValueError('NAS-Bench-101 requires continuous-ar with a continuous posterior PPO objective and linear conditioning')
-        if not self.instance_path and self.problem!='nasbench101' and (self.instance_source=='file' or (self.instance_source=='rl-eda' and self.problem!='qubo')):
-            raise ValueError('instance-path is required for file sources and RL-EDA NK')
-        if self.instance_source=='generated' and self.instance_path:
-            raise ValueError('instance-path requires file or rl-eda source')
         return self
 
     @property
@@ -478,7 +475,7 @@ HELP = {'latent_dim': 'Gaussian latent dimension (16 by default; use 0 for uncon
  'replay_ot_eps': 'Balanced replay Sinkhorn epsilon on full-solution NLL',
  'replay_ot_iters': 'Maximum Sinkhorn iterations for balanced replay',
  'transfer_weight': 'Conditional-transfer coefficient: fixed (default) or grad (population-start gradient balance)',
- 'transfer_teacher_normalization': 'Teacher fitness units: elite-zscore (default) or raw (historical runs)',
+ 'transfer_teacher_normalization': 'Teacher scores: elite-zscore (default), signed rank with averaged ties, or raw fitness',
  'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
  'transfer_delta': 'Strict fitness improvement margin for eligible teacher endpoints',
  'transfer_samples': 'Teacher draws per eligible anchor; zero uses the exact weighted expectation',
@@ -514,7 +511,7 @@ HELP = {'latent_dim': 'Gaussian latent dimension (16 by default; use 0 for uncon
  'grad_clip': 'Gradient norm cap for each optimizer; 0 disables',
  'budget': 'Attempted queries including duplicate samples and cache hits',
  'latent_refresh_every': 'continuous-ar training latent refresh interval in Adam epochs',
- 'problem': 'qubo, nk, bot, or nasbench101',
+ 'problem': 'qubo, nk, nk3, bot, or nasbench101',
  'bot_k': 'BoT trap block size',
  'bot_modes': 'BoT number of trap components',
  'hidden': 'Hidden width (continuous AR: 64; masked diffusion: 128)',
@@ -539,8 +536,7 @@ HELP = {'latent_dim': 'Gaussian latent dimension (16 by default; use 0 for uncon
  'threads': 'PyTorch CPU thread count',
  'log_every': 'Terminal and metrics.txt interval in populations; CSV always logs every population',
  'reward': 'auto uses RL-EDA signed rank; explicit raw is available outside the rl-eda objective',
- 'instance_source': 'generated, file, or rl-eda',
- 'instance_path': 'Local instance file/directory; rl-eda QUBO defaults to instances/QUBO',
+ 'instance_path': 'Override the bundled instance with a local file or directory',
  'seed': 'Initialization and sampling seed',
  'n': 'Number of variables'}
 
@@ -553,7 +549,7 @@ def parser(options=None, description=__doc__):
             continue
         value = getattr(config, field.name)
         kwargs = {"default": value, "help": HELP[field.name]}
-        if field.name in ('instance','instance_source','hidden','layers','latent_dim',
+        if field.name in ('instance','hidden','layers','latent_dim',
                           'replay_temperature','replay_coef','transfer_weight','ppo_uniform_mix'):
             kwargs["default"] = None
         if isinstance(value, bool):

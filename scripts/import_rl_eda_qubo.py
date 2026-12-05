@@ -89,7 +89,7 @@ def import_instances(source_dir, out, commit):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--source-dir", required=True, type=Path)
-    p.add_argument("--out", type=Path, default=Path("instances/QUBO"))
+    p.add_argument("--out", type=Path, default=Path("problems/QUBO"))
     p.add_argument("--commit", required=True)
     args = p.parse_args()
     import_instances(args.source_dir, args.out, args.commit)

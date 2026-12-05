@@ -140,6 +140,60 @@ def patch_naming(source_dir):
         print(f"NAMING_PATCHED file={main}")
 
 
+def patch_problems(source_dir):
+    """Point RL-EDA at the shared benchmark files and allow selecting a start ID."""
+    marker = '# OLCO shared problems'
+    changes = {
+        'main_rl_eda.py': (
+            ('import os\n', 'import os\nfrom pathlib import Path\n\n'
+             + marker + '\nPROBLEMS_DIR = Path(__file__).resolve().parents[3] / "problems"\n'),
+            ('    first_instance = 1 if type_problem == "QUBO" else 0',
+             '    first_instance = (args.instance or 1) if type_problem == "QUBO" else args.instance'),
+            ('    problem_tag = problem_label(type_problem.lower(), N, type_instance, "rl-eda", instance_range, seed)',
+             '    source = "catalog" if type_problem in ("NK", "NK3") else "rl-eda"\n'
+             '    if args.instance_path and type_problem in ("QUBO", "NK", "NK3"):\n'
+             '        source = "file"\n'
+             '    if type_problem in ("QUBO", "NK", "NK3"):\n'
+             '        bot_metadata.update(first_instance=first_instance, instance_source=source)\n'
+             '    problem_tag = problem_label(type_problem.lower(), N, type_instance, source, instance_range, seed)'),
+            ('        instance_path = "instances/QUBO/"',
+             '        instance_path = str(Path(args.instance_path) if args.instance_path else PROBLEMS_DIR / "QUBO") + os.sep'),
+            ('                                                "test")',
+             '                                                "test", first_instance=first_instance)'),
+            *tuple((f'getTensorInstances_NK("instances/{folder}/" + str(dim) + "/" + str(type_instance) + "/", nb_instances_test, nb_restarts, lambda_, dim, D, type_instance, device)',
+                    f'getTensorInstances_NK(str(Path(args.instance_path) if args.instance_path else PROBLEMS_DIR / "{folder}" / str(dim) / str(type_instance)) + os.sep, nb_instances_test, nb_restarts, lambda_, dim, D, type_instance, device, first_instance=first_instance)')
+                   for folder in ('nk', 'nk3')),
+            ('filename="instances/nasbench/nasbench_full.tfrecord"',
+             'filename=str(PROBLEMS_DIR / "NASBench101" / "nasbench_full.tfrecord")'),
+        ),
+        'environment/qubo.py': (
+            ('def getTensorInstances_QUBO(path, nb_instances, nb_restarts,  N, t, device, phase):',
+             marker+'\ndef getTensorInstances_QUBO(path, nb_instances, nb_restarts,  N, t, device, phase, first_instance=1):'),
+            ('range(1 ,1+ nb_instances)', 'range(first_instance, first_instance + nb_instances)'),
+        ),
+        'environment/nk.py': (
+            ('def getTensorInstances_NK(path, nb_instances, nb_restarts, size_pop,  N, D,  K, device):',
+             marker+'\ndef getTensorInstances_NK(path, nb_instances, nb_restarts, size_pop,  N, D,  K, device, first_instance=0):'),
+            ('        for num_instance in range(nb_instances):',
+             '        for num_instance in range(first_instance, first_instance + nb_instances):'),
+        ),
+    }
+    edits = {}
+    for filename,replacements in changes.items():
+        path = source_dir / filename
+        text = path.read_text(encoding='utf-8-sig')
+        if marker in text:
+            continue
+        for old,new in replacements:
+            if text.count(old) != 1:
+                raise ValueError(f'Unrecognized RL-EDA benchmark integration point in {filename}: {old}')
+            text = text.replace(old,new,1)
+        ast.parse(text)
+        edits[path] = text
+    for path,text in edits.items():
+        path.write_text(text,encoding='utf-8',newline='\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--file", type=Path, default=Path(__file__).resolve().parents[1] / "baseline/RL-EDA/source_code/main_rl_eda.py")
@@ -158,6 +212,7 @@ def main():
     patch_pairing(args.file.resolve().parent)
     patch_replay(args.file.resolve().parent)
     patch_bot(args.file.resolve().parent)
+    patch_problems(args.file.resolve().parent)
 
 
 if __name__ == "__main__":

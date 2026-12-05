@@ -17,7 +17,7 @@ from utils.unconditional_policy import UnconditionalARPolicy
 
 def config(**overrides):
     settings = dict(policy_arch='ar', objective='prior-ppo', latent_dim=0, n=4, hidden=8,
-                    layers=2, embedding_dim=4, instance_source='generated', budget=11,
+                    layers=2, embedding_dim=4, budget=11,
                     batch_size=4, ppo_epochs=2, device='cpu', save_every=100,
                     prior_warmup_fe=8, prior_every=2, prior_steps=2,
                     prior_batch_size=4, prior_samples=5)

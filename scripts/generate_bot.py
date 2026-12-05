@@ -18,7 +18,7 @@ def main():
     parser.add_argument('--instance-seed', type=int, default=123)
     parser.add_argument('--out', type=Path)
     args = parser.parse_args()
-    out = args.out or Path('instances/BoT') / instance_filename(args.n, args.bot_k, args.bot_modes, args.instance)
+    out = args.out or Path('problems/BoT') / instance_filename(args.n, args.bot_k, args.bot_modes, args.instance)
     try:
         benchmark = BestOfTraps.generated(args.n, args.bot_k, args.bot_modes, args.instance, args.instance_seed)
         benchmark.write(out)

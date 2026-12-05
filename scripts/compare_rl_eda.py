@@ -76,13 +76,13 @@ def main():
             if str(config["instance"]) != str(instance) or summary["fe"] != 10000:
                 raise ValueError(f"Comparison instance or FE mismatch: {run}")
             stem = f"puboi_evo_n_128_t_5_i_{instance}"
-            source = root / "baseline/RL-EDA/source_code/instances/QUBO" / (stem + ".json")
+            source = root / "problems/QUBO" / (stem + ".json")
             source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
             if config["instance_metadata"]["source_sha256"] != source_hash:
                 raise ValueError("Upstream instance hash mismatch")
             upstream = module.WalshExpansion()
             upstream.load(str(source))
-            benchmark = load_qubo(root / "instances/QUBO" / (stem + ".txt"))
+            benchmark = load_qubo(root / "problems/QUBO" / (stem + ".txt"))
             if not np.array_equal(upstream.to_symmetric_Q().astype(np.float32), benchmark.Q.numpy()):
                 raise ValueError("Q matrices differ")
             evaluated = benchmark.evaluate(torch.tensor([summary["best_solution"]])).item()

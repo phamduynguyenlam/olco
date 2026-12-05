@@ -15,9 +15,9 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 
 | Options | Meaning |
 |---|---|
-| --problem qubo/nk/bot/nasbench101; --n; --epistasis | Epistasis selects the QUBO type or NK K. NAS-Bench-101 uses [26 mixed-cardinality variables](nasbench101.md) |
+| --problem qubo/nk/nk3/bot/nasbench101; --n; --epistasis | Epistasis selects the QUBO type or NK K. NAS-Bench-101 uses [26 mixed-cardinality variables](nasbench101.md) |
 | --bot-k; --bot-modes | BoT block size and number of trap components. See [the BoT benchmark](bot.md) |
-| --instance-source; --instance; --instance-path; --instance-seed | Existing benchmark loaders |
+| --instance; --instance-path; --instance-seed | Catalog ID, explicit path override, and seed for generated shapes outside the catalog |
 | --latent-dim 16 | One fixed-prior Gaussian vector per solution |
 | --objective | `continuous-posterior-ppo` and `diffusion-posterior-ppo` select the posterior pilots. Their `-replay` objectives add elite replay. `rl-eda` remains the CLI default |
 | --latent-conditioning; --latent-interaction-rank | Continuous latent conditioning. Use `bilinear` with a continuous posterior PPO objective to add a prefix-dependent adapter of rank 4 by default. `linear` preserves the original generator |

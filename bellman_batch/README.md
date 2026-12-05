@@ -10,13 +10,13 @@ main_olco.Config, or the PV-DAG/PPO implementation. `python run.py` is unchanged
 Small generated QUBO on CPU:
 
 ```powershell
-python -m bellman_batch.run --problem qubo --n 8 --epistasis 2 --instance-source generated --instance 0 --seed 0 --budget 51 --actor-hidden 16 --device cpu
+python -m bellman_batch.run --problem qubo --n 8 --epistasis 2 --instance 0 --seed 0 --budget 51 --actor-hidden 16 --device cpu
 ```
 
 PUBOi QUBO128, type 5, instance 1, seed 0:
 
 ```powershell
-python -m bellman_batch.run --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --seed 0 --budget 10000 --batch-size 10 --top-k 16 --actor-hidden 20 --actor-layers 2 --actor-epochs 10 --ppo-clip 0.2 --ppo-kl-coef 1 --rank-coef 0.5 --critic-steps 4 --buffer-size 64 --critic-min-buffer 4 --critic-batch-size 16 --target-tau 0.01 --device cuda:0
+python -m bellman_batch.run --problem qubo --n 128 --epistasis 5 --instance 1 --seed 0 --budget 10000 --batch-size 10 --top-k 16 --actor-hidden 20 --actor-layers 2 --actor-epochs 10 --ppo-clip 0.2 --ppo-kl-coef 1 --rank-coef 0.5 --critic-steps 4 --buffer-size 64 --critic-min-buffer 4 --critic-batch-size 16 --target-tau 0.01 --device cuda:0
 ```
 
 Use `--cache` to evaluate each distinct vector only once, or `--no-cache`
@@ -41,9 +41,8 @@ for duplicate statistics. The benchmark is deterministic; inconsistent repeat
 fitness is rejected. Mean_reward always means raw batch mean fitness.
 
 The objective is maximize, including QUBO f(x)=-(2x-1)^T Q (2x-1).
-`--instance-source rl-eda` loads the supplied PUBOi instance via make_benchmark;
-it never substitutes a generated Gaussian QUBO. Binary NK is also supported;
-NK3 is rejected.
+Bundled QUBO shapes use PUBOi instances from `problems/QUBO`. Binary NK also
+uses the shared catalog for bundled shapes. Bellman supports binary variables.
 
 ## Actor
 
@@ -151,13 +150,13 @@ does not use ranks, conditional PPO ratios, a scalar critic, or remaining FE as 
 Bellman terminal condition:
 
 ```powershell
-python -m bellman_batch.run_posterior --problem qubo --n 5 --instance-source generated --instance 1 --seed 0 --budget 23 --batch-size 10 --gamma 0.9 --teacher-samples 2 --teacher-every 20 --device cpu
+python -m bellman_batch.run_posterior --problem qubo --n 5 --instance 1 --seed 0 --budget 23 --batch-size 10 --gamma 0.9 --teacher-samples 2 --teacher-every 20 --device cpu
 ```
 
 PUBOi example (not a claim of tuned hyperparameters or large-scale performance):
 
 ```powershell
-python -m bellman_batch.run_posterior --problem qubo --n 64 --epistasis 0 --instance-source rl-eda --instance 1 --seed 0 --budget 10000 --batch-size 10 --gamma 0.9 --teacher-samples 2 --teacher-every 20 --uniform-prob 0.1 --proposal-limit 100 --device cuda:0
+python -m bellman_batch.run_posterior --problem qubo --n 64 --epistasis 0 --instance 1 --seed 0 --budget 10000 --batch-size 10 --gamma 0.9 --teacher-samples 2 --teacher-every 20 --uniform-prob 0.1 --proposal-limit 100 --device cuda:0
 ```
 
 Use `python -m bellman_batch.run_posterior --help` for its independent config.

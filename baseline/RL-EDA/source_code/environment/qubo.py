@@ -143,12 +143,13 @@ def get_Score_trajectoriesQUBO_cuda(strategy, N, nb_instances, nb_restarts, budg
 
 
 
-def getTensorInstances_QUBO(path, nb_instances, nb_restarts,  N, t, device, phase):
+# OLCO shared problems
+def getTensorInstances_QUBO(path, nb_instances, nb_restarts,  N, t, device, phase, first_instance=1):
 
     list_matrix_Q = []
     list_matrix_K = []
 
-    range_instance = range(1 ,1+ nb_instances)
+    range_instance = range(first_instance, first_instance + nb_instances)
 
 
     for num_instance in range_instance:

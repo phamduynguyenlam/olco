@@ -3,7 +3,7 @@ from main_olco import Config, parser
 
 
 _OPTIONS = set('''
-problem n epistasis bot-k bot-modes instance instance-source instance-path instance-seed
+problem n epistasis bot-k bot-modes instance instance-path instance-seed
 objective policy-arch replay-variant latent-dim latent-conditioning cross-training fresh-latent
 ratio-reference kl-reference surrogate-clipping utility-scale ppo-kl-coef ppo-clip
 ppo-entropy-coef ppo-uniform-mix ppo-epochs hidden layers embedding-dim likelihood-chunk-size

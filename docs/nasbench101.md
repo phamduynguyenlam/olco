@@ -2,7 +2,7 @@
 
 Install the local 108-epoch CIFAR-10 lookup index from the repository root.
 The setup downloads the official TFRecord, verifies its SHA-256, and builds a
-SQLite table. The data stay local under `instances/NASBench101`. The runner
+SQLite table. The data stay local under `problems/NASBench101`. The runner
 only requires the resulting SQLite file.
 
 ```powershell

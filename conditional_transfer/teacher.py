@@ -95,6 +95,15 @@ class ConditionalTransferContext:
         teacher_fitness = fitness
         if config.transfer_teacher_normalization=='elite-zscore':
             teacher_fitness = (fitness-fitness.mean())/fitness.std(unbiased=False).clamp_min(1e-8)
+        elif config.transfer_teacher_normalization=='rank':
+            if fitness.numel()==1:
+                teacher_fitness = torch.zeros_like(fitness)
+            else:
+                sorted_fitness = fitness.sort().values
+                first_rank = torch.searchsorted(sorted_fitness,fitness)
+                past_last_rank = torch.searchsorted(sorted_fitness,fitness,right=True)
+                average_rank = (first_rank+past_last_rank-1).to(fitness.dtype)/2
+                teacher_fitness = 2*average_rank/(fitness.numel()-1)-1
         logits = (teacher_fitness-teacher_fitness.max())/config.replay_temperature
         weights = logits.expand_as(eligible).masked_fill(~eligible,-torch.inf).softmax(-1)
         gap = ((weights*fitness).sum(-1)-rewards[rows]).mean().item()

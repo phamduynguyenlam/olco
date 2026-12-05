@@ -8,25 +8,24 @@ import torch
 # Keep the upstream runner's local environment and utils first on sys.path.
 sys.path.append(str(Path(__file__).resolve().parents[4]))
 from benchmark_functions.bot import BestOfTraps, OptimumCoverage, instance_filename, validate_shape
+from benchmark_functions.catalog import PROBLEMS_DIR
 
 
 def add_bot_options(parser):
     parser.add_argument('--bot-k', type=int, default=5, help='BoT trap block size')
     parser.add_argument('--bot-modes', type=int, default=4, help='BoT number of trap components')
-    parser.add_argument('--instance', type=int, default=0, help='First BoT instance index')
-    parser.add_argument('--instance-path', help='BoT JSON file or instance directory')
+    parser.add_argument('--instance', type=int, default=0, help='First instance index (QUBO defaults to 1)')
+    parser.add_argument('--instance-path', help='Override the shared benchmark directory or supply a BoT JSON/NAS SQLite file')
 
 
 def load_bot_instances(parser, args):
     if args.knownIG:
         parser.error('BoT does not support --knownIG')
-    if args.instance_path is None:
-        parser.error('BoT requires --instance-path pointing to a JSON file or directory')
     if args.nb_instances_test < 1 or args.nb_restarts < 1 or args.instance < 0:
         parser.error('BoT requires positive instance/restart counts and a nonnegative instance index')
     if args.lambda_ < 1 or args.budget < 1 or args.budget % args.lambda_:
         parser.error('RL-EDA BoT requires a positive budget divisible by lambda_ (fixed population size)')
-    path = Path(args.instance_path)
+    path = Path(args.instance_path) if args.instance_path else PROBLEMS_DIR / 'BoT'
     shape = (args.dim, args.bot_k, args.bot_modes)
     try:
         validate_shape(*shape)

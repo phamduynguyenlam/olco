@@ -206,21 +206,18 @@ Incremental retained banks and warm-start duals are deliberately deferred.
 
 ## Binary NK controls
 
-The repository contains binary NK objective/loader code, but the initial checkout
-has no native NK instance files. Generate reproducible random NK controls first:
+The shared catalog includes binary NK controls under `problems/nk/`. Apply the
+adapter and run the baseline from its source directory.
 
 ```powershell
 python scripts/patch_rl_eda_io.py
-python scripts/generate_rl_eda_nk.py --n 256 --k 4 --instances 3 --seed 123
 cd baseline/RL-EDA/source_code
 ```
 
-The generator uses independent NumPy streams keyed by seed/n/k/instance, includes
-each locus in its sorted K+1 neighborhood, and writes upstream-compatible tables
-under instances/nk/256/4. Sidecars record seed, SHA256 and generated provenance.
-Different existing files are never overwritten. These files are generated
-controls, **not** the original paper dataset. Reusing the same files across modes
-is required for comparison. Instance IDs for NK start at **0**, not 1.
+Each instance uses its ID as the NumPy generation seed, includes its own locus
+in each sorted K+1 neighborhood, and stores the table in upstream format. The
+sidecars record the seed and SHA-256. Use `--instance` to specify the first ID
+for a batch. Historical NK files are under `problems/legacy_rl_eda/nk/`.
 
 ```powershell
 python -u main_rl_eda.py NK 256 4 --seed 0 --nb_instances_test 3 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --device cuda:0 --log-every 1 --train-pairing independent

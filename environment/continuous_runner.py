@@ -74,7 +74,8 @@ def run_populations(config,extra_fields):
     architecture = metadata['architecture_id']
     run_config = {**config.to_dict(),**metadata,'architecture':architecture,
         'parameters':policy.parameter_counts(),'resolved_device':str(device),'out':str(out),
-        'instance_id':benchmark.instance_id,'instance_metadata':benchmark.instance_metadata,
+        'instance_id':benchmark.instance_id,'instance_source':config.instance_source,
+        'instance_metadata':benchmark.instance_metadata,
         'full_batch_updates':True,'adam_reset':'once per population',
         'budget_convention':'one evaluation per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)

@@ -6,6 +6,10 @@ import argparse
 import datetime
 import torch
 import os
+from pathlib import Path
+
+# OLCO shared problems
+PROBLEMS_DIR = Path(__file__).resolve().parents[3] / "problems"
 import random
 from random import sample
 from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
@@ -216,9 +220,14 @@ if __name__ == '__main__':
     os.makedirs(pathResult, exist_ok=True)
     # OLCO run naming v1
     started_at = run_start_time()
-    first_instance = 1 if type_problem == "QUBO" else 0
+    first_instance = (args.instance or 1) if type_problem == "QUBO" else args.instance
     instance_range = f"{first_instance}to{first_instance + nb_instances_test - 1}"
-    problem_tag = problem_label(type_problem.lower(), N, type_instance, "rl-eda", instance_range, seed)
+    source = "catalog" if type_problem in ("NK", "NK3") else "rl-eda"
+    if args.instance_path and type_problem in ("QUBO", "NK", "NK3"):
+        source = "file"
+    if type_problem in ("QUBO", "NK", "NK3"):
+        bot_metadata.update(first_instance=first_instance, instance_source=source)
+    problem_tag = problem_label(type_problem.lower(), N, type_instance, source, instance_range, seed)
     if bot_instances is not None:
         instances = str(args.instance) if nb_instances_test == 1 else f'{args.instance}to{args.instance + nb_instances_test - 1}'
         problem_tag = problem_label('bot', N, None, 'file', instances, seed,
@@ -234,9 +243,9 @@ if __name__ == '__main__':
 
     if (type_problem == "QUBO"):
 
-        instance_path = "instances/QUBO/"
+        instance_path = str(Path(args.instance_path) if args.instance_path else PROBLEMS_DIR / "QUBO") + os.sep
         tensor_Q_test = getTensorInstances_QUBO(instance_path, nb_instances_test, nb_restarts, N, type_instance, device,
-                                                "test")
+                                                "test", first_instance=first_instance)
     elif(type_problem == "NK"):
 
         D = 2
@@ -246,7 +255,7 @@ if __name__ == '__main__':
         vectorIndex_th = torch.tensor(vectorIndex, dtype=torch.float32).to(device)
 
 
-        tensor_matrix_locus, tensor_matrix_contrib, tensor_Q_test = getTensorInstances_NK("instances/nk/" + str(dim) + "/" + str(type_instance) + "/", nb_instances_test, nb_restarts, lambda_, dim, D, type_instance, device)
+        tensor_matrix_locus, tensor_matrix_contrib, tensor_Q_test = getTensorInstances_NK(str(Path(args.instance_path) if args.instance_path else PROBLEMS_DIR / "nk" / str(dim) / str(type_instance)) + os.sep, nb_instances_test, nb_restarts, lambda_, dim, D, type_instance, device, first_instance=first_instance)
 
     elif(type_problem == "NK3"):
 
@@ -257,7 +266,7 @@ if __name__ == '__main__':
         vectorIndex_th = torch.tensor(vectorIndex, dtype=torch.float32).to(device)
 
 
-        tensor_matrix_locus, tensor_matrix_contrib, tensor_Q_test = getTensorInstances_NK("instances/nk3/" + str(dim) + "/" + str(type_instance) + "/", nb_instances_test, nb_restarts, lambda_, dim, D, type_instance, device)
+        tensor_matrix_locus, tensor_matrix_contrib, tensor_Q_test = getTensorInstances_NK(str(Path(args.instance_path) if args.instance_path else PROBLEMS_DIR / "nk3" / str(dim) / str(type_instance)) + os.sep, nb_instances_test, nb_restarts, lambda_, dim, D, type_instance, device, first_instance=first_instance)
 
     elif (type_problem == "nasbench_full"):
 
@@ -265,7 +274,7 @@ if __name__ == '__main__':
         from environment.nasbench import get_Score_trajectories_nasbench_cuda
 
 
-        objective = NasBench101(filename="instances/nasbench/nasbench_full.tfrecord")
+        objective = NasBench101(filename=str(PROBLEMS_DIR / "NASBench101" / "nasbench_full.tfrecord"))
         N = 26
         
         

@@ -6,6 +6,9 @@ binary and mixed-categorical benchmarks. Training uses the same latent that
 generated each fresh anchor. The default is 16 latent dimensions, hidden
 width 64, two layers, and fixed PPO/transfer coefficients of 1.
 
+OLCO and RL-EDA use the shared [benchmark catalog](problems/README.md).
+Choose the problem shape and `--instance` to select a bundled instance.
+
 ```powershell
 python -m pip install -e ".[dev]"
 python run.py --device cuda:0 --seed 0
@@ -24,8 +27,8 @@ are under `utils/` and `environment/`.
 
 ## RL-EDA baseline
 
-The baseline code, instances and result logs remain ordinary tracked files under
-`baseline/RL-EDA`. Apply its existing standalone IO/pairing adapter if needed:
+Baseline code and its result logs are under `baseline/RL-EDA`. Apply its
+standalone IO/pairing adapter if needed:
 
 ```powershell
 python scripts/patch_rl_eda_io.py

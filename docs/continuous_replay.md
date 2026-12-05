@@ -82,6 +82,10 @@ past elites whose fitness is strictly greater than the anchor's fitness plus
 `--transfer-delta`. The teacher standardizes fitness over the full elite view
 using population standard deviation with a floor of `1e-8`, then takes a
 softmax over the eligible elites with `--replay-temperature 1` by default.
+Use `--transfer-teacher-normalization rank` to score the full elite view
+with ranks scaled to `[-1, 1]`. Equal fitness values share the average rank,
+and a single elite receives score zero. Eligibility still uses the raw
+fitness margin. Compare `transfer_teacher_ess` across score modes.
 Each teacher uses its anchor's 16-dimensional generation latent by default.
 The NLL variant defaults to `--ppo-uniform-mix 0.005`.
 Use `--latent-dim 0` for unconditional transfer. Conditional transfer

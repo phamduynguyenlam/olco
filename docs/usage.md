@@ -1,17 +1,17 @@
 # Continuous OLCO usage
 
-Run commands from repository root. Only binary continuous-ar + rl-eda is supported
-by the main entry point. The RL-EDA baseline and bellman_batch use separate entry
-points and remain available.
+Run commands from the repository root. Use `run.py` for conditional transfer
+and `python -m legacy.latent.run` for the historical continuous methods.
+Choose an instance from the [shared benchmark catalog](../problems/README.md).
 
 ## One research run
 
 ```powershell
-python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --cross-training prior --latent-pairing hungarian --latent-pairing-cost alignment --kl-reference training --probability-floor 0 --budget 10000 --batch-size 10 --latent-dim 16 --ppo-epochs 50 --device cuda:0 --log-every 1 --seed 0
+python -m legacy.latent.run --problem qubo --n 128 --epistasis 5 --instance 1 --cross-training prior --latent-pairing hungarian --latent-pairing-cost alignment --kl-reference training --probability-floor 0 --budget 10000 --batch-size 10 --latent-dim 16 --ppo-epochs 50 --device cuda:0 --log-every 1 --seed 0
 ```
 
-Specify 50 epochs for fair comparisons; the CLI default remains 4. `none`
-cross-training keeps generation pairs; prior/filter can use random, Hungarian
+The benchmark uses 50 updates per population. `none` cross-training keeps
+generation pairs. Prior/filter can use random, Hungarian
 or lookahead matching. Full details and all controls are in
 [continuous_pilot.md](continuous_pilot.md).
 
@@ -20,7 +20,7 @@ or lookahead matching. Full details and all controls are in
 Dry-run prints commands without creating output directories or launching runs:
 
 ```powershell
-python scripts/sweep_continuous.py --instances 1 --seeds 0 1 2 --cross-training-modes prior low-pop-likelihood --latent-pairings random hungarian --latent-pairing-cost alignment --kl-reference training --n 128 --epistasis 5 --instance-source rl-eda --budget 10000 --batch-size 10 --ppo-epochs 50 --device cuda:0 --dry-run
+python scripts/sweep_continuous.py --instances 1 --seeds 0 1 2 --cross-training-modes prior low-pop-likelihood --latent-pairings random hungarian --latent-pairing-cost alignment --kl-reference training --n 128 --epistasis 5 --budget 10000 --batch-size 10 --ppo-epochs 50 --device cuda:0 --dry-run
 ```
 
 Remove --dry-run to execute sequentially. Omit --out for multi-run sweeps;
