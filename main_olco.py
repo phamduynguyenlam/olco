@@ -35,7 +35,7 @@ class Config:
     cross_training: str = "auto"
     fresh_latent: str = "auto"
     fresh_ppo_coef: float = 1.
-    latent_dim: int = 16
+    latent_dim: int | None = None
     latent_conditioning: str = 'linear'
     latent_interaction_rank: int = 4
     mi_coef: float = 0.0
@@ -113,6 +113,8 @@ class Config:
     threads: int = 1
 
     def __post_init__(self):
+        if self.latent_dim is None:
+            self.latent_dim = 0 if self.replay_variant=='conditional-transfer' else 16
         diffusion = self.policy_arch=='masked-diffusion'
         if self.hidden is None:
             self.hidden = 128 if diffusion else 64
@@ -167,7 +169,10 @@ class Config:
             raise ValueError('Bilinear latent conditioning requires a continuous posterior PPO objective')
         if diffusion!=(self.objective in DIFFUSION_OBJECTIVES):
             raise ValueError('Diffusion objectives require --policy-arch masked-diffusion and vice versa')
-        if (self.resolved_cross_training=='posterior')!=(self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES):
+        if self.unconditional_transfer and self.resolved_cross_training!='none':
+            raise ValueError('Conditional-transfer with latent-dim 0 requires cross-training none')
+        if (self.resolved_cross_training=='posterior')!=(self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES
+                                                        and not self.unconditional_transfer):
             raise ValueError('Posterior latent training requires a continuous posterior PPO objective and vice versa')
         if self.fresh_latent!='auto' and (self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES
                                          or self.replay_variant in ('latent-off','replay-only')):
@@ -214,6 +219,8 @@ class Config:
                 raise ValueError('conditional-transfer requires continuous-posterior-ppo-replay')
             if self.transfer_weight not in ('grad','fixed'):
                 raise ValueError('transfer-weight must be grad or fixed')
+            if self.latent_dim==0 and (self.fresh_latent=='posterior' or self.latent_conditioning!='linear'):
+                raise ValueError('Conditional-transfer needs a positive latent-dim for posterior MH or bilinear conditioning')
             if self.fresh_ppo_coef!=1 and self.transfer_weight!='fixed':
                 raise ValueError('Changing fresh-ppo-coef for conditional-transfer requires --transfer-weight fixed')
             if not 0<self.transfer_grad_ratio<1:
@@ -277,7 +284,9 @@ class Config:
             if getattr(self,name)<1:
                 raise ValueError(f'{name} must be positive')
         if not diffusion and not prior_ppo:
-            for name in ('latent_dim','latent_candidates','latent_refresh_every','lookahead_candidates',
+            if self.latent_dim<1 and not (conditional and self.latent_dim==0):
+                raise ValueError('latent_dim must be positive')
+            for name in ('latent_candidates','latent_refresh_every','lookahead_candidates',
                          'lookahead_steps','ot_max_iters','soft_coupling_chunk_size'):
                 if getattr(self,name)<1:
                     raise ValueError(f'{name} must be positive')
@@ -315,10 +324,14 @@ class Config:
         return self
 
     @property
+    def unconditional_transfer(self):
+        return self.replay_variant=='conditional-transfer' and self.latent_dim==0
+
+    @property
     def resolved_cross_training(self):
         if self.cross_training!='auto':
             return self.cross_training
-        if self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES:
+        if self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES and not self.unconditional_transfer:
             return 'posterior'
         return 'prior' if self.objective=='joint-ratio' else 'none'
 
@@ -390,7 +403,7 @@ class Config:
                    if self.uses_categorical_ppo else {})}
 
 
-HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
+HELP = {'latent_dim': 'Gaussian latent dimension; defaults to 0 for conditional-transfer and 16 otherwise',
  'prior_mode': 'Unconditional prior PPO auxiliary: off, empirical, or learned',
  'prior_coef': 'Weight of the prior auxiliary loss',
  'prior_warmup_fe': 'Minimum evaluated solutions before prior activation',
@@ -492,7 +505,7 @@ def parser():
     for field in fields(config):
         value = getattr(config, field.name)
         kwargs = {"default": value, "help": HELP[field.name]}
-        if field.name in ('instance','instance_source','hidden','layers'):
+        if field.name in ('instance','instance_source','hidden','layers','latent_dim'):
             kwargs["default"] = None
         if isinstance(value, bool):
             kwargs["action"] = "store_true"

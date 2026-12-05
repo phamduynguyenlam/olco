@@ -7,7 +7,7 @@ import torch
 
 from eda_strategies.ContinuousOLCO import ContinuousOLCO
 from environment.runner import train
-from main_olco import Config
+from main_olco import Config, parser
 from utils.checkpoints import load_checkpoint
 from utils.conditional_transfer import ConditionalTransferContext, calibrate_transfer
 from utils.loss import conditional_transfer_loss, per_bit_surrogate_loss
@@ -46,6 +46,28 @@ def test_validation(changes):
 def test_conditional_only_requires_fixed_weight():
     with pytest.raises(ValueError,match='requires --transfer-weight fixed'):
         config(fresh_ppo_coef=0.)
+
+
+def test_conditional_transfer_defaults_to_no_latent(monkeypatch):
+    arguments = ['--objective','continuous-posterior-ppo-replay','--replay-variant','conditional-transfer']
+    cfg = Config(**vars(parser().parse_args(arguments))).validate()
+    assert cfg.latent_dim==0 and cfg.resolved_cross_training=='none'
+    explicit = Config(**vars(parser().parse_args(arguments+['--latent-dim','16']))).validate()
+    assert explicit.latent_dim==16 and explicit.resolved_cross_training=='posterior'
+    assert Config().latent_dim==16
+    with pytest.raises(ValueError,match='positive latent-dim'):
+        config(latent_dim=0,fresh_latent='posterior')
+
+    def unexpected(*args,**kwargs):
+        pytest.fail('Unconditional transfer requested Gaussian noise or MH')
+
+    monkeypatch.setattr(torch,'randn',unexpected)
+    monkeypatch.setattr(PosteriorChain,'advance',unexpected)
+    strategy = ContinuousOLCO(config(latent_dim=0,batch_size=4,transfer_weight='fixed'),2,'cpu')
+    assert not strategy.policy.latent_parameters()
+    strategy.updateDistribution(strategy.sample_solutions(),torch.ones(4))
+    result = strategy.updateDistribution(strategy.sample_solutions(),torch.zeros(4))
+    assert result['transfer_valid_anchors']==4 and result['posterior_proposals']==0
 
 
 @pytest.mark.parametrize('samples', [0,2])

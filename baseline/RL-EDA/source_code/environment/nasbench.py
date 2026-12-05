@@ -4,6 +4,25 @@ from tqdm import tqdm
 import numpy as np
 
 
+def run_indexed_nasbench(strategy, benchmark, restarts, budget, logger, result_file):
+    """Score mixed actions using the same local validation oracle as OLCO."""
+    strategy.reset_learned_parameters(restarts)
+    size = strategy.lambda_
+    best = None
+    for step in range(1, budget // size + 1):
+        solutions = strategy.sample_solutions()
+        actions = solutions.squeeze(-1).long()
+        fitness = benchmark.evaluate(actions.reshape(-1, benchmark.dimension)).reshape(restarts, size)
+        current = fitness.amax(dim=1)
+        best = current if best is None else best.maximum(current)
+        strategy.updateDistribution(solutions, fitness)
+        logger.record(step, size, best, fitness, strategy)
+        fe = step * size
+        if fe % 100 == 0 or fe == budget:
+            with open(result_file, 'a', encoding='utf-8') as stream:
+                stream.write(f'{fe},{best.mean().item()}\n')
+
+
 def  get_Score_trajectories_nasbench_cuda(objective, strategy, nb_instances, budget,  size_popEA, device, verbose, name_file):
 
 

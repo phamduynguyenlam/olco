@@ -55,7 +55,7 @@ class ContinuousOLCO(Abstract_EDA):
         self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk,
                                                action_sizes=self.policy.action_sizes)
                               if config.uses_replay and config.replay_coef>0 else None)
-        if config.uses_posterior_ppo:
+        if config.uses_posterior_ppo and config.latent_dim:
             probe_rng = self.rng(5,-1)
             self._probe_solutions = torch.randint(2,(16,config.n),generator=probe_rng).to(device)
             self._probe_latents = torch.randn(2,config.latent_dim,generator=probe_rng).to(device)
@@ -81,7 +81,9 @@ class ContinuousOLCO(Abstract_EDA):
     def sample_solutions(self, batch_size=None):
         B = self.config.batch_size if batch_size is None else batch_size
         self._behavior = copy.deepcopy(self.policy).eval().requires_grad_(False)
-        U = torch.randn(B,self.config.latent_dim,device=self.device)
+        latent_dim = self.config.latent_dim
+        U = (torch.randn(B,latent_dim,device=self.device) if latent_dim
+             else next(self.policy.parameters()).new_empty(B,0))
         if self.config.latent_off:
             U.zero_()  # Preserve the generation RNG draw schedule of the matched baseline.
         hybrid = self.config.permutation_mode=='independent'
@@ -312,7 +314,7 @@ class ContinuousOLCO(Abstract_EDA):
                 auxiliary_controller=transfer,
                 fresh_coef=config.fresh_ppo_coef,
                 old_generation_log_probs=old_logs.detach().clone(),
-                advance_posterior=not (config.latent_off or config.fresh_generation_latent))
+                advance_posterior=config.latent_dim>0 and not (config.latent_off or config.fresh_generation_latent))
         if config.uses_replay:
             if buffer is not None:
                 start = replay_clock()
@@ -341,8 +343,10 @@ class ContinuousOLCO(Abstract_EDA):
         return {
             **metrics, 'generator_updates':self.generator_updates,
             'population_unique_fraction':len(torch.unique(X,dim=0))/len(X),
-            'posterior_latent_l2':(chain.context-generation_latent).norm(dim=1).mean().item() if chain else None,
-            'latent_context_sensitivity':self.policy.latent_context_sensitivity(self._probe_solutions,self._probe_latents),
+            'posterior_latent_l2':((chain.context-generation_latent).norm(dim=1).mean().item()
+                                   if chain and config.latent_dim else None),
+            'latent_context_sensitivity':(self.policy.latent_context_sensitivity(self._probe_solutions,self._probe_latents)
+                                          if config.latent_dim else None),
         }
 
     def updateDistribution(self, X, rewards):

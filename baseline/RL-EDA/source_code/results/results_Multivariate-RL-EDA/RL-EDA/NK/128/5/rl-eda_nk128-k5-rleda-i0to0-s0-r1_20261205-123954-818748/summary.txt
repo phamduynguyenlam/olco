@@ -1,0 +1,15 @@
+fe: 10000
+objective_evaluations: 10000
+total_objective_evaluations: 10000
+step: 1000
+best: 0.7729768753051758
+mean_reward: 0.7719752788543701
+policy_loss: -0.0001531708093655493
+kl: 7.519106475228909e-06
+generator_updates: 50000
+elapsed: 997.7184549999947
+per_run: [{"fe": 10000, "instance": 0, "restart": 0, "seed": 0, "best": 0.7729768753051758, "mean_reward": 0.7719752788543701}]
+out: "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\NK\\128\\5\\rl-eda_nk128-k5-rleda-i0to0-s0-r1_20261205-123954-818748"
+requested_budget: 10000
+best_by_fe: {"1000": 0.5930414795875549, "2000": 0.6193404197692871, "5000": 0.752822995185852, "10000": 0.7729768753051758}
+budget_exhausted: true

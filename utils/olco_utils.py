@@ -41,7 +41,8 @@ def replay_metadata(config):
     if variant=='conditional-transfer':
         return {
             'replay_variant':variant,
-            'replay_assignment':'teacher endpoints use the training latent of their fresh anchor',
+            'replay_assignment':('teacher endpoints use the training latent of their fresh anchor'
+                                 if config.latent_dim else 'teacher endpoints scored unconditionally'),
             'teacher_prior':'empirical-softmax-elite-view',
             'teacher_condition':'strict-fitness-improvement',
             'transfer_projection':'forward-kl',
@@ -106,8 +107,8 @@ def policy_metadata(policy,config):
         diffusion = policy.policy_arch=='masked-diffusion'
         replay_only = config.replay_variant=='replay-only'
         fresh_enabled = not replay_only and config.fresh_ppo_coef>0
-        has_mh = not (replay_only or config.latent_off or config.fresh_generation_latent)
-        context = ('none' if replay_only else 'zero' if config.latent_off else
+        has_mh = config.latent_dim>0 and not (replay_only or config.latent_off or config.fresh_generation_latent)
+        context = ('none' if replay_only or not config.latent_dim else 'zero' if config.latent_off else
                    'generation' if config.fresh_generation_latent else 'posterior')
         clipping = config.resolved_surrogate_clipping if fresh_enabled else 'off'
         if replay_only:
@@ -144,10 +145,10 @@ def policy_metadata(policy,config):
                 'mask_token':policy.mask_token, 'trajectory_training':'posterior',
                 'trajectory_prior':'iid uniform reveal steps in [1,T]', 'posterior_proposal':'uniform block redraw',
                 'posterior_reveal_block':config.posterior_reveal_block} if diffusion else
-               {'order':'fixed-natural', 'latent_prior':'zero' if config.latent_off else 'N(0,I)',
+               {'order':'fixed-natural', 'latent_prior':'none' if not config.latent_dim else 'zero' if config.latent_off else 'N(0,I)',
                 'posterior_proposal':'pCN' if has_mh else 'none',
                 'effective_cross_training':'posterior' if has_mh else 'none',
-                'posterior_pcn_beta':config.posterior_pcn_beta, 'cross_training':'posterior',
+                'posterior_pcn_beta':config.posterior_pcn_beta, 'cross_training':config.resolved_cross_training,
                 'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
                 'latent_conditioning':policy.latent_conditioning,
                 'latent_interaction_rank':policy.latent_interaction_rank}),

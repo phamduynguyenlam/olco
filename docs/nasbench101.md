@@ -24,17 +24,25 @@ The BB-DOB wrapper queries a randomly chosen repeat and reports validation
 error. Keep this difference in mind when comparing curves. Logs record the
 invalid count for each population and its cumulative rate.
 
-Example for conditional transfer with generation latents and fixed replay
+Example for conditional transfer without latents and with fixed replay
 coefficient 1. The replay temperature is 0.01 on the accuracy scale [0,1].
 
 ```powershell
-python -u run.py --problem nasbench101 --n 26 --objective continuous-posterior-ppo-replay --fresh-latent generation --replay-variant conditional-transfer --transfer-weight fixed --fresh-ppo-coef 1 --replay-coef 1 --replay-temperature 0.01 --ppo-uniform-mix 0.005 --budget 10000 --device cuda:0 --seed 0
+python -u run.py --problem nasbench101 --n 26 --objective continuous-posterior-ppo-replay --replay-variant conditional-transfer --transfer-weight fixed --fresh-ppo-coef 1 --replay-coef 1 --replay-temperature 0.01 --ppo-uniform-mix 0.005 --budget 10000 --device cuda:0 --seed 0
 ```
 
 Set `--fresh-ppo-coef 0` to train solely with conditional teacher NLL. Use
 `--instance-path` to select an index installed outside the default path.
 Use `--device cpu` for CPU training. This benchmark entry point supports
 continuous posterior PPO with linear latent conditioning.
+
+The RL-EDA baseline can use the same validation oracle through
+`main_rl_eda.py nasbench101 26`. The `independent` mode uses independent
+generation and training permutations. Its default width is 20.
+
+```powershell
+python -u baseline/RL-EDA/source_code/main_rl_eda.py nasbench101 26 --train-pairing independent --nb_instances_test 1 --nb_restarts 1 --budget 10000 --lambda_ 10 --nb_train 50 --nh 20 --grad-clip 10 --replay-coef 0 --device cuda:0 --seed 0
+```
 
 [Official dataset and SHA-256](https://github.com/google-research/nasbench#download-the-dataset) ·
 [BB-DOB encoding and scoring](https://github.com/e5120/BB-DOB/blob/main/bbdob/nas_bench_101.py)

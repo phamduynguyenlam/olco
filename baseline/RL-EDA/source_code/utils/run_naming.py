@@ -29,7 +29,9 @@ def experiment_name(algorithm, problem, started_at=None):
 
 def problem_label(problem, n, epistasis, source, instance=None, seed=None, *, bot_k=None, bot_modes=None):
     problem = problem.lower()
-    if problem == "bot":
+    if problem == "nasbench101":
+        label = "nasbench101-cifar10-e108"
+    elif problem == "bot":
         label = f"bot{n}-k{bot_k}-m{bot_modes}"
         if source == "generated":
             label += "-gen"

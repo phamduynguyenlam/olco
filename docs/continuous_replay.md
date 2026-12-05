@@ -81,8 +81,11 @@ Use `--replay-variant conditional-transfer` with
 past elites whose fitness is strictly greater than the anchor's fitness plus
 `--transfer-delta`. Its distribution over those elites is a softmax of raw
 fitness divided by `--replay-temperature`. Teacher likelihood is evaluated
-at the fresh anchor's training latent. The teacher endpoints and weights
-are held fixed across epochs, and the context follows the anchor's MH refreshes.
+without latent conditioning by default. Set `--latent-dim 16 --fresh-latent
+generation` to restore the earlier generation-latent setup, in which each
+teacher uses its fresh anchor's latent. With posterior training enabled, the
+context follows the anchor's MH refreshes. The teacher endpoints and weights
+are held fixed across epochs.
 
 `--transfer-samples 2` draws two endpoints per eligible anchor with replacement.
 `--transfer-samples 0` scores all eligible pairs and computes the exact weighted

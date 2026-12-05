@@ -99,6 +99,18 @@ if __name__ == '__main__':
     add_bot_options(parser)
     args = parser.parse_args()
     bot_instances = load_bot_instances(parser, args) if args.type_problem == 'BOT' else None
+    nasbench = None
+    if args.type_problem == 'nasbench101':
+        from benchmark_functions.nasbench101 import DEFAULT_INDEX, NASBench101
+        from environment.nasbench import run_indexed_nasbench
+        if args.dim!=26 or args.knownIG or args.nb_instances_test!=1:
+            parser.error('nasbench101 requires dimension 26, one dataset instance and no knownIG')
+        if args.nb_restarts<1 or args.lambda_<1 or args.budget<1 or args.budget%args.lambda_:
+            parser.error('nasbench101 requires positive restarts and a positive budget divisible by lambda_')
+        try:
+            nasbench = NASBench101(args.instance_path or DEFAULT_INDEX)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     validate_replay_options(parser, args)
     if args.soft_coupling_chunk_size < 1:
         parser.error('--soft-coupling-chunk-size must be positive')
@@ -188,6 +200,8 @@ if __name__ == '__main__':
     N = dim
 
     bot_metadata = {}
+    if nasbench is not None:
+        bot_metadata = {'instance_id':nasbench.instance_id, 'instance_metadata':nasbench.instance_metadata}
     if bot_instances is not None:
         type_instance = args.bot_k
         metadata = [benchmark.instance_metadata for benchmark in bot_instances]
@@ -261,7 +275,7 @@ if __name__ == '__main__':
 
     if (type_problem == "NK3"):
         dim_variables = [3 for i in range(N)]
-    elif (type_problem == "nasbench" or type_problem == "nasbench_full"):
+    elif nasbench is not None or type_problem in ("nasbench", "nasbench_full"):
         dim_variables = [2 for i in range(21)]
         dim_variables.extend([3 for i in range(5)])
         
@@ -308,6 +322,8 @@ if __name__ == '__main__':
 
     if bot_instances is not None:
         run_bot(strategy, bot_instances, nb_restarts, budget, run_logger, pathResult + name_file_result)
+    elif nasbench is not None:
+        run_indexed_nasbench(strategy, nasbench, nb_restarts, budget, run_logger, pathResult + name_file_result)
     elif (type_problem == "QUBO"):
         list_scores = get_Score_trajectoriesQUBO_cuda(strategy, N, nb_instances_test, nb_restarts, budget, lambda_, tensor_Q_test, device, verbose, pathResult + name_file_result)
     
