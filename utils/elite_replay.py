@@ -20,10 +20,11 @@ def sample_preference_winners(rewards, elites, temperature, generator):
 
 
 class EliteReplayBuffer:
-    def __init__(self, pool_size, capacity, topk):
+    def __init__(self, pool_size, capacity, topk, *, action_sizes=None):
         if not pool_size>=capacity>=topk>=1:
             raise ValueError('Replay requires pool_size >= capacity >= topk >= 1')
         self.pool_size, self.capacity, self.topk = pool_size, capacity, topk
+        self.action_sizes = tuple(action_sizes) if action_sizes is not None else None
         self._pool = {}
         self._elites = None
 
@@ -37,13 +38,21 @@ class EliteReplayBuffer:
     def _ranked(self):
         return sorted(self._pool.items(),key=lambda pair:(-pair[1]['fitness'],pair[0]))
 
+    def _valid_solutions(self, solutions):
+        if self.action_sizes is None:
+            return ((solutions==0)|(solutions==1)).all()
+        if solutions.dtype!=torch.long or solutions.shape[-1]!=len(self.action_sizes):
+            return False
+        sizes = solutions.new_tensor(self.action_sizes)
+        return ((solutions>=0)&(solutions<sizes)).all()
+
     def add(self, solutions, rewards, generation_latents, round_id):
         if (solutions.ndim!=2 or generation_latents.ndim!=2
                 or rewards.shape!=(len(solutions),) or len(generation_latents)!=len(solutions)):
             raise ValueError('Replay solutions, fitness and latents must share batch rows')
-        if (not ((solutions==0)|(solutions==1)).all() or not torch.isfinite(rewards).all()
+        if (not self._valid_solutions(solutions) or not torch.isfinite(rewards).all()
                 or not torch.isfinite(generation_latents).all()):
-            raise ValueError('Replay requires binary solutions and finite fitness/latents')
+            raise ValueError('Replay requires allowed categorical actions and finite fitness/latents')
         solutions = solutions.detach().to(device='cpu',dtype=torch.long)
         rewards = rewards.detach().double().cpu().tolist()
         generation_latents = generation_latents.detach().cpu()
@@ -114,7 +123,7 @@ class EliteReplayBuffer:
             solution = entry['solution'].detach().cpu()
             latent = entry['generation_latent'].detach().cpu()
             fitness = float(entry['fitness'])
-            if (solution.ndim!=1 or not ((solution==0)|(solution==1)).all()
+            if (solution.ndim!=1 or not self._valid_solutions(solution)
                     or latent.ndim!=1 or not torch.isfinite(latent).all() or not math.isfinite(fitness)):
                 raise ValueError('Invalid replay entry')
             solution = solution.long()

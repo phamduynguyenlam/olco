@@ -17,9 +17,10 @@ def reduce_per_bit_surrogate(live, log_ratio, kl_old, advantages, *, kl_coef,
         clip_fraction = ratio.new_zeros((),dtype=torch.float32)
     actor = -weighted.mean()
     kl_old = kl_old.detach()
-    kl = (kl_old.exp()*(kl_old-live)).sum(-1).mean()
+    kl_delta = (kl_old-live).masked_fill(kl_old.isneginf(),0.)
+    kl = (kl_old.exp()*kl_delta).sum(-1).mean()
     entropy_input = live if entropy_coef else live.detach()
-    entropy = -(entropy_input.exp()*entropy_input).sum(-1).mean()
+    entropy = -(entropy_input.exp()*entropy_input.masked_fill(entropy_input.isneginf(),0.)).sum(-1).mean()
     loss = actor+kl_coef*kl
     if entropy_coef:
         loss = loss-entropy_coef*entropy

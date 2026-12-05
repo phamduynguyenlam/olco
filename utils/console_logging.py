@@ -86,7 +86,7 @@ def config_log_values(config,out):
 def train_log_values(row,gate_name=None):
     fields=('fe','objective_evaluations','best','mean_reward','policy_loss','policy_term','loss','kl','kl_penalty',
             'grad_norm','generator_updates','population_unique_fraction','duplicate_rate','elapsed',
-            'latent_context_sensitivity')
+            'latent_context_sensitivity','invalid_architectures','invalid_evaluations','invalid_rate')
     values={key:row[key] for key in fields if key in row}
     values.update({k:v for k,v in row.items() if k.startswith('lookahead_')})
     values.update({k:v for k,v in row.items() if k.startswith(('pairing_','alpha_'))})

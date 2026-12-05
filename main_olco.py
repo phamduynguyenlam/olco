@@ -120,14 +120,14 @@ class Config:
             self.layers = 3 if diffusion else 2
         if self.instance_source is None:
             puboi = (self.problem,self.n,self.epistasis)==('qubo',128,5)
-            self.instance_source = 'file' if self.instance_path else 'rl-eda' if puboi else 'generated'
+            self.instance_source = 'file' if self.instance_path or self.problem=='nasbench101' else 'rl-eda' if puboi else 'generated'
         if self.instance is None:
             self.instance = '1' if self.problem=='qubo' and self.instance_source=='rl-eda' else '0'
 
     def validate(self):
         if self.objective=='diffusion-path-ratio':
             raise ValueError('diffusion-path-ratio was removed; choose a diffusion posterior PPO or weighted ELBO objective')
-        choices = {'problem':('qubo','nk','bot'),
+        choices = {'problem':('qubo','nk','bot','nasbench101'),
             'instance_source':('generated','file','rl-eda'),
             'policy_arch':('continuous-ar','masked-diffusion','ar'),
             'prior_mode':('off','empirical','learned'),
@@ -303,7 +303,12 @@ class Config:
             validate_shape(self.n,self.bot_k,self.bot_modes)
             if self.instance_source not in ('generated','file'):
                 raise ValueError('BoT supports instance-source generated or file')
-        if not self.instance_path and (self.instance_source=='file' or (self.instance_source=='rl-eda' and self.problem!='qubo')):
+        if self.problem=='nasbench101':
+            if self.n!=26 or self.instance_source!='file' or str(self.instance)!='0':
+                raise ValueError('NAS-Bench-101 requires --n 26, instance 0 and file source')
+            if self.policy_arch!='continuous-ar' or self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES or self.latent_conditioning!='linear':
+                raise ValueError('NAS-Bench-101 requires continuous-ar with a continuous posterior PPO objective and linear conditioning')
+        if not self.instance_path and self.problem!='nasbench101' and (self.instance_source=='file' or (self.instance_source=='rl-eda' and self.problem!='qubo')):
             raise ValueError('instance-path is required for file sources and RL-EDA NK')
         if self.instance_source=='generated' and self.instance_path:
             raise ValueError('instance-path requires file or rl-eda source')
@@ -450,7 +455,7 @@ HELP = {'latent_dim': 'continuous-ar Gaussian latent dimension',
  'grad_clip': 'Gradient norm cap for each optimizer; 0 disables',
  'budget': 'Attempted queries including duplicate samples and cache hits',
  'latent_refresh_every': 'continuous-ar training latent refresh interval in Adam epochs',
- 'problem': 'qubo, nk, or bot',
+ 'problem': 'qubo, nk, bot, or nasbench101',
  'bot_k': 'BoT trap block size',
  'bot_modes': 'BoT number of trap components',
  'hidden': 'Hidden width (continuous AR: 64; masked diffusion: 128)',

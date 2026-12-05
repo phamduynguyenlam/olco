@@ -14,7 +14,11 @@ def make_policy(config,alphabet_size,device='cpu'):
         return MaskedDiffusionPolicy(config.n,alphabet_size,config.diffusion_steps,config.hidden,
             config.layers,config.attention_heads,config.ffn_dim,uniform_mix=uniform_mix,
             likelihood_chunk_size=config.likelihood_chunk_size).to(device)
-    if alphabet_size!=2:
+    action_sizes = None
+    if config.problem=='nasbench101':
+        from benchmark_functions.nasbench101 import ACTION_SIZES
+        action_sizes = ACTION_SIZES
+    if alphabet_size!=2 and action_sizes is None:
         raise ValueError('OLCO autoregressive policies require a binary alphabet')
     if config.policy_arch=='ar':
         from .unconditional_policy import UnconditionalARPolicy
@@ -24,7 +28,7 @@ def make_policy(config,alphabet_size,device='cpu'):
     policy = ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
         config.embedding_dim,config.likelihood_chunk_size,config.probability_floor,uniform_mix=uniform_mix,
         latent_conditioning=config.latent_conditioning,latent_interaction_rank=config.latent_interaction_rank,
-        conditioning_seed=config.seed).to(device)
+        conditioning_seed=config.seed,action_sizes=action_sizes).to(device)
     if config.latent_off:
         for parameter in policy.latent_parameters():
             parameter.detach().zero_()
@@ -121,10 +125,12 @@ def policy_metadata(policy,config):
             'parameter_counts':counts, 'parameter_count':counts['total'],
             'latent_dim':None if diffusion else config.latent_dim,
             'alphabet_size':policy.alphabet_size, 'effective_reward':config.resolved_reward,
+            **({'action_sizes':list(policy.action_sizes)} if getattr(policy,'action_sizes',None) is not None else {}),
             'effective_baseline':'none' if replay_only or config.resolved_reward=='rank' else 'leave-one-out',
             'utility_scale':config.utility_scale,
             'surrogate':surrogate,'surrogate_clipping':clipping,'fresh_training_context':context,
-            'ratio_scope':('per-token' if diffusion else 'per-bit') if fresh_enabled else 'none',
+            'ratio_scope':('per-token' if diffusion else 'per-variable' if config.problem=='nasbench101'
+                           else 'per-bit') if fresh_enabled else 'none',
             'kl_direction':'old||live' if fresh_enabled else 'none',
             'ppo_ratio_reference':config.resolved_ratio_reference if fresh_enabled else 'none',
             'ppo_kl_reference':config.resolved_kl_reference if fresh_enabled else 'none',

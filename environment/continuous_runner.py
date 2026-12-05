@@ -55,6 +55,8 @@ def run_populations(config,extra_fields):
     torch.set_num_threads(config.threads)
     seed_all(config.seed)
     benchmark = make_benchmark(config)
+    nasbench = config.problem=='nasbench101'
+    invalid_evaluations = 0
     coverage = OptimumCoverage(benchmark) if config.problem=='bot' else None
     benchmark_meta = ({'bot_k':benchmark.k,'bot_modes':benchmark.modes,'n':benchmark.dimension,
                        'instance_seed':benchmark.instance_seed,
@@ -73,7 +75,8 @@ def run_populations(config,extra_fields):
         'full_batch_updates':True,'adam_reset':'once per population',
         'budget_convention':'one evaluation per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
-    fields = [*counter.state(),*METRICS,*extra_fields,*(BOT_METRICS if coverage is not None else ())]
+    nas_fields = ('invalid_architectures','invalid_evaluations','invalid_rate') if nasbench else ()
+    fields = [*counter.state(),*METRICS,*extra_fields,*nas_fields,*(BOT_METRICS if coverage is not None else ())]
     logger = CSVLogger(out/'metrics.csv',fields)
     terminal = out/'metrics.txt'
     line('CONFIG',config_log_values(run_config,out),path=terminal)
@@ -101,6 +104,10 @@ def run_populations(config,extra_fields):
                    'mean_reward':rewards.mean().item(),**update,'elapsed':perf_counter()-start}
             if coverage is not None:
                 row.update(coverage.observe(X,rewards,counter.queries-len(X),best))
+            if nasbench:
+                invalid_evaluations += benchmark.last_invalid
+                row.update(invalid_architectures=benchmark.last_invalid,invalid_evaluations=invalid_evaluations,
+                           invalid_rate=invalid_evaluations/counter.queries)
             logger.write(row)
             if counter.queries in REPORT_FES:
                 best_by_fe[str(counter.queries)] = best

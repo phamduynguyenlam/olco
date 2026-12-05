@@ -14,12 +14,13 @@ dependencies = ["torch>=2.1", "numpy", "pandas", "matplotlib"]
 [project.optional-dependencies]
 dev = ["pytest"]
 ot = ["scipy"]
+nasbench101 = ["protobuf>=4.25"]
 
 [tool.setuptools]
 py-modules = ["main_olco", "run", "trainer", "policy", "estimators", "rewards", "plot"]
 
 [tool.setuptools.packages.find]
-include = ["eda_strategies*", "environment*", "utils*", "benchmarks*", "bellman_batch*"]
+include = ["eda_strategies*", "environment*", "utils*", "benchmarks*", "benchmark_functions*", "bellman_batch*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

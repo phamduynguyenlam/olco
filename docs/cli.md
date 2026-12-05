@@ -9,7 +9,7 @@ Their historical instructions are archived at [history/cli_dag_legacy.md](histor
 
 | Options | Meaning |
 |---|---|
-| --problem qubo/nk/bot; --n; --epistasis | Binary benchmark. Epistasis selects the QUBO type or NK K |
+| --problem qubo/nk/bot/nasbench101; --n; --epistasis | Epistasis selects the QUBO type or NK K. NAS-Bench-101 uses [26 mixed-cardinality variables](nasbench101.md) |
 | --bot-k; --bot-modes | BoT block size and number of trap components. See [the BoT benchmark](bot.md) |
 | --instance-source; --instance; --instance-path; --instance-seed | Existing benchmark loaders |
 | --latent-dim 16 | One fixed-prior Gaussian vector per solution |
