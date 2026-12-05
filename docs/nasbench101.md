@@ -30,11 +30,11 @@ Run the installer again to build `nasbench_only108_repeats.sqlite3` from an
 existing official TFRecord. Older mean-score indexes and research logs are
 separate from this evaluation protocol.
 
-Example for conditional transfer without latents and with fixed replay
-coefficient 1. The replay temperature is 0.01 on the accuracy scale [0,1].
+Example for conditional transfer without latents. The replay coefficient is
+fixed at 1 and the teacher uses temperature 1 on standardized elite fitness.
 
 ```powershell
-python -u run.py --problem nasbench101 --n 26 --objective continuous-posterior-ppo-replay --replay-variant conditional-transfer --transfer-weight fixed --fresh-ppo-coef 1 --replay-coef 1 --replay-temperature 0.01 --ppo-uniform-mix 0.005 --budget 10000 --device cuda:0 --seed 0
+python -u run.py --problem nasbench101 --n 26 --objective continuous-posterior-ppo-replay --replay-variant conditional-transfer --latent-dim 0 --ppo-uniform-mix 0.005 --device cuda:0 --seed 0
 ```
 
 Set `--fresh-ppo-coef 0` to train solely with conditional teacher NLL. Use

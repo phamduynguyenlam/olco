@@ -79,10 +79,11 @@ sets the probes independently of rollout and training draws. On QUBO128, the
 Use `--replay-variant conditional-transfer` with
 `continuous-posterior-ppo-replay`. For each fresh anchor, the teacher uses only
 past elites whose fitness is strictly greater than the anchor's fitness plus
-`--transfer-delta`. Its distribution over those elites is a softmax of raw
-fitness divided by `--replay-temperature`. Teacher likelihood is evaluated
-without latent conditioning by default. Set `--latent-dim 16` to use the same
-generation latent for each teacher and its fresh anchor. Conditional transfer
+`--transfer-delta`. The teacher standardizes fitness over the full elite view
+using population standard deviation with a floor of `1e-8`, then takes a
+softmax over the eligible elites with `--replay-temperature 1` by default.
+Each teacher uses its anchor's 16-dimensional generation latent by default.
+Use `--latent-dim 0` for unconditional transfer. Conditional transfer
 holds the teacher panel, reference policy, and context fixed across epochs.
 See [the relative regression objective](relative_transfer.md).
 

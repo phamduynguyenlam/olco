@@ -28,12 +28,17 @@ the teacher-to-policy forward-KL projection. The ideal tilt
 regression. Finite panels do not guarantee improvement.
 [REBEL](https://arxiv.org/abs/2404.16767)
 
-Use `--transfer-loss relative --transfer-weight fixed --transfer-eta 0.1
---replay-coef 0.01` as an initial setting. Relative defaults to recent
+Use `--transfer-loss relative` to select this loss. Relative defaults to recent
 dispersion. `--transfer-scale-mode fixed --transfer-scale VALUE` uses a
-positive constant. NLL remains the default transfer loss. The default
-latent dimension stays zero. Earlier runs that already kept generation
-latents can use the same NLL settings with `--cross-training none`.
+positive constant. NLL remains the default transfer loss. The defaults are
+16 latent dimensions, hidden width 64, two layers, and fixed PPO/transfer
+coefficients of 1. Use `--latent-dim 0` for unconditional transfer.
+
+Teacher weights use elite-view z-scores with population standard deviation
+and denominator floor 1e-8. The default temperature is 1 for every benchmark.
+The strict improvement threshold and the relative target still use raw fitness
+gaps. For earlier NLL runs, use `--transfer-teacher-normalization raw` and the
+temperature recorded in the original config.
 The new independent latent RNG streams can change trajectories for old seeds.
 
 | Previous location | Current responsibility |

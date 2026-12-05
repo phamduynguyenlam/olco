@@ -91,6 +91,7 @@ def method(config):
         if variant in ('preference-transfer','conditional-transfer'):
             label += f"/fresh-ppo-coef={config.get('fresh_ppo_coef',1.):g}"
         if variant=='conditional-transfer':
+            label += f"/teacher={config.get('transfer_teacher_normalization','raw')}"
             label += (f"/weight={config['transfer_weight']}/target={config['transfer_grad_ratio']:g}"
                       f"/delta={config['transfer_delta']:g}/samples={config['transfer_samples']}")
             if config.get('transfer_loss')=='relative':

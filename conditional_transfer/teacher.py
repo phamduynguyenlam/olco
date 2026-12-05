@@ -92,7 +92,10 @@ class ConditionalTransferContext:
         if not len(rows):
             return None
         eligible = eligible[rows]
-        logits = (fitness-fitness.max())/config.replay_temperature
+        teacher_fitness = fitness
+        if config.transfer_teacher_normalization=='elite-zscore':
+            teacher_fitness = (fitness-fitness.mean())/fitness.std(unbiased=False).clamp_min(1e-8)
+        logits = (teacher_fitness-teacher_fitness.max())/config.replay_temperature
         weights = logits.expand_as(eligible).masked_fill(~eligible,-torch.inf).softmax(-1)
         gap = ((weights*fitness).sum(-1)-rewards[rows]).mean().item()
         solutions = torch.stack([entry['solution'].detach() for entry in elites])

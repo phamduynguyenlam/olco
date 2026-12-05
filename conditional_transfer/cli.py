@@ -9,7 +9,7 @@ ratio-reference kl-reference surrogate-clipping utility-scale ppo-kl-coef ppo-cl
 ppo-entropy-coef ppo-uniform-mix ppo-epochs hidden layers embedding-dim likelihood-chunk-size
 budget batch-size lr reward grad-clip seed device log-every save-every out threads
 replay-pool-size replay-capacity replay-topk replay-temperature replay-coef fresh-ppo-coef
-transfer-weight transfer-grad-ratio transfer-delta transfer-samples transfer-loss transfer-eta
+transfer-weight transfer-teacher-normalization transfer-grad-ratio transfer-delta transfer-samples transfer-loss transfer-eta
 transfer-scale-mode transfer-scale-window transfer-scale-eps transfer-scale-fallback transfer-scale
 '''.split())
 

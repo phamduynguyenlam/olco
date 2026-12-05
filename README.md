@@ -3,11 +3,12 @@
 `python run.py` runs black-box optimization with one masked MLP per variable
 and a conditional teacher from previously evaluated elites. It supports
 binary and mixed-categorical benchmarks. Training uses the same latent that
-generated each fresh anchor. The default latent dimension is zero.
+generated each fresh anchor. The default is 16 latent dimensions, hidden
+width 64, two layers, and fixed PPO/transfer coefficients of 1.
 
 ```powershell
 python -m pip install -e ".[dev]"
-python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --latent-dim 16 --hidden 20 --transfer-weight fixed --transfer-loss relative --replay-coef 0.01 --ppo-uniform-mix 0.005 --device cuda:0 --seed 0
+python run.py --device cuda:0 --seed 0
 ```
 
 Conditional transfer defaults to teacher NLL. Relative transfer instead

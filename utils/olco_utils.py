@@ -45,6 +45,7 @@ def replay_metadata(config):
             'replay_assignment':('teacher endpoints use the training latent of their fresh anchor'
                                  if config.latent_dim else 'teacher endpoints scored unconditionally'),
             'teacher_prior':'empirical-softmax-elite-view',
+            'transfer_teacher_normalization':config.transfer_teacher_normalization,
             'teacher_condition':'strict-fitness-improvement',
             'transfer_projection':'relative-regression' if relative else 'forward-kl',
             'transfer_loss_id':'conditional-transfer-relative-v1' if relative else 'conditional-transfer-nll-v1',

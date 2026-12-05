@@ -20,7 +20,8 @@ def config(**overrides):
                     n=4,epistasis=1,instance_source='generated',hidden=5,layers=1,
                     embedding_dim=3,latent_dim=2,likelihood_chunk_size=2,
                     batch_size=10,budget=30,ppo_epochs=3,posterior_mh_steps=1,
-                    posterior_refresh_every=2,replay_temperature=2.,replay_coef=.7,device='cpu')
+                    posterior_refresh_every=2,replay_temperature=2.,replay_coef=.7,device='cpu',
+                    transfer_teacher_normalization='raw')
     return Config(**(defaults | overrides)).validate()
 
 
@@ -45,15 +46,19 @@ def test_validation(changes):
 
 def test_conditional_only_requires_fixed_weight():
     with pytest.raises(ValueError,match='requires --transfer-weight fixed'):
-        config(fresh_ppo_coef=0.)
+        config(fresh_ppo_coef=0.,transfer_weight='grad')
 
 
-def test_conditional_transfer_defaults_to_no_latent(monkeypatch):
+def test_conditional_transfer_defaults_and_explicit_no_latent(monkeypatch):
     arguments = ['--objective','continuous-posterior-ppo-replay','--replay-variant','conditional-transfer']
     cfg = Config(**vars(parser().parse_args(arguments))).validate()
-    assert cfg.latent_dim==0 and cfg.resolved_cross_training=='none'
-    explicit = Config(**vars(parser().parse_args(arguments+['--latent-dim','16']))).validate()
-    assert explicit.latent_dim==16 and explicit.resolved_cross_training=='none'
+    assert cfg.latent_dim==16 and cfg.resolved_cross_training=='none' and cfg.fresh_generation_latent
+    assert (cfg.hidden,cfg.layers,cfg.fresh_ppo_coef,cfg.replay_coef,cfg.transfer_weight)==(64,2,1.,1.,'fixed')
+    assert (cfg.replay_temperature,cfg.transfer_teacher_normalization)==(1.,'elite-zscore')
+    assert (cfg.batch_size,cfg.budget,cfg.ppo_epochs,cfg.lr,cfg.resolved_reward)==(10,10_000,50,.001,'rank')
+    assert (cfg.ppo_kl_coef,cfg.ppo_clip,cfg.ppo_entropy_coef,cfg.grad_clip)==(1.,.2,0.,10.)
+    explicit = Config(**vars(parser().parse_args(arguments+['--latent-dim','0']))).validate()
+    assert explicit.latent_dim==0 and explicit.resolved_cross_training=='none'
     assert Config().latent_dim==16
     with pytest.raises(ValueError,match='same-generation'):
         config(latent_dim=0,fresh_latent='posterior')
@@ -68,6 +73,24 @@ def test_conditional_transfer_defaults_to_no_latent(monkeypatch):
     strategy.updateDistribution(strategy.sample_solutions(),torch.ones(4))
     result = strategy.updateDistribution(strategy.sample_solutions(),torch.zeros(4))
     assert result['transfer_valid_anchors']==4 and result['posterior_proposals']==0
+
+
+def test_teacher_zscore_uses_full_elite_view_and_keeps_raw_margin():
+    cfg = config(transfer_teacher_normalization='elite-zscore',replay_temperature=1.,
+                 transfer_samples=0,transfer_delta=1.)
+    panel = prepare(cfg)
+    scores = torch.tensor([2.,4.,6.],dtype=torch.double)
+    normalized = (scores-scores.mean())/scores.std(unbiased=False)
+    expected = normalized.expand_as(panel.weights).masked_fill(~panel.eligible,-torch.inf).softmax(-1)
+    torch.testing.assert_close(panel.weights,expected)
+    assert panel.anchor_rows.tolist()==[0,1,3] and panel.weights[0].tolist()==[0.,0.,1.]
+    transformed = tuple(dict(solution=x,fitness=10+3*f) for x,f in zip(X[1:],[2.,4.,6.],strict=True))
+    other = ConditionalTransferContext.prepare(X,10+3*FITNESS,transformed,replace(cfg,transfer_delta=3.),
+                                               torch.Generator().manual_seed(7))
+    torch.testing.assert_close(other.weights,panel.weights)
+    tied = tuple(dict(solution=x,fitness=2.) for x in X[1:])
+    equal = ConditionalTransferContext.prepare(X,torch.zeros(4),tied,cfg,torch.Generator().manual_seed(7))
+    torch.testing.assert_close(equal.weights,torch.full_like(equal.weights,1/3))
 
 
 @pytest.mark.parametrize('samples', [0,2])

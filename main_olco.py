@@ -77,12 +77,13 @@ class Config:
     replay_topk: int = 64
     replay_batch_size: int = 10
     replay_latent_candidates: int = 32
-    replay_temperature: float = 200.
-    replay_coef: float = .1
+    replay_temperature: float | None = None
+    replay_coef: float | None = None
     replay_variant: str = 'baseline'
     replay_ot_eps: float = .25
     replay_ot_iters: int = 1000
-    transfer_weight: str = 'grad'
+    transfer_weight: str | None = None
+    transfer_teacher_normalization: str = 'elite-zscore'
     transfer_grad_ratio: float = .25
     transfer_delta: float = 0.
     transfer_samples: int = 2
@@ -120,8 +121,15 @@ class Config:
     threads: int = 1
 
     def __post_init__(self):
+        conditional = self.replay_variant=='conditional-transfer'
         if self.latent_dim is None:
-            self.latent_dim = 0 if self.replay_variant=='conditional-transfer' else 16
+            self.latent_dim = 16
+        if self.replay_temperature is None:
+            self.replay_temperature = 1. if conditional else 200.
+        if self.replay_coef is None:
+            self.replay_coef = 1. if conditional else .1
+        if self.transfer_weight is None:
+            self.transfer_weight = 'fixed' if conditional else 'grad'
         diffusion = self.policy_arch=='masked-diffusion'
         if self.hidden is None:
             self.hidden = 128 if diffusion else 64
@@ -227,6 +235,8 @@ class Config:
                 raise ValueError('conditional-transfer requires continuous-posterior-ppo-replay')
             if self.transfer_weight not in ('grad','fixed'):
                 raise ValueError('transfer-weight must be grad or fixed')
+            if self.transfer_teacher_normalization not in ('elite-zscore','raw'):
+                raise ValueError('transfer-teacher-normalization must be elite-zscore or raw')
             if self.latent_conditioning!='linear':
                 raise ValueError('Conditional-transfer requires linear latent conditioning')
             if self.transfer_loss not in ('nll','relative') or self.transfer_scale_mode not in ('recent-std','fixed'):
@@ -429,7 +439,7 @@ class Config:
                    if self.uses_categorical_ppo else {})}
 
 
-HELP = {'latent_dim': 'Gaussian latent dimension; defaults to 0 for conditional-transfer and 16 otherwise',
+HELP = {'latent_dim': 'Gaussian latent dimension (16 by default; use 0 for unconditional transfer)',
  'prior_mode': 'Unconditional prior PPO auxiliary: off, empirical, or learned',
  'prior_coef': 'Weight of the prior auxiliary loss',
  'prior_warmup_fe': 'Minimum evaluated solutions before prior activation',
@@ -460,12 +470,13 @@ HELP = {'latent_dim': 'Gaussian latent dimension; defaults to 0 for conditional-
  'replay_topk': 'Mandatory highest-fitness entries in the replay view',
  'replay_batch_size': 'Historical endpoints drawn per round, with replacement',
  'replay_latent_candidates': 'Gaussian candidates for the frozen replay latent assignment',
- 'replay_temperature': 'Softmax fitness temperature for sampling historical endpoints',
- 'replay_coef': 'Auxiliary loss coefficient; for conditional-transfer grad mode, its upper bound; zero bypasses replay',
+ 'replay_temperature': 'Teacher softmax temperature (1 for conditional-transfer, 200 otherwise)',
+ 'replay_coef': 'Auxiliary coefficient (1 for conditional-transfer, 0.1 for legacy replay); zero bypasses replay',
  'replay_variant': 'Replay mode: baseline or preference-transfer for either replay objective; continuous also supports conditional-transfer, latent-off, balanced, fresh-generation, replay-generation, both-generation, and replay-only',
  'replay_ot_eps': 'Balanced replay Sinkhorn epsilon on full-solution NLL',
  'replay_ot_iters': 'Maximum Sinkhorn iterations for balanced replay',
- 'transfer_weight': 'Conditional-transfer coefficient: grad (population-start gradient balance) or fixed',
+ 'transfer_weight': 'Conditional-transfer coefficient: fixed (default) or grad (population-start gradient balance)',
+ 'transfer_teacher_normalization': 'Teacher fitness units: elite-zscore (default) or raw (historical runs)',
  'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
  'transfer_delta': 'Strict fitness improvement margin for eligible teacher endpoints',
  'transfer_samples': 'Teacher draws per eligible anchor; zero uses the exact weighted expectation',
@@ -540,7 +551,8 @@ def parser(options=None, description=__doc__):
             continue
         value = getattr(config, field.name)
         kwargs = {"default": value, "help": HELP[field.name]}
-        if field.name in ('instance','instance_source','hidden','layers','latent_dim'):
+        if field.name in ('instance','instance_source','hidden','layers','latent_dim',
+                          'replay_temperature','replay_coef','transfer_weight'):
             kwargs["default"] = None
         if isinstance(value, bool):
             kwargs["action"] = "store_true"

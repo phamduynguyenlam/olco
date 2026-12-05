@@ -58,7 +58,7 @@ def config_log_values(config,out):
         if conditional:
             fields = ('transfer_weight','transfer_grad_ratio','transfer_delta','transfer_samples',
                       'replay_coef_role','teacher_prior','teacher_condition','transfer_projection','transfer_loss',
-                      'transfer_loss_id','context_mode','effective_latent_dim')
+                      'transfer_loss_id','context_mode','effective_latent_dim','transfer_teacher_normalization')
             values.update({key:config[key] for key in fields})
             if config['transfer_loss']=='relative':
                 values.update({key:config[key] for key in ('transfer_eta','transfer_scale_mode','transfer_scale_window',
