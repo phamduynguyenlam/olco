@@ -17,7 +17,10 @@ python run.py --device cuda:0 --seed 0
 Conditional transfer defaults to teacher NLL. Relative transfer instead
 fits the change in joint log-likelihood preference to the fitness gap,
 scaled by recent fitness dispersion. Set `--transfer-loss relative` to
-select it. Both modes use the same archive, teacher panel, and Adam loop.
+select it. Both modes use a pool of up to 512 unique past solutions and a
+teacher supported on its top 128. Signed ranks on that elite view and a
+softmax temperature of 0.5 determine the prior weights before each anchor's
+strict improvement filter.
 See [the formulation and migration guide](docs/relative_transfer.md).
 
 Cross-latent, posterior and pairing experiments use

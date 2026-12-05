@@ -87,6 +87,8 @@ def load_checkpoint(path,device='cpu'):
         raise ValueError(f'Unknown {label} checkpoint config fields: {sorted(unknown)}')
     if saved.get('replay_variant')=='conditional-transfer':
         saved.setdefault('transfer_teacher_normalization','raw')
+        saved.setdefault('replay_temperature',1.)
+    saved.setdefault('replay_selection','diverse')
     config=Config(**saved).validate()
     historical_transfer = (config.replay_variant=='conditional-transfer' and 'transfer_loss' not in saved
                            and objective_id==OBJECTIVE_IDS.get(objective))
@@ -103,8 +105,9 @@ def load_checkpoint(path,device='cpu'):
         replay = payload.get('replay_buffer')
         if not isinstance(replay,dict) or 'posterior_population' not in payload:
             raise ValueError('Replay checkpoint is missing the candidate pool or population state')
-        limits = ('pool_size','capacity','topk')
-        if replay.get('version')!=1 or any(replay.get(key)!=getattr(config,'replay_'+key) for key in limits):
+        limits = ('pool_size','capacity','topk') if config.replay_selection=='diverse' else ('pool_size','capacity')
+        if (replay.get('version')!=1 or replay.get('selection','diverse')!=config.replay_selection
+                or any(replay.get(key)!=getattr(config,'replay_'+key) for key in limits)):
             raise ValueError('Replay checkpoint candidate pool does not match its config')
     policy=make_policy(config,payload['benchmark'].alphabet_size,device)
     policy.load_state_dict(payload['policy'],strict=True)

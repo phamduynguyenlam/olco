@@ -81,6 +81,7 @@ def method(config):
         variant = config.get('replay_variant','baseline')
         label = (f"{config['objective']}/{variant}/capacity={config['replay_capacity']}/coef={config['replay_coef']}"
                  f"/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}")
+        label += f"/selection={config.get('replay_selection','diverse')}"
         if config.get('policy_arch')=='continuous-ar':
             conditioning = config.get('latent_conditioning','linear')
             label += f"/{conditioning}/width={config.get('hidden',64)}"

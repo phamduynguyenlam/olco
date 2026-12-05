@@ -24,7 +24,8 @@ class DiffusionOLCO(Abstract_EDA):
         self.latent_records = ()
         self._rollout = None
         self._trajectory_rng = torch.Generator(device='cpu').manual_seed(config.seed+2**32)
-        self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk)
+        self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk,
+                                               selection=config.replay_selection)
                               if config.uses_replay and config.replay_coef>0 else None)
 
     def _replay_rng(self,stream):

@@ -44,6 +44,7 @@ def replay_metadata(config):
         relative = config.transfer_loss=='relative'
         return {
             'replay_variant':variant,
+            'replay_selection':config.replay_selection,
             'replay_assignment':('teacher endpoints use the training latent of their fresh anchor'
                                  if config.latent_dim else 'teacher endpoints scored unconditionally'),
             'teacher_prior':'empirical-softmax-elite-view',

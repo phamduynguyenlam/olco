@@ -8,7 +8,7 @@ from utils.loss import conditional_transfer_loss, relative_transfer_loss
 
 
 TRANSFER_FIELDS = (
-    'transfer_valid_anchors','transfer_teacher_samples','transfer_teacher_ess',
+    'transfer_valid_anchors','transfer_teacher_samples','transfer_prior_ess','transfer_teacher_ess',
     'transfer_teacher_entropy','transfer_fitness_gap_mean','transfer_nll_before',
     'transfer_nll_after','transfer_actor_grad_norm','transfer_grad_norm','transfer_grad_cosine',
     'transfer_effective_coef','transfer_initial_weighted_grad_ratio','transfer_loss_weighted',
@@ -82,16 +82,11 @@ class ConditionalTransferContext:
 
     @classmethod
     @torch.no_grad()
-    def prepare(cls, fresh_x, fresh_rewards, elites, config, generator):
+    def prepare(cls, fresh_x, fresh_rewards, elites, config, generator, *, prior_diagnostics=None):
+        """Build a frozen teacher panel and report prior ESS even without eligible anchors."""
         if not elites:
             return None
         fitness = torch.tensor([entry['fitness'] for entry in elites],dtype=torch.double)
-        rewards = fresh_rewards.detach().to(device='cpu',dtype=torch.double)
-        eligible = fitness[None,:] > rewards[:,None]+config.transfer_delta
-        rows = eligible.any(-1).nonzero(as_tuple=True)[0]
-        if not len(rows):
-            return None
-        eligible = eligible[rows]
         teacher_fitness = fitness
         if config.transfer_teacher_normalization=='elite-zscore':
             teacher_fitness = (fitness-fitness.mean())/fitness.std(unbiased=False).clamp_min(1e-8)
@@ -105,6 +100,14 @@ class ConditionalTransferContext:
                 average_rank = (first_rank+past_last_rank-1).to(fitness.dtype)/2
                 teacher_fitness = 2*average_rank/(fitness.numel()-1)-1
         logits = (teacher_fitness-teacher_fitness.max())/config.replay_temperature
+        if prior_diagnostics is not None:
+            prior_diagnostics['transfer_prior_ess'] = logits.softmax(0).square().sum().reciprocal().item()
+        rewards = fresh_rewards.detach().to(device='cpu',dtype=torch.double)
+        eligible = fitness[None,:] > rewards[:,None]+config.transfer_delta
+        rows = eligible.any(-1).nonzero(as_tuple=True)[0]
+        if not len(rows):
+            return None
+        eligible = eligible[rows]
         weights = logits.expand_as(eligible).masked_fill(~eligible,-torch.inf).softmax(-1)
         gap = ((weights*fitness).sum(-1)-rewards[rows]).mean().item()
         solutions = torch.stack([entry['solution'].detach() for entry in elites])

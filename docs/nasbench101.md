@@ -31,7 +31,7 @@ existing official TFRecord. Older mean-score indexes and research logs are
 separate from this evaluation protocol.
 
 Example for conditional transfer without latents. The replay coefficient is
-fixed at 1 and the teacher uses temperature 1 on standardized elite fitness.
+fixed at 1 and the teacher uses temperature 0.5 on signed elite ranks.
 
 ```powershell
 python -u run.py --problem nasbench101 --n 26 --objective continuous-posterior-ppo-replay --replay-variant conditional-transfer --latent-dim 0 --ppo-uniform-mix 0.005 --device cuda:0 --seed 0

@@ -8,7 +8,7 @@ from utils.elite_replay import sample_preference_winners
 from utils.soft_coupling import sinkhorn
 
 
-REPLAY_SETTINGS = ('replay_pool_size','replay_capacity','replay_topk','replay_batch_size',
+REPLAY_SETTINGS = ('replay_pool_size','replay_capacity','replay_topk','replay_selection','replay_batch_size',
                    'replay_latent_candidates','replay_temperature','replay_coef',
                    'replay_variant','replay_ot_eps','replay_ot_iters')
 REPLAY_OT_TOL = 1e-5

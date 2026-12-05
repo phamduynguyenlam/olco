@@ -15,6 +15,33 @@ from utils.olco_utils import make_policy
 from legacy.replay import PreferenceReplay,ReplayContext,joint_log_prob_matrix
 
 
+def test_top_replay_view_uses_fitness_and_lexicographic_ties():
+    solutions = torch.tensor([[0,0,0],[0,1,0],[0,0,1],[1,1,1],[0,0,0]])
+    rewards = torch.tensor([9.,8.,8.,1.,10.])
+    latents = torch.zeros((len(solutions),1))
+    top = EliteReplayBuffer(4,2,64,selection='top')
+    diverse = EliteReplayBuffer(4,2,1,selection='diverse')
+    assert top.select_elites()==()
+    for buffer in (top,diverse):
+        buffer.add(solutions,rewards,latents,0)
+    assert len(top)==4
+    assert [entry['solution'].tolist() for entry in top.select_elites()]==[[0,0,0],[0,0,1]]
+    assert [entry['fitness'] for entry in top.select_elites()]==[9.,8.]
+    assert [entry['solution'].tolist() for entry in diverse.select_elites()]==[[0,0,0],[1,1,1]]
+    previous = top.select_elites()
+    top.add(solutions[:1],torch.tensor([99.]),latents[:1],1)
+    assert top.select_elites() is previous
+    top.add(torch.tensor([[1,0,0]]),torch.tensor([11.]),latents[:1],1)
+    assert len(top)==4 and top.select_elites() is not previous
+    assert [entry['fitness'] for entry in top.select_elites()]==[11.,9.]
+    assert all(entry['fitness']!=1. for entry in top.state_dict()['entries'])
+    restored = EliteReplayBuffer(4,2,64,selection='top')
+    restored.load_state_dict(top.state_dict())
+    assert [entry['solution'].tolist() for entry in restored.select_elites()]==[[1,0,0],[0,0,0]]
+    with pytest.raises(ValueError,match='selection mismatch'):
+        diverse.load_state_dict(top.state_dict())
+
+
 def config(**kwargs):
     base = Config(objective='continuous-posterior-ppo-replay',n=4,latent_dim=2,hidden=8,layers=1,
                   embedding_dim=4,likelihood_chunk_size=2,ppo_uniform_mix=.005,

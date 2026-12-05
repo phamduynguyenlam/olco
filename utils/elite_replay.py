@@ -1,4 +1,4 @@
-"""Bounded unique candidate pool with a deterministic, diverse elite view."""
+"""Bounded unique candidate pool with deterministic elite selection."""
 import math
 
 import torch
@@ -20,10 +20,15 @@ def sample_preference_winners(rewards, elites, temperature, generator):
 
 
 class EliteReplayBuffer:
-    def __init__(self, pool_size, capacity, topk, *, action_sizes=None):
-        if not pool_size>=capacity>=topk>=1:
+    def __init__(self, pool_size, capacity, topk, *, selection='diverse', action_sizes=None):
+        if selection not in ('top','diverse'):
+            raise ValueError('Replay selection must be top or diverse')
+        if not pool_size>=capacity>=1:
+            raise ValueError('Replay requires pool_size >= capacity >= 1')
+        if selection=='diverse' and not capacity>=topk>=1:
             raise ValueError('Replay requires pool_size >= capacity >= topk >= 1')
         self.pool_size, self.capacity, self.topk = pool_size, capacity, topk
+        self.selection = selection
         self.action_sizes = tuple(action_sizes) if action_sizes is not None else None
         self._pool = {}
         self._elites = None
@@ -73,6 +78,9 @@ class EliteReplayBuffer:
         if self._elites is not None:
             return self._elites
         ranked = [entry for _,entry in self._ranked()]
+        if self.selection=='top':
+            self._elites = tuple(ranked[:self.capacity])
+            return self._elites
         top = min(self.topk,len(ranked))
         count = min(self.capacity,len(ranked))
         selected = list(range(top))
@@ -109,12 +117,16 @@ class EliteReplayBuffer:
         entries = [{**entry,'solution':entry['solution'].clone(),
                     'generation_latent':entry['generation_latent'].clone()} for _,entry in self._ranked()]
         return {'version':1,'pool_size':self.pool_size,'capacity':self.capacity,
-                'topk':self.topk,'entries':entries}
+                'topk':self.topk,'selection':self.selection,'entries':entries}
 
     def load_state_dict(self, state):
-        expected = (1,self.pool_size,self.capacity,self.topk)
-        if tuple(state.get(key) for key in ('version','pool_size','capacity','topk'))!=expected:
+        expected = (1,self.pool_size,self.capacity)
+        if tuple(state.get(key) for key in ('version','pool_size','capacity'))!=expected:
             raise ValueError('Replay buffer version or capacity mismatch')
+        if state.get('selection','diverse')!=self.selection:
+            raise ValueError('Replay buffer selection mismatch')
+        if self.selection=='diverse' and state.get('topk')!=self.topk:
+            raise ValueError('Replay buffer topk mismatch')
         entries = state['entries']
         if len(entries)>self.pool_size:
             raise ValueError('Replay state exceeds candidate pool size')

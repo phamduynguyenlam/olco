@@ -6,9 +6,10 @@ and computes PPO advantages and pCN-MH contexts from those fresh samples.
 Fresh PPO uses the signed RL-EDA rank weights by default and Adam with a
 learning rate of 0.001. Replay selects historical endpoints using raw fitness.
 
-The archive has up to 512 unique candidates ordered by fitness. Each replay
-view keeps the top 64, then uses farthest-point selection by Hamming distance
-until it reaches 128 entries or exhausts the pool. Distance ties prefer higher
+The archive has up to 512 unique candidates ordered by fitness. Legacy replay
+defaults to `--replay-selection diverse`, which keeps the top 64, then uses
+farthest-point selection by Hamming distance until it reaches 128 entries or
+exhausts the pool. Distance ties prefer higher
 fitness, then the lexicographic bitstring. Repeated observations of a bitstring
 keep its original entry. Each round draws 10 endpoints with replacement by
 softmax fitness at temperature 200. The current population is appended only
@@ -77,15 +78,28 @@ sets the probes independently of rollout and training draws. On QUBO128, the
 ## Conditional transfer
 
 Use `--replay-variant conditional-transfer` with
-`continuous-posterior-ppo-replay`. For each fresh anchor, the teacher uses only
-past elites whose fitness is strictly greater than the anchor's fitness plus
-`--transfer-delta`. The teacher standardizes fitness over the full elite view
-using population standard deviation with a floor of `1e-8`, then takes a
-softmax over the eligible elites with `--replay-temperature 1` by default.
-Use `--transfer-teacher-normalization rank` to score the full elite view
-with ranks scaled to `[-1, 1]`. Equal fitness values share the average rank,
-and a single elite receives score zero. Eligibility still uses the raw
-fitness margin. Compare `transfer_teacher_ess` across score modes.
+`continuous-posterior-ppo-replay`. Conditional transfer defaults to
+`--replay-pool-size 512 --replay-capacity 128 --replay-selection top`.
+The elite view takes up to 128 unique solutions from earlier populations,
+sorted by descending fitness and then lexicographic solution key. The current
+population enters the pool after the update. Use `--replay-selection diverse`
+to restore the earlier top-core and farthest-Hamming rule. `--replay-topk`
+sets the core size in diverse mode.
+
+Selection sets the support of the historical prior. By default, the prior
+scores the entire elite view using signed ranks in `[-1, 1]` and takes a
+softmax at `--replay-temperature 0.5` in those rank units. Equal fitness
+values share the average rank, and a single elite receives score zero.
+For each fresh anchor, the teacher masks elites whose raw fitness fails to
+strictly exceed the anchor's fitness plus `--transfer-delta`, then
+renormalizes the surviving prior weights. Ranks stay fixed across anchors.
+
+For historical comparisons, use `--replay-selection diverse` with either
+`--transfer-teacher-normalization elite-zscore --replay-temperature 1` or
+`--transfer-teacher-normalization raw --replay-temperature 200` if the original
+raw run used 200. Use the temperature recorded in the original config for
+other runs. Temperature is measured in the units of the chosen score.
+
 Each teacher uses its anchor's 16-dimensional generation latent by default.
 The NLL variant defaults to `--ppo-uniform-mix 0.005`.
 Use `--latent-dim 0` for unconditional transfer. Conditional transfer
@@ -94,8 +108,11 @@ See [the relative regression objective](relative_transfer.md).
 
 `--transfer-samples 2` draws two endpoints per eligible anchor with replacement.
 `--transfer-samples 0` scores all eligible pairs and computes the exact weighted
-NLL. `transfer_teacher_samples` counts total scored teacher pairs in the panel.
-ESS, entropy, and mean fitness gap describe the underlying teacher distribution.
+loss. `transfer_teacher_samples` counts total scored teacher pairs in the panel.
+`transfer_prior_ess` is the effective number of elites before conditioning.
+It is available whenever the elite view has entries, including rounds with no
+eligible anchors. `transfer_teacher_ess` and `transfer_teacher_entropy` average
+the effective size and entropy of the conditioned weights over eligible anchors.
 Both NLL diagnostics score the same panel at the final training contexts, using
 the round-start behavior policy for `transfer_nll_before`.
 
@@ -153,5 +170,5 @@ Run from the repository root in PowerShell with QUBO128 type 5, instance 1,
 seed 0 and 10,000 FE.
 
 ```powershell
-python -m legacy.latent.run --objective continuous-posterior-ppo-replay --policy-arch continuous-ar --cross-training posterior --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --hidden 64 --layers 2 --embedding-dim 16 --posterior-pcn-beta 0.3 --posterior-mh-steps 4 --posterior-refresh-every 5 --ppo-epochs 50 --ppo-clip 0.2 --ppo-kl-coef 1 --ppo-entropy-coef 0.01 --ppo-uniform-mix 0.005 --reward rank --lr 0.001 --grad-clip 10 --replay-pool-size 512 --replay-capacity 128 --replay-topk 64 --replay-batch-size 10 --replay-latent-candidates 32 --replay-temperature 10 --replay-coef 0.1 --replay-variant baseline --device cuda:0 --log-every 1 --seed 0
+python -m legacy.latent.run --objective continuous-posterior-ppo-replay --policy-arch continuous-ar --cross-training posterior --problem qubo --n 128 --epistasis 5 --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --hidden 64 --layers 2 --embedding-dim 16 --posterior-pcn-beta 0.3 --posterior-mh-steps 4 --posterior-refresh-every 5 --ppo-epochs 50 --ppo-clip 0.2 --ppo-kl-coef 1 --ppo-entropy-coef 0.01 --ppo-uniform-mix 0.005 --reward rank --lr 0.001 --grad-clip 10 --replay-pool-size 512 --replay-capacity 128 --replay-topk 64 --replay-batch-size 10 --replay-latent-candidates 32 --replay-temperature 10 --replay-coef 0.1 --replay-variant baseline --device cuda:0 --log-every 1 --seed 0
 ```

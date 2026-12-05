@@ -22,7 +22,7 @@ class ConditionalOLCO:
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         self.fitness_scale = RecentFitnessScale(config) if config.transfer_loss=='relative' else None
         self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk,
-                                               action_sizes=self.policy.action_sizes)
+                                               selection=config.replay_selection,action_sizes=self.policy.action_sizes)
                               if config.replay_coef>0 else None)
         self.population = self.generator_updates = 0
         self._rollout = self._behavior = None
@@ -59,7 +59,9 @@ class ConditionalOLCO:
         started = perf_counter()
         scale,status = self.fitness_scale.observe(rewards) if self.fitness_scale is not None else (None,None)
         elites = buffer.select_elites() if buffer else ()
-        transfer = ConditionalTransferContext.prepare(X,rewards,elites,config,self.rng(24)) if elites else None
+        diagnostics = dict.fromkeys(TRANSFER_FIELDS)
+        transfer = (ConditionalTransferContext.prepare(X,rewards,elites,config,self.rng(24),
+                                                       prior_diagnostics=diagnostics) if elites else None)
         if transfer is not None:
             transfer.bind_behavior(self._behavior,latent,scale)
         replay_seconds = perf_counter()-started
@@ -67,7 +69,6 @@ class ConditionalOLCO:
         count,metrics = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,config,transfer)
         started = perf_counter()
         self.generator_updates += count
-        diagnostics = dict.fromkeys(TRANSFER_FIELDS)
         diagnostics.update(transfer_valid_anchors=0,transfer_valid_anchor_fraction=0.,
             transfer_teacher_samples=0,transfer_effective_coef=0.,transfer_loss_weighted=0.,
             transfer_balance_seconds=0.,transfer_balance_status=('disabled' if buffer is None

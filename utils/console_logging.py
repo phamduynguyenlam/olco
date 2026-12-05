@@ -50,10 +50,10 @@ def config_log_values(config,out):
             values['fresh_ppo_coef'] = config['fresh_ppo_coef']
         diffusion_preference = diffusion and config.get('replay_variant')=='preference-transfer'
         conditional = config.get('replay_variant')=='conditional-transfer'
-        replay_settings = ('replay_variant','replay_pool_size','replay_capacity','replay_topk',
+        replay_settings = ('replay_variant','replay_pool_size','replay_capacity','replay_topk','replay_selection',
                            'replay_temperature','replay_coef')
         values.update({key:value for key,value in config.items()
-                       if (key=='replay_variant' or key.startswith('replay_') and isinstance(value,(int,float)))
+                       if (key in ('replay_variant','replay_selection') or key.startswith('replay_') and isinstance(value,(int,float)))
                        and (not (diffusion_preference or conditional) or key in replay_settings)})
         if conditional:
             fields = ('transfer_weight','transfer_grad_ratio','transfer_delta','transfer_samples',

@@ -34,11 +34,10 @@ positive constant. NLL remains the default transfer loss. The defaults are
 16 latent dimensions, hidden width 64, two layers, and fixed PPO/transfer
 coefficients of 1. Use `--latent-dim 0` for unconditional transfer.
 
-Teacher weights use elite-view z-scores with population standard deviation
-and denominator floor 1e-8. The default temperature is 1 for every benchmark.
-The strict improvement threshold and the relative target still use raw fitness
-gaps. For earlier NLL runs, use `--transfer-teacher-normalization raw` and the
-temperature recorded in the original config.
+The historical prior uses the top 128 elites and signed ranks at temperature
+0.5. The strict improvement threshold and the relative target use raw fitness
+gaps. The [replay guide](continuous_replay.md#conditional-transfer) lists the
+explicit normalization and temperature settings for earlier runs.
 The new independent latent RNG streams can change trajectories for old seeds.
 
 | Previous location | Current responsibility |

@@ -76,6 +76,7 @@ class Config:
     replay_pool_size: int = 512
     replay_capacity: int = 128
     replay_topk: int = 64
+    replay_selection: str | None = None
     replay_batch_size: int = 10
     replay_latent_candidates: int = 32
     replay_temperature: float | None = None
@@ -84,7 +85,7 @@ class Config:
     replay_ot_eps: float = .25
     replay_ot_iters: int = 1000
     transfer_weight: str | None = None
-    transfer_teacher_normalization: str = 'elite-zscore'
+    transfer_teacher_normalization: str | None = None
     transfer_grad_ratio: float = .25
     transfer_delta: float = 0.
     transfer_samples: int = 2
@@ -126,7 +127,11 @@ class Config:
         if self.latent_dim is None:
             self.latent_dim = 16
         if self.replay_temperature is None:
-            self.replay_temperature = 1. if conditional else 200.
+            self.replay_temperature = .5 if conditional else 200.
+        if self.transfer_teacher_normalization is None:
+            self.transfer_teacher_normalization = 'rank' if conditional else 'elite-zscore'
+        if self.replay_selection is None:
+            self.replay_selection = 'top' if conditional else 'diverse'
         if self.replay_coef is None:
             self.replay_coef = 1. if conditional else .1
         if self.transfer_weight is None:
@@ -264,7 +269,11 @@ class Config:
         if self.objective=='diffusion-posterior-ppo-replay' and self.replay_variant not in ('baseline','preference-transfer'):
             raise ValueError('Diffusion replay supports baseline and preference-transfer')
         if self.uses_replay:
-            if not self.replay_pool_size>=self.replay_capacity>=self.replay_topk>=1:
+            if self.replay_selection not in ('top','diverse'):
+                raise ValueError('replay-selection must be top or diverse')
+            if not self.replay_pool_size>=self.replay_capacity>=1:
+                raise ValueError('Replay requires pool size >= capacity >= 1')
+            if self.replay_selection=='diverse' and not self.replay_capacity>=self.replay_topk>=1:
                 raise ValueError('Replay requires pool size >= capacity >= topk >= 1')
             if self.replay_variant not in ('preference-transfer','conditional-transfer') and min(self.replay_batch_size,self.replay_latent_candidates)<1:
                 raise ValueError('Replay batch size and latent candidates must be positive')
@@ -466,16 +475,17 @@ HELP = {'latent_dim': 'Gaussian latent dimension (16 by default; use 0 for uncon
  'posterior_reveal_block': 'Number of reveal times resampled per diffusion MH proposal',
  'replay_pool_size': 'Maximum unique historical candidates for continuous PPO replay',
  'replay_capacity': 'Size of the replay view after selecting fitness and Hamming-diverse elites',
- 'replay_topk': 'Mandatory highest-fitness entries in the replay view',
+ 'replay_topk': 'Mandatory highest-fitness entries in the diverse replay view',
+ 'replay_selection': 'Elite selection: top fitness (conditional-transfer default) or diverse (legacy default)',
  'replay_batch_size': 'Historical endpoints drawn per round, with replacement',
  'replay_latent_candidates': 'Gaussian candidates for the frozen replay latent assignment',
- 'replay_temperature': 'Teacher softmax temperature (1 for conditional-transfer, 200 otherwise)',
+ 'replay_temperature': 'Softmax temperature in score units (0.5 for conditional-transfer signed rank, 200 for legacy raw-fitness replay)',
  'replay_coef': 'Auxiliary coefficient (1 for conditional-transfer, 0.1 for legacy replay); zero bypasses replay',
  'replay_variant': 'Replay mode: baseline or preference-transfer for either replay objective; continuous also supports conditional-transfer, latent-off, balanced, fresh-generation, replay-generation, both-generation, and replay-only',
  'replay_ot_eps': 'Balanced replay Sinkhorn epsilon on full-solution NLL',
  'replay_ot_iters': 'Maximum Sinkhorn iterations for balanced replay',
  'transfer_weight': 'Conditional-transfer coefficient: fixed (default) or grad (population-start gradient balance)',
- 'transfer_teacher_normalization': 'Teacher scores: elite-zscore (default), signed rank with averaged ties, or raw fitness',
+ 'transfer_teacher_normalization': 'Teacher scores: rank (default, averaged ties), elite-zscore, or raw fitness',
  'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
  'transfer_delta': 'Strict fitness improvement margin for eligible teacher endpoints',
  'transfer_samples': 'Teacher draws per eligible anchor; zero uses the exact weighted expectation',
@@ -550,7 +560,8 @@ def parser(options=None, description=__doc__):
         value = getattr(config, field.name)
         kwargs = {"default": value, "help": HELP[field.name]}
         if field.name in ('instance','hidden','layers','latent_dim',
-                          'replay_temperature','replay_coef','transfer_weight','ppo_uniform_mix'):
+                          'replay_temperature','replay_coef','transfer_weight','ppo_uniform_mix','replay_selection',
+                          'transfer_teacher_normalization'):
             kwargs["default"] = None
         if isinstance(value, bool):
             kwargs["action"] = "store_true"

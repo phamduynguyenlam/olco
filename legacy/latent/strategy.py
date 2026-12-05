@@ -52,7 +52,7 @@ class ContinuousOLCO(Abstract_EDA):
         self._lookahead_context = None
         self.virtual_steps = 0
         self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk,
-                                               action_sizes=self.policy.action_sizes)
+                                               selection=config.replay_selection,action_sizes=self.policy.action_sizes)
                               if config.uses_replay and config.replay_coef>0 else None)
         if config.uses_posterior_ppo and config.latent_dim:
             probe_rng = self.rng(5,-1)
