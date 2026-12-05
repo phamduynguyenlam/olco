@@ -51,7 +51,9 @@ def policy_metadata(policy, config):
         'replay_variant':REPLAY_VARIANT,'replay_selection':config.replay_selection,
         'replay_assignment':('teacher endpoints use the training latent of their fresh anchor'
                              if config.latent_dim else 'teacher endpoints scored unconditionally'),
-        'teacher_prior':'empirical-softmax-elite-view',
+        'transfer_teacher':config.transfer_teacher,'threshold_mode':'anchor',
+        'teacher_prior':('behavior-uniform-solution-mixture' if config.transfer_teacher=='classifier'
+                         else 'empirical-softmax-elite-view'),
         'transfer_teacher_normalization':config.transfer_teacher_normalization,
         'teacher_condition':'strict-fitness-improvement',
         'transfer_projection':'relative-regression' if relative else 'forward-kl',

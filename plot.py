@@ -74,11 +74,18 @@ def read_runs(inputs):
 def method(config):
     if config.get('replay_variant')=='conditional-transfer':
         loss = config.get('transfer_loss','nll')
+        teacher = config.get('transfer_teacher','empirical')
+        prior = (f"/teacher=classifier/M={config['teacher_candidates']}/u={config['teacher_uniform_prob']:g}"
+                 f"/warmup={config['classifier_warmup_fe']}/mass={config['teacher_min_mass']:g}"
+                 f"/clf={config['classifier_hidden']}x2/{config['classifier_steps']}x{config['classifier_batch_size']}"
+                 f"/clf-lr={config['classifier_lr']:g}"
+                 if teacher=='classifier' else
+                 f"/teacher={config.get('transfer_teacher_normalization','raw')}"
+                 f"/T={config.get('replay_temperature',1.):g}")
         label = (f"conditional-transfer/{loss}/width={config.get('hidden',64)}"
                  f"/pool={config.get('replay_pool_size',512)}/capacity={config['replay_capacity']}"
                  f"/selection={config.get('replay_selection','diverse')}"
-                 f"/teacher={config.get('transfer_teacher_normalization','raw')}"
-                 f"/T={config.get('replay_temperature',1.):g}"
+                 f"{prior}"
                  f"/fresh={config.get('fresh_ppo_coef',1.):g}/coef={config['replay_coef']:g}"
                  f"/weight={config['transfer_weight']}/target={config['transfer_grad_ratio']:g}"
                  f"/delta={config['transfer_delta']:g}/samples={config['transfer_samples']}"

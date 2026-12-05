@@ -5,7 +5,10 @@ from time import perf_counter
 import torch
 
 from utils.elite_replay import EliteReplayBuffer
+from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
+from .classifier import CLASSIFIER_FIELDS, ClassifierTeacher
+from .classifier_panel import PANEL_FIELDS, prepare_classifier_panel
 from .scale import RecentFitnessScale
 from .trainer import train_same_generation
 from conditional_transfer.teacher import TRANSFER_FIELDS, ConditionalTransferContext
@@ -13,6 +16,7 @@ from conditional_transfer.teacher import TRANSFER_FIELDS, ConditionalTransferCon
 
 REPLAY_METRICS = ('fresh_policy_loss','replay_enabled','replay_pool_size','replay_buffer_size',
                   'replay_batch_size','replay_nll_before','replay_nll_after','replay_loss_weighted','replay_seconds')
+CLASSIFIER_METRICS = (*CLASSIFIER_FIELDS,*PANEL_FIELDS)
 
 
 class ConditionalOLCO:
@@ -24,12 +28,15 @@ class ConditionalOLCO:
         self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk,
                                                selection=config.replay_selection,action_sizes=self.policy.action_sizes)
                               if config.replay_coef>0 else None)
+        action_sizes = self.policy.action_sizes or (alphabet_size,)*config.n
+        self.classifier = (ClassifierTeacher(config,action_sizes,device)
+                           if config.transfer_teacher=='classifier' and config.replay_coef>0 else None)
         self.population = self.generator_updates = 0
         self._rollout = self._behavior = None
 
-    def rng(self, stream):
+    def rng(self, stream, device='cpu'):
         seed = (self.config.seed+104729*self.population+1000000007*stream)%(2**63-1)
-        return torch.Generator().manual_seed(seed)
+        return torch.Generator(device=device).manual_seed(seed)
 
     def checkpoint_state(self):
         state = {'population':self.population}
@@ -37,7 +44,25 @@ class ConditionalOLCO:
             state['replay_buffer'] = self.replay_buffer.state_dict()
         if self.fitness_scale is not None:
             state['recent_fitness_scale'] = self.fitness_scale.state_dict()
+        if self.config.transfer_teacher=='classifier':
+            state['classifier_teacher'] = self.classifier.state_dict() if self.classifier is not None else None
         return state
+
+    def load_round_state(self, payload):
+        """Restore the strategy and its RNG at a saved population boundary."""
+        if payload['resolved_config'].transfer_teacher!=self.config.transfer_teacher:
+            raise ValueError('Checkpoint teacher mode does not match strategy')
+        self.policy.load_state_dict(payload['policy'])
+        self.optimizer.load_state_dict(deepcopy(payload['generator_optimizer']))
+        if self.replay_buffer is not None:
+            self.replay_buffer.load_state_dict(payload['replay_buffer'])
+        if self.fitness_scale is not None:
+            self.fitness_scale.load_state_dict(payload['recent_fitness_scale'])
+        if self.classifier is not None:
+            self.classifier.load_state_dict(payload['classifier_teacher'])
+        self.population,self.generator_updates = payload['population'],payload['generator_updates']
+        self._rollout = self._behavior = None
+        restore_rng_state(payload)
 
     def sample_solutions(self, batch_size=None):
         count = self.config.batch_size if batch_size is None else batch_size
@@ -51,6 +76,23 @@ class ConditionalOLCO:
         self._rollout = X,latent,old
         return X
 
+    def _classifier_panel(self, X, rewards, latents, diagnostics):
+        diagnostics.update(dict.fromkeys(CLASSIFIER_METRICS))
+        if self.classifier is None:
+            diagnostics.update(transfer_teacher_status='disabled',transfer_classifier_ready=False,
+                               transfer_classifier_status='disabled')
+            return None
+        thresholds = rewards.detach().double().cpu()+self.config.transfer_delta
+        diagnostics.update(transfer_threshold_min=thresholds.min().item(),
+                           transfer_threshold_mean=thresholds.mean().item(),
+                           transfer_threshold_max=thresholds.max().item())
+        diagnostics.update(self.classifier.fit(thresholds,self.rng(30),self.rng(34)))
+        if not diagnostics['transfer_classifier_ready']:
+            diagnostics['transfer_teacher_status'] = diagnostics['transfer_classifier_status']
+            return None
+        return prepare_classifier_panel(self.classifier,self._behavior,X,latents,thresholds,
+            self.rng(31),self.rng(32,latents.device),self.rng(33),diagnostics)
+
     def updateDistribution(self, X, rewards):
         if self._rollout is None or X is not self._rollout[0]:
             raise ValueError('Update requires the freshly sampled population')
@@ -58,10 +100,17 @@ class ConditionalOLCO:
         config,buffer = self.config,self.replay_buffer
         started = perf_counter()
         scale,status = self.fitness_scale.observe(rewards) if self.fitness_scale is not None else (None,None)
-        elites = buffer.select_elites() if buffer else ()
         diagnostics = dict.fromkeys(TRANSFER_FIELDS)
-        transfer = (ConditionalTransferContext.prepare(X,rewards,elites,config,self.rng(24),
-                                                       prior_diagnostics=diagnostics) if elites else None)
+        elites = ()
+        if config.transfer_teacher=='classifier':
+            transfer = self._classifier_panel(X,rewards,latent,diagnostics)
+            status_without_panel = diagnostics['transfer_teacher_status']
+        else:
+            elites = buffer.select_elites() if buffer else ()
+            transfer = (ConditionalTransferContext.prepare(X,rewards,elites,config,self.rng(24),
+                                                           prior_diagnostics=diagnostics) if elites else None)
+            status_without_panel = ('disabled' if buffer is None else
+                                    'no_eligible_anchors' if elites else 'empty_archive')
         if transfer is not None:
             transfer.bind_behavior(self._behavior,latent,scale)
         replay_seconds = perf_counter()-started
@@ -71,8 +120,7 @@ class ConditionalOLCO:
         self.generator_updates += count
         diagnostics.update(transfer_valid_anchors=0,transfer_valid_anchor_fraction=0.,
             transfer_teacher_samples=0,transfer_effective_coef=0.,transfer_loss_weighted=0.,
-            transfer_balance_seconds=0.,transfer_balance_status=('disabled' if buffer is None
-                else 'no_eligible_anchors' if elites else 'empty_archive'),
+            transfer_balance_seconds=0.,transfer_balance_status=status_without_panel,
             transfer_scale=scale,transfer_scale_status=status)
         if transfer is not None:
             diagnostics.update(transfer.diagnostics(self.policy,self._behavior))
@@ -83,6 +131,8 @@ class ConditionalOLCO:
             replay_buffer_size=len(elites),replay_batch_size=diagnostics['transfer_teacher_samples'],
             replay_nll_before=diagnostics['transfer_nll_before'],replay_nll_after=diagnostics['transfer_nll_after'],
             replay_loss_weighted=weighted)
+        if self.classifier is not None:
+            self.classifier.observe(X,rewards)
         if buffer is not None:
             buffer.add(X,rewards,latent,self.population)
         self.population += 1

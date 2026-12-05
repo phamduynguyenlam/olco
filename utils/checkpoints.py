@@ -55,6 +55,8 @@ def _config_from_checkpoint(payload, saved):
     saved.setdefault('replay_temperature',1.)
     saved.setdefault('replay_selection','diverse')
     config = Config(**saved).validate()
+    if payload.get('transfer_teacher',config.transfer_teacher)!=config.transfer_teacher:
+        raise ValueError('Checkpoint teacher mode does not match its config')
     if payload.get('objective_id') not in (None,config.trainer_objective_id) and not historical:
         raise _historical_revision('Checkpoint objective ID does not match conditional transfer')
     return config
@@ -97,6 +99,21 @@ def load_checkpoint(path, device='cpu'):
 
     policy = make_policy(config,payload['benchmark'].alphabet_size,device)
     policy.load_state_dict(payload['policy'],strict=True)
+    if config.transfer_teacher=='classifier':
+        if 'classifier_teacher' not in payload:
+            raise ValueError('Checkpoint is missing classifier teacher state')
+        if config.replay_coef>0:
+            from conditional_transfer.classifier import ClassifierTeacher
+            action_sizes = policy.action_sizes or (policy.alphabet_size,)*config.n
+            classifier = ClassifierTeacher(config,action_sizes,device)
+            classifier.load_state_dict(payload['classifier_teacher'])
+            if 'counter' in payload and classifier.past_fe!=payload['counter'].evaluations:
+                raise ValueError('Classifier checkpoint history does not match objective evaluations')
+            payload['restored_classifier'] = classifier
+        elif payload['classifier_teacher'] is not None:
+            raise ValueError('Checkpoint contains state for a disabled classifier teacher')
+    elif 'classifier_teacher' in payload:
+        raise ValueError('Empirical checkpoint contains classifier teacher state')
     payload['resolved_config'] = config
     payload['policy_metadata'] = policy_metadata(policy,config)
     return policy,payload

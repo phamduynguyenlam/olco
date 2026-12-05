@@ -99,6 +99,14 @@ def rng_state():
     }
 
 
+def restore_rng_state(state):
+    torch.set_rng_state(state['torch_rng'].cpu())
+    np.random.set_state(state['numpy_rng'])
+    random.setstate(state['python_rng'])
+    if torch.cuda.is_available() and state['cuda_rng']:
+        torch.cuda.set_rng_state_all([rng.cpu() for rng in state['cuda_rng']])
+
+
 def resolve_device(name):
     try:
         device = torch.device("cuda" if name == "auto" and torch.cuda.is_available() else "cpu" if name == "auto" else name)

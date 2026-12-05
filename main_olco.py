@@ -37,7 +37,16 @@ class Config:
     replay_temperature: float = .5
     replay_coef: float = 1.
     transfer_weight: str = 'fixed'
+    transfer_teacher: str = 'empirical'
     transfer_teacher_normalization: str = 'rank'
+    classifier_hidden: int = 128
+    classifier_steps: int = 50
+    classifier_batch_size: int = 128
+    classifier_lr: float = .001
+    classifier_warmup_fe: int = 200
+    teacher_uniform_prob: float = .1
+    teacher_candidates: int = 64
+    teacher_min_mass: float = .001
     transfer_grad_ratio: float = .25
     transfer_delta: float = 0.
     transfer_samples: int = 2
@@ -112,6 +121,17 @@ class Config:
             raise ValueError('Disabling fresh PPO requires a positive replay-coef')
         if self.fresh_ppo_coef!=1 and self.transfer_weight!='fixed':
             raise ValueError('Changing fresh-ppo-coef requires --transfer-weight fixed')
+        if self.transfer_teacher=='classifier':
+            if self.transfer_loss!='nll':
+                raise ValueError('Classifier teacher requires --transfer-loss nll; synthetic endpoints have no true fitness gap')
+            if self.transfer_weight!='fixed':
+                raise ValueError('Classifier teacher requires --transfer-weight fixed')
+            if min(self.classifier_hidden,self.classifier_steps,self.classifier_batch_size,self.teacher_candidates)<1:
+                raise ValueError('Classifier dimensions, steps, batch size and candidate count must be positive')
+            if self.classifier_warmup_fe<0 or not math.isfinite(self.classifier_lr) or self.classifier_lr<=0:
+                raise ValueError('Classifier warmup must be nonnegative and learning rate finite and positive')
+            if not 0<=self.teacher_uniform_prob<=1 or not 0<=self.teacher_min_mass<=1:
+                raise ValueError('Teacher uniform probability and minimum mass must be in [0,1]')
         if not 0<self.transfer_grad_ratio<1:
             raise ValueError('transfer-grad-ratio must be finite and in (0,1)')
         if type(self.transfer_samples) is not int or self.transfer_samples<0:
@@ -147,6 +167,7 @@ CHOICES = {
     'surrogate_clipping': ('auto','on','off'),
     'replay_selection': ('top','diverse'),
     'transfer_weight': ('fixed','grad'),
+    'transfer_teacher': ('empirical','classifier'),
     'transfer_teacher_normalization': ('rank','elite-zscore','raw'),
     'transfer_loss': ('nll','relative'),
     'transfer_scale_mode': ('recent-std','fixed'),
@@ -175,7 +196,16 @@ HELP = {
     'replay_temperature': 'Teacher softmax temperature in score units (default 0.5 for signed ranks)',
     'replay_coef': 'Transfer coefficient or cap in grad mode (0 trains only with fresh PPO)',
     'transfer_weight': 'Fixed coefficient or population-start gradient balance',
-    'transfer_teacher_normalization': 'Teacher scores (rank is the default)',
+    'transfer_teacher': 'Historical empirical teacher or classifier-guided NLL teacher',
+    'transfer_teacher_normalization': 'Empirical teacher scores (rank is the default)',
+    'classifier_hidden': 'Hidden width of both classifier layers',
+    'classifier_steps': 'Classifier Adam updates per ready round',
+    'classifier_batch_size': 'Classifier training pairs per update and held-out pairs per round',
+    'classifier_lr': 'Persistent classifier Adam learning rate',
+    'classifier_warmup_fe': 'Past evaluated attempts required before fitting the classifier',
+    'teacher_uniform_prob': 'Whole-solution uniform proposal probability for the classifier teacher',
+    'teacher_candidates': 'Classifier teacher candidates per anchor',
+    'teacher_min_mass': 'Minimum estimated classifier teacher mass per anchor',
     'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
     'transfer_delta': 'Strict raw-fitness improvement margin',
     'transfer_samples': 'Teacher draws per eligible anchor (0 uses exact weights)',

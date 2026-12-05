@@ -50,10 +50,18 @@ def run_directory_name(config, started_at=None):
     bot = dict(bot_k=config.bot_k,bot_modes=config.bot_modes) if config.problem=='bot' else {}
     problem = problem_label(config.problem,config.n,config.epistasis,
                             config.instance_source,config.instance,config.seed,**bot)
+    ignored = {'transfer_teacher'}
+    if config.transfer_teacher=='classifier':
+        ignored.update(('replay_temperature','transfer_teacher_normalization'))
     settings = tuple((key,value) for key,value in config.to_dict().items()
-                     if key.startswith(('replay_','transfer_')))
+                     if key.startswith(('replay_','transfer_')) and key not in ignored)
+    if config.transfer_teacher=='classifier':
+        settings += tuple((key,value) for key,value in config.to_dict().items()
+                          if key.startswith(('classifier_','teacher_')))
     tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
     mode = 'ct-relative' if config.transfer_loss=='relative' else 'replay-conditional-transfer'
+    if config.transfer_teacher=='classifier':
+        mode = 'ct-classifier'
     prefix = 'olco-pv'
     if config.fresh_ppo_coef!=1:
         prefix += f'-ppo{config.fresh_ppo_coef:g}'

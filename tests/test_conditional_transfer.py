@@ -341,6 +341,8 @@ def test_transfer_smoke_fe_checkpoint_and_log_mirror(tmp_path,capsys):
         assert field in config_line
     assert 'transfer_prior_ess=None' in text_log.splitlines()[1]
     saved = torch.load(out/'checkpoint.pt',weights_only=False)
+    saved.pop('transfer_teacher')
+    saved['config'].pop('transfer_teacher')
     saved['posterior_population'] = saved.pop('population')
     saved['config'].update(objective='continuous-posterior-ppo-replay',policy_arch='continuous-ar',
                            replay_variant='conditional-transfer',cross_training='none',
@@ -353,6 +355,7 @@ def test_transfer_smoke_fe_checkpoint_and_log_mirror(tmp_path,capsys):
     torch.save(saved,historical)
     _,historical_payload = load_checkpoint(historical)
     resolved = historical_payload['resolved_config']
+    assert resolved.transfer_teacher=='empirical'
     assert historical_payload['population']==payload['population']==3
     assert (resolved.replay_selection,resolved.transfer_teacher_normalization,resolved.replay_temperature)==('diverse','elite-zscore',1.)
     saved['config'].pop('transfer_teacher_normalization')

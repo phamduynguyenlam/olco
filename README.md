@@ -23,6 +23,10 @@ softmax temperature of 0.5 determine the prior weights before each anchor's
 strict improvement filter.
 See [the formulation and migration guide](docs/relative_transfer.md).
 
+For NLL, `--transfer-teacher classifier` adds a threshold classifier and
+proposes teacher endpoints beyond the elite archive. The default remains
+`empirical`. See [the classifier-guided teacher](docs/classifier_teacher.md).
+
 See the [CLI guide](docs/cli.md) for fresh-only and transfer-only controls and
 the [usage guide](docs/usage.md) for running and plotting experiments.
 Archived experiments and checkpoints from removed algorithms require their

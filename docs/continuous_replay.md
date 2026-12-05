@@ -7,6 +7,10 @@ policy without latent conditioning.
 
 ## Elite view and teacher
 
+This section describes the default `--transfer-teacher empirical` mode.
+The [classifier-guided mode](classifier_teacher.md) uses a separate history
+and proposal distribution for NLL.
+
 The archive retains up to 512 unique past solutions. The default
 `--replay-selection top --replay-capacity 128` takes the best 128 by descending
 fitness, with lexicographic solution keys breaking ties. `diverse` starts

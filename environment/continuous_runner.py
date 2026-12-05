@@ -2,7 +2,7 @@
 import torch
 from environment import make_benchmark
 from benchmark_functions.bot import BOT_METRICS, OptimumCoverage
-from conditional_transfer.strategy import ConditionalOLCO, REPLAY_METRICS
+from conditional_transfer.strategy import CLASSIFIER_METRICS, ConditionalOLCO, REPLAY_METRICS
 from main_olco import POLICY_ARCH
 from utils.olco_utils import policy_metadata
 from conditional_transfer.teacher import TRANSFER_FIELDS
@@ -48,8 +48,9 @@ def train_continuous(config):
         'budget_convention':'one evaluation per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
     nas_fields = ('invalid_architectures','invalid_evaluations','invalid_rate') if nasbench else ()
+    teacher_fields = CLASSIFIER_METRICS if config.transfer_teacher=='classifier' else ()
     fields = [*counter.state(),*METRICS,*REPLAY_METRICS,*TRANSFER_FIELDS,*PPO_METRICS,
-              *nas_fields,*(BOT_METRICS if coverage is not None else ())]
+              *teacher_fields,*nas_fields,*(BOT_METRICS if coverage is not None else ())]
     logger = CSVLogger(out/'metrics.csv',fields)
     terminal = out/'metrics.txt'
     line('CONFIG',config_log_values(run_config,out),path=terminal)

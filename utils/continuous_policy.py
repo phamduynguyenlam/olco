@@ -64,7 +64,7 @@ class ContinuousARPolicy(nn.Module):
         return self._logits(X,U[:,None,:],prefix.expand(len(X),-1,-1),variables)
 
     @torch.no_grad()
-    def sample(self, U, return_action_log_probs=False):
+    def sample(self, U, return_action_log_probs=False, *, generator=None):
         if U.ndim != 2 or U.shape[1] != self.latent_dim:
             raise ValueError('Expected Gaussian latents [B,latent_dim]')
         X = torch.zeros(len(U),self.dimension,dtype=torch.long,device=U.device)
@@ -73,7 +73,8 @@ class ContinuousARPolicy(nn.Module):
         for j in range(self.dimension):
             variables = torch.full((len(U),),j,device=U.device,dtype=torch.long)
             logits = self._logits(X,U,prefix,variables,variable_index=j)
-            bits = torch.distributions.Categorical(logits=logits).sample()
+            bits = (torch.distributions.Categorical(logits=logits).sample() if generator is None
+                    else torch.multinomial(logits.softmax(-1),1,generator=generator).squeeze(-1))
             X[:,j] = bits
             if return_action_log_probs:
                 logs.append(logits.log_softmax(-1).gather(1,bits[:,None]).squeeze(1))
