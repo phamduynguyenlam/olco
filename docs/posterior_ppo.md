@@ -1,3 +1,5 @@
+> Historical report. Run the commands only at the revision used for the experiment. Current commands are in the [usage guide](usage.md).
+
 # Posterior PPO pilots
 
 Continuous AR generates an endpoint from a Gaussian latent. Masked diffusion

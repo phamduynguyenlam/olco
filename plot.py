@@ -7,7 +7,15 @@ import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from main_olco import DIFFUSION_POSTERIOR_OBJECTIVES,OBJECTIVE_IDS,POSTERIOR_OBJECTIVES,REPLAY_OBJECTIVES
+# Historical identifiers are read only to keep plotting archived results.
+DIFFUSION_POSTERIOR_OBJECTIVES = ('diffusion-posterior-ppo','diffusion-posterior-ppo-replay')
+POSTERIOR_OBJECTIVES = ('continuous-posterior-ppo','continuous-posterior-ppo-replay',*DIFFUSION_POSTERIOR_OBJECTIVES)
+REPLAY_OBJECTIVES = ('continuous-posterior-ppo-replay','diffusion-posterior-ppo-replay')
+HISTORICAL_RL_EDA_ID = 'rl-eda-per-bit-v1'
+HISTORICAL_OBJECTIVE_IDS = {
+    'rl-eda':HISTORICAL_RL_EDA_ID,'joint-ratio':'joint-ratio-reverse-kl-v1',
+    **{objective:f'{objective}-v1' for objective in (*POSTERIOR_OBJECTIVES,'diffusion-weighted-elbo','prior-ppo')},
+}
 
 
 def bootstrap_interval(values, instances, seeds, samples=1000, confidence=.95):
@@ -49,7 +57,7 @@ def read_runs(inputs):
         config.setdefault('objective','rl-eda')
         if architecture=='continuous-ar-v1' and config['objective']=='rl-eda' and 'objective_id' not in config and config.get('reward') in (None,'raw'):
             config['reward']='rank'
-        config.setdefault('objective_id',OBJECTIVE_IDS.get(config['objective'],config['objective']))
+        config.setdefault('objective_id',HISTORICAL_OBJECTIVE_IDS.get(config['objective'],config['objective']))
         if not (path.parent/'metrics.csv').is_file():
             continue
         frame = pd.read_csv(path.parent/'metrics.csv')
@@ -64,6 +72,21 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('replay_variant')=='conditional-transfer':
+        loss = config.get('transfer_loss','nll')
+        label = (f"conditional-transfer/{loss}/width={config.get('hidden',64)}"
+                 f"/pool={config.get('replay_pool_size',512)}/capacity={config['replay_capacity']}"
+                 f"/selection={config.get('replay_selection','diverse')}"
+                 f"/teacher={config.get('transfer_teacher_normalization','raw')}"
+                 f"/T={config.get('replay_temperature',1.):g}"
+                 f"/fresh={config.get('fresh_ppo_coef',1.):g}/coef={config['replay_coef']:g}"
+                 f"/weight={config['transfer_weight']}/target={config['transfer_grad_ratio']:g}"
+                 f"/delta={config['transfer_delta']:g}/samples={config['transfer_samples']}"
+                 f"/clip={config.get('surrogate_clipping','on')}")
+        if loss=='relative':
+            scale = config['transfer_scale'] if config['transfer_scale_mode']=='fixed' else config['transfer_scale_window']
+            label += f"/eta={config['transfer_eta']:g}/{config['transfer_scale_mode']}={scale:g}"
+        return label
     if config.get('objective')=='prior-ppo':
         return f"prior-ppo/{config['prior_mode']}/coef={config['prior_coef']:g}"
     local = ''
@@ -89,17 +112,8 @@ def method(config):
                 label += f"/rank={config.get('latent_interaction_rank',4)}"
         if variant=='balanced':
             label += f"/eps={config['replay_ot_eps']:g}/iters={config['replay_ot_iters']}"
-        if variant in ('preference-transfer','conditional-transfer'):
+        if variant=='preference-transfer':
             label += f"/fresh-ppo-coef={config.get('fresh_ppo_coef',1.):g}"
-        if variant=='conditional-transfer':
-            label += f"/teacher={config.get('transfer_teacher_normalization','raw')}"
-            label += (f"/weight={config['transfer_weight']}/target={config['transfer_grad_ratio']:g}"
-                      f"/delta={config['transfer_delta']:g}/samples={config['transfer_samples']}")
-            if config.get('transfer_loss')=='relative':
-                scale = config['transfer_scale'] if config['transfer_scale_mode']=='fixed' else config['transfer_scale_window']
-                label += f"/relative/eta={config['transfer_eta']:g}/{config['transfer_scale_mode']}={scale:g}"
-            else:
-                label += '/nll'
         return label+local
     if config.get('objective') in POSTERIOR_OBJECTIVES:
         return f"{config['objective']}/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}{local}"
@@ -130,9 +144,12 @@ def problem_group(config):
     keys=('problem','n','epistasis','instance_source','instance_seed','budget','batch_size','lr','grad_clip',
           'ppo_epochs','ppo_kl_coef','latent_dim','hidden','layers','embedding_dim','reward','adam_state','objective_id')
     defaults={'reward':'rank','adam_state':'reset','ppo_kl_coef':1.,'latent_dim':4,
-              'objective_id':OBJECTIVE_IDS['rl-eda']}
+              'objective_id':HISTORICAL_RL_EDA_ID}
     if config.get('problem')=='bot':
         keys = tuple(key for key in keys if key!='epistasis') + ('bot_k','bot_modes')
+    if config.get('replay_variant')=='conditional-transfer':
+        keys = tuple(key for key in keys if key!='hidden') + ('ppo_clip','ppo_entropy_coef','ppo_uniform_mix','utility_scale')
+        return json.dumps([(k,config.get(k,defaults.get(k))) for k in keys],sort_keys=True)
     if config.get('policy_arch')=='masked-diffusion':
         keys = tuple(key for key in keys if key not in ('latent_dim','embedding_dim'))
         keys += ('diffusion_steps','attention_heads','ffn_dim')

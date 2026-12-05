@@ -3,7 +3,7 @@ import torch
 
 from utils.loss import per_bit_surrogate_loss
 from utils.optim import clip_joint_grad_norm
-from utils.rewards import RewardProcessor
+from utils.rewards import rank_advantages
 
 
 def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, config, transfer):
@@ -12,7 +12,7 @@ def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, conf
         return 0,{'policy_loss':0.,'grad_norm':0.}
     if use_fresh:
         if config.resolved_reward=='rank':
-            advantages = RewardProcessor(reward='rank').advantages(rewards)
+            advantages = rank_advantages(rewards)
         elif len(rewards)>1:
             fitness = rewards.detach().double()
             advantages = (fitness-fitness.mean())*(len(fitness)/((len(fitness)-1)*config.utility_scale))
@@ -21,8 +21,7 @@ def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, conf
 
     def fresh(return_actor=False):
         live = policy.action_logits(X,latents).log_softmax(-1)
-        return per_bit_surrogate_loss(live,old_logs,old_logs,X,advantages,
-            ratio_reference=config.resolved_ratio_reference,kl_reference=config.resolved_kl_reference,
+        return per_bit_surrogate_loss(live,old_logs,X,advantages,
             kl_coef=config.ppo_kl_coef,entropy_coef=config.ppo_entropy_coef,
             clipping=config.resolved_surrogate_clipping=='on',clip_epsilon=config.ppo_clip,
             return_actor=return_actor)

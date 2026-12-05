@@ -52,12 +52,14 @@ def export_run(directory):
             reader = csv.DictReader(stream)
             rows = [numeric_row(row) for row in reader if None not in row and all(value is not None for value in row.values())]
         out = Path((summary or {}).get("out") or config.get("out") or directory)
+        conditional = config.get("replay_variant")=="conditional-transfer"
         with destination.open("w", encoding="utf-8") as output:
-            output.write(format_line("CONFIG", config_log_values(config, out)) + "\n")
+            settings = config_log_values(config, out) if conditional else {**config,"out":str(out)}
+            output.write(format_line("CONFIG", settings) + "\n")
             for index, row in enumerate(rows):
                 step = row.get("step", index+1)
                 if step % config.get("log_every", 1) == 0 or (summary is not None and index == len(rows)-1):
-                    output.write(format_line("TRAIN", train_log_values(row)) + "\n")
+                    output.write(format_line("TRAIN", train_log_values(row) if conditional else row) + "\n")
             if summary is not None:
                 output.write(format_line("DONE", done_log_values(summary)) + "\n")
     print(f"EXPORTED {destination if source.exists() else directory}")

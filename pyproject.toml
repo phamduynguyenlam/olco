@@ -17,11 +17,11 @@ ot = ["scipy"]
 nasbench101 = ["protobuf>=4.25"]
 
 [tool.setuptools]
-py-modules = ["main_olco", "run", "trainer", "policy", "estimators", "rewards", "plot"]
+py-modules = ["main_olco", "run", "plot"]
 
 [tool.setuptools.packages.find]
-include = ["eda_strategies*", "environment*", "utils*", "benchmarks*", "benchmark_functions*", "bellman_batch*", "conditional_transfer*", "legacy*"]
+include = ["environment*", "utils*", "benchmarks*", "benchmark_functions*", "bellman_batch*", "conditional_transfer*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "legacy/tests"]
+testpaths = ["tests", "bellman_batch/tests"]
 pythonpath = ["."]

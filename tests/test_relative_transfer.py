@@ -16,8 +16,7 @@ from utils.loss import relative_transfer_loss
 
 
 def config(**changes):
-    defaults = dict(n=4,epistasis=1,objective='continuous-posterior-ppo-replay',
-                    replay_variant='conditional-transfer',transfer_loss='relative',
+    defaults = dict(n=4,epistasis=1,transfer_loss='relative',
                     transfer_weight='fixed',device='cpu',hidden=5,embedding_dim=3,
                     transfer_samples=0,replay_coef=.01,ppo_epochs=2,budget=13,batch_size=5)
     return Config(**(defaults | changes)).validate()
@@ -126,7 +125,6 @@ def test_relative_runner_checkpoint_and_partial_budget(tmp_path,d):
     result = train(settings)
     assert result['fe']==result['objective_evaluations']==13
     assert result['context_mode']=='same-generation' and result['transfer_loss_id']=='conditional-transfer-relative-v1'
-    assert result['posterior_proposals']==0 and result['effective_cross_training']=='none'
     _,payload = load_checkpoint(tmp_path/'relative/checkpoint.pt')
     assert len(payload['restored_fitness_scale'].values)==13
     assert payload['resolved_config'].transfer_loss=='relative'
@@ -143,15 +141,21 @@ def test_scale_tracks_evaluations_with_zero_transfer():
     assert len(strategy.fitness_scale.values)==6
 
 
-def test_main_cli_help_isolated_from_legacy():
+def test_main_cli_help_and_training_imports(tmp_path):
     code = """
 import runpy, sys
+out = sys.argv[1]
 sys.argv = ['run.py', '--help']
 try:
     runpy.run_path('run.py', run_name='__main__')
 except SystemExit as error:
     assert error.code == 0, error
 assert not any(name == 'legacy' or name.startswith(('legacy.', 'scipy')) for name in sys.modules)
+sys.argv = ['run.py', '--n', '4', '--budget', '3', '--ppo-epochs', '1',
+            '--device', 'cpu', '--out', out]
+runpy.run_path('run.py', run_name='__main__')
+assert not any(name == 'legacy' or name.startswith(('legacy.', 'scipy')) for name in sys.modules)
 """
-    result = subprocess.run([sys.executable,'-c',code],check=True,capture_output=True,text=True)
+    result = subprocess.run([sys.executable,'-c',code,str(tmp_path/'clean-import')],
+                            check=True,capture_output=True,text=True)
     assert '--transfer-loss' in result.stdout and '--posterior-mh-steps' not in result.stdout

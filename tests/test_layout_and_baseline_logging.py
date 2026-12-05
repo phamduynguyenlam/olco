@@ -5,16 +5,14 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from eda_strategies.Abstract_EDA import Abstract_EDA
-from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
+from conditional_transfer.strategy import ConditionalOLCO
 from main_olco import Config
 from scripts.rl_eda_logging import BaselineLogger
 
 
 def test_strategy_requires_the_sampled_population():
     config = Config(n=4, hidden=5, layers=1, embedding_dim=3)
-    strategy = FactoryStrategyEA().createStrategyEA("OLCO", config, 2, "cpu")
-    assert isinstance(strategy, Abstract_EDA)
+    strategy = ConditionalOLCO(config, 2, "cpu")
     with pytest.raises(ValueError, match="freshly sampled population"):
         strategy.updateDistribution(torch.zeros(2, 4), torch.zeros(2))
     population = strategy.sample_solutions(2)

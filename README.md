@@ -23,10 +23,11 @@ softmax temperature of 0.5 determine the prior weights before each anchor's
 strict improvement filter.
 See [the formulation and migration guide](docs/relative_transfer.md).
 
-Cross-latent, posterior and pairing experiments use
-`python -m legacy.latent.run`. Masked diffusion uses
-`python -m legacy.diffusion.run`. The shared backbone and benchmark loaders
-are under `utils/` and `environment/`.
+See the [CLI guide](docs/cli.md) for fresh-only and transfer-only controls and
+the [usage guide](docs/usage.md) for running and plotting experiments.
+Archived experiments and checkpoints from removed algorithms require their
+historical revision. The previous continuous and diffusion runners are
+available at revision `9c24b37`.
 
 ## RL-EDA baseline
 

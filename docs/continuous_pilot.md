@@ -1,3 +1,5 @@
+> Historical report. Run the commands only at the revision used for the experiment. Current commands are in the [usage guide](usage.md).
+
 # Continuous latent AR pilot
 
 Entry point: `python run.py --policy-arch continuous-ar`.

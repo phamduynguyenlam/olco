@@ -1,9 +1,9 @@
-"""Budgeted continuous latent pilot; no graph-specific state or metrics."""
-import json
+"""Budgeted same-generation conditional-transfer training."""
 import torch
 from environment import make_benchmark
 from benchmark_functions.bot import BOT_METRICS, OptimumCoverage
-from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
+from conditional_transfer.strategy import ConditionalOLCO, REPLAY_METRICS
+from main_olco import POLICY_ARCH
 from utils.olco_utils import policy_metadata
 from conditional_transfer.teacher import TRANSFER_FIELDS
 from utils.run_naming import run_start_time
@@ -16,43 +16,11 @@ from utils.logging_utils import (EvaluationCounter,CSVLogger,output_directory,se
 METRICS=['policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalty',
          'grad_norm','generator_updates','population_unique_fraction','elapsed']
 
+PPO_METRICS = ('ppo_clip_fraction','ppo_entropy','ppo_actor_loss','advantage_mean',
+               'advantage_std','ratio_mean','ratio_max')
+
+
 def train_continuous(config):
-    if config.replay_variant=='conditional-transfer':
-        from conditional_transfer.strategy import REPLAY_METRICS
-        return run_populations(config,(*REPLAY_METRICS,*TRANSFER_FIELDS,
-            'posterior_mh_acceptance','posterior_refreshes','posterior_proposals','ppo_clip_fraction',
-            'ppo_entropy','ppo_actor_loss','advantage_mean','advantage_std','ratio_mean','ratio_max'))
-    from legacy.latent.continuous_lookahead import LOOKAHEAD_FIELDS
-    from utils.soft_coupling import SOFT_FIELDS
-    from legacy.latent.latent_specialization import MI_FIELDS
-    from legacy.latent.estimators import JOINT_RATIO_FIELDS
-    from utils.rewards import HISTORICAL_UTILITY_FIELDS
-    from legacy.posterior_ppo import POSTERIOR_PPO_FIELDS
-    from legacy.replay import REPLAY_FIELDS
-    fields = []
-    if config.objective=='prior-ppo':
-        from eda_strategies.PriorPPO import PRIOR_PPO_FIELDS
-        fields.extend(PRIOR_PPO_FIELDS)
-    if config.uses_posterior_ppo:
-        fields.extend((*POSTERIOR_PPO_FIELDS,'posterior_latent_l2','latent_context_sensitivity','ratio_mean','ratio_max'))
-    if config.uses_replay:
-        fields.extend(REPLAY_FIELDS)
-    if config.objective=='joint-ratio':
-        fields.extend(JOINT_RATIO_FIELDS)
-        if config.resolved_reward=='raw':
-            fields.extend(HISTORICAL_UTILITY_FIELDS)
-    elif config.objective=='rl-eda':
-        fields.extend(('ratio_mean','ratio_max'))
-    if config.mi_coef>0:
-        fields.extend(MI_FIELDS)
-    if config.latent_pairing=='lookahead':
-        fields.extend(LOOKAHEAD_FIELDS)
-    if config.latent_pairing=='sinkhorn-soft':
-        fields.extend((*SOFT_FIELDS,'pairing_marginal_error','pairing_iters','pairing_seconds','pairing_live_pairs','policy_term'))
-    return run_populations(config,fields)
-
-
-def run_populations(config,extra_fields):
     started_at = run_start_time()
     device = resolve_device(config.device)
     torch.set_num_threads(config.threads)
@@ -65,7 +33,7 @@ def run_populations(config,extra_fields):
                        'instance_seed':benchmark.instance_seed,
                        'raw_optimum':benchmark.dimension,'instance_sha256':benchmark.instance_metadata['sha256']}
                       if coverage is not None else {})
-    strategy = FactoryStrategyEA().createStrategyEA('OLCO',config,benchmark.alphabet_size,device)
+    strategy = ConditionalOLCO(config,benchmark.alphabet_size,device)
     policy = strategy.policy
     counter = EvaluationCounter(benchmark,config.budget,cache=False)
     out = output_directory(config,started_at)
@@ -80,7 +48,8 @@ def run_populations(config,extra_fields):
         'budget_convention':'one evaluation per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
     nas_fields = ('invalid_architectures','invalid_evaluations','invalid_rate') if nasbench else ()
-    fields = [*counter.state(),*METRICS,*extra_fields,*nas_fields,*(BOT_METRICS if coverage is not None else ())]
+    fields = [*counter.state(),*METRICS,*REPLAY_METRICS,*TRANSFER_FIELDS,*PPO_METRICS,
+              *nas_fields,*(BOT_METRICS if coverage is not None else ())]
     logger = CSVLogger(out/'metrics.csv',fields)
     terminal = out/'metrics.txt'
     line('CONFIG',config_log_values(run_config,out),path=terminal)
@@ -104,7 +73,7 @@ def run_populations(config,extra_fields):
             if rewards[index].item()>best:
                 best,best_solution = rewards[index].item(),X[index].cpu().tolist()
             update = strategy.updateDistribution(X,rewards)
-            row = {**counter.state(),'policy_arch':config.policy_arch,'step':step,'best':best,
+            row = {**counter.state(),'policy_arch':POLICY_ARCH,'step':step,'best':best,
                    'mean_reward':rewards.mean().item(),**update,'elapsed':perf_counter()-start}
             if coverage is not None:
                 row.update(coverage.observe(X,rewards,counter.queries-len(X),best))
@@ -115,10 +84,6 @@ def run_populations(config,extra_fields):
             logger.write(row)
             if counter.queries in REPORT_FES:
                 best_by_fe[str(counter.queries)] = best
-            if records := getattr(strategy,'latent_records',None):
-                with (out/'latents.jsonl').open('a',encoding='utf-8') as stream:
-                    for record in records:
-                        stream.write(json.dumps({'fe':counter.queries,**record},allow_nan=False)+'\n')
             if step%config.log_every==0 or not counter.remaining:
                 line('TRAIN',train_log_values(row),path=terminal)
             if step%config.save_every==0:

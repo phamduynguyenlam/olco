@@ -163,8 +163,7 @@ def test_nk_catalog_covers_all_seeds_for_both_alphabets():
 def test_nk3_catalog_supports_conditional_transfer_policy():
     from utils.olco_utils import make_policy
 
-    config = Config(problem='nk3',n=64,epistasis=1,instance='3',
-                    objective='continuous-posterior-ppo-replay',replay_variant='conditional-transfer').validate()
+    config = Config(problem='nk3',n=64,epistasis=1,instance='3').validate()
     benchmark = make_benchmark(config)
     policy = make_policy(config,benchmark.alphabet_size)
     assert policy.action_sizes == (3,)*config.n

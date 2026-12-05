@@ -1,3 +1,5 @@
+> Historical report. Run the commands only at the revision used for the experiment. Current commands are in the [usage guide](usage.md).
+
 # Masked diffusion pilot
 
 `run.py --policy-arch masked-diffusion` uses a categorical Transformer denoiser

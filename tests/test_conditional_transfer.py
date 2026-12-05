@@ -11,16 +11,14 @@ from main_olco import Config, parser
 from utils.checkpoints import load_checkpoint
 from conditional_transfer.teacher import ConditionalTransferContext, calibrate_transfer
 from utils.loss import conditional_transfer_loss, per_bit_surrogate_loss
-from legacy.posterior_ppo import PosteriorChain
 from utils.run_naming import run_directory_name
 
 
 def config(**overrides):
-    defaults = dict(objective='continuous-posterior-ppo-replay',replay_variant='conditional-transfer',
-                    n=4,epistasis=1,hidden=5,layers=1,
+    defaults = dict(n=4,epistasis=1,hidden=5,layers=1,
                     embedding_dim=3,latent_dim=2,likelihood_chunk_size=2,
-                    batch_size=10,budget=30,ppo_epochs=3,posterior_mh_steps=1,
-                    posterior_refresh_every=2,replay_temperature=2.,replay_coef=.7,device='cpu',
+                    batch_size=10,budget=30,ppo_epochs=3,
+                    replay_temperature=2.,replay_coef=.7,device='cpu',
                     transfer_teacher_normalization='raw')
     return Config(**(defaults | overrides)).validate()
 
@@ -37,7 +35,7 @@ def prepare(cfg, rewards=FITNESS):
 @pytest.mark.parametrize('changes', [
     {'transfer_weight':'other'}, {'transfer_grad_ratio':1.}, {'transfer_grad_ratio':float('nan')},
     {'transfer_delta':-1.}, {'transfer_samples':-1}, {'transfer_samples':1.5},
-    {'objective':'continuous-posterior-ppo'}, {'replay_temperature':0.},
+    {'replay_temperature':0.},
 ])
 def test_validation(changes):
     with pytest.raises(ValueError):
@@ -50,22 +48,20 @@ def test_conditional_only_requires_fixed_weight():
 
 
 def test_conditional_transfer_defaults_and_explicit_no_latent(monkeypatch):
-    arguments = ['--objective','continuous-posterior-ppo-replay','--replay-variant','conditional-transfer']
+    arguments = []
     cfg = Config(**vars(parser().parse_args(arguments))).validate()
-    assert cfg.latent_dim==16 and cfg.resolved_cross_training=='none' and cfg.fresh_generation_latent
+    assert cfg.latent_dim==16
     assert (cfg.hidden,cfg.layers,cfg.fresh_ppo_coef,cfg.replay_coef,cfg.transfer_weight)==(64,2,1.,1.,'fixed')
     assert (cfg.replay_temperature,cfg.transfer_teacher_normalization)==(.5,'rank')
     assert (cfg.batch_size,cfg.budget,cfg.ppo_epochs,cfg.lr,cfg.resolved_reward)==(10,10_000,50,.001,'rank')
     assert (cfg.ppo_kl_coef,cfg.ppo_clip,cfg.ppo_entropy_coef,cfg.grad_clip)==(1.,.2,0.,10.)
     assert (cfg.transfer_loss,cfg.transfer_samples,cfg.ppo_uniform_mix)==('nll',2,.005)
     assert (cfg.replay_pool_size,cfg.replay_capacity,cfg.replay_selection)==(512,128,'top')
-    legacy = Config(objective='continuous-posterior-ppo-replay').validate()
-    assert (legacy.replay_selection,legacy.replay_temperature)==('diverse',200.)
     assert replace(cfg,replay_capacity=4).validate().replay_selection=='top'
     with pytest.raises(ValueError,match='capacity >= topk'):
         replace(cfg,replay_capacity=4,replay_selection='diverse').validate()
     explicit = Config(**vars(parser().parse_args(arguments+['--latent-dim','0']))).validate()
-    assert explicit.latent_dim==0 and explicit.resolved_cross_training=='none'
+    assert explicit.latent_dim==0
     relative = Config(**vars(parser().parse_args(arguments+['--transfer-loss','relative']))).validate()
     assert (relative.replay_selection,relative.transfer_teacher_normalization,relative.replay_temperature)==('top','rank',.5)
     assert relative.ppo_uniform_mix==.02
@@ -75,19 +71,16 @@ def test_conditional_transfer_defaults_and_explicit_no_latent(monkeypatch):
     assert override.ppo_uniform_mix==.01
     assert (override.replay_selection,override.transfer_teacher_normalization,override.replay_temperature)==('diverse','elite-zscore',1.)
     assert Config().latent_dim==16
-    with pytest.raises(ValueError,match='same-generation'):
-        config(latent_dim=0,fresh_latent='posterior')
 
     def unexpected(*args,**kwargs):
-        pytest.fail('Unconditional transfer requested Gaussian noise or MH')
+        pytest.fail('Unconditional transfer requested Gaussian noise')
 
     monkeypatch.setattr(torch,'randn',unexpected)
-    monkeypatch.setattr(PosteriorChain,'advance',unexpected)
     strategy = ConditionalOLCO(config(latent_dim=0,batch_size=4,transfer_weight='fixed'),2,'cpu')
     assert not strategy.policy.latent_parameters()
     strategy.updateDistribution(strategy.sample_solutions(),torch.ones(4))
     result = strategy.updateDistribution(strategy.sample_solutions(),torch.zeros(4))
-    assert result['transfer_valid_anchors']==4 and result['posterior_proposals']==0
+    assert result['transfer_valid_anchors']==4
 
 
 def test_teacher_zscore_uses_full_elite_view_and_keeps_raw_margin():
@@ -145,7 +138,7 @@ def test_conditional_only_trains_with_eligible_teacher(monkeypatch,samples):
     monkeypatch.setattr(conditional_transfer.trainer,'per_bit_surrogate_loss',unexpected)
     monkeypatch.setattr(ConditionalTransferContext,'balance',unexpected)
     cfg = config(fresh_ppo_coef=0.,transfer_weight='fixed',replay_coef=1.,
-                 transfer_samples=samples,fresh_latent='generation',batch_size=4)
+                 transfer_samples=samples,batch_size=4)
     strategy = ConditionalOLCO(cfg,2,'cpu')
     first = strategy.updateDistribution(strategy.sample_solutions(),torch.arange(7.,11.))
     assert first['generator_updates']==0 and first['transfer_balance_status']=='empty_archive'
@@ -156,7 +149,7 @@ def test_conditional_only_trains_with_eligible_teacher(monkeypatch,samples):
     assert second['transfer_effective_coef']==1. and second['transfer_balance_status']=='fixed'
     assert second['policy_loss']==second['transfer_nll_after']==second['transfer_loss_weighted']
     assert second['fresh_policy_loss'] is None and 'ppo_actor_loss' not in second
-    assert second['posterior_proposals']==0 and strategy.optimizer.state
+    assert strategy.optimizer.state
     third = strategy.updateDistribution(strategy.sample_solutions(),torch.full((4,),20.))
     assert third['generator_updates']==cfg.ppo_epochs and third['transfer_balance_status']=='no_eligible_anchors'
     assert third['policy_loss']==0.
@@ -164,7 +157,7 @@ def test_conditional_only_trains_with_eligible_teacher(monkeypatch,samples):
 
 
 def test_weights_eligibility_ties_and_empty_teacher():
-    cfg = config(transfer_samples=0,transfer_delta=1.,replay_batch_size=0,replay_latent_candidates=0)
+    cfg = config(transfer_samples=0,transfer_delta=1.)
     teacher = prepare(cfg)
     one,two = math.exp(1),math.exp(2)
     expected = torch.tensor([[0,0,1],[0,1/(1+one),one/(1+one)],
@@ -241,9 +234,9 @@ def test_gradient_calibration_limits_and_no_gradient_or_adam_mutation():
 def test_actor_tensor_excludes_kl_and_entropy_and_keeps_clipping():
     old = torch.log(torch.tensor([[[.5,.5]],[[.5,.5]]]))
     current = torch.tensor([[[.1,.9]],[[.2,.8]]]).log().requires_grad_()
-    common = dict(ratio_reference='training',kl_reference='training',clipping=True,clip_epsilon=.2,
+    common = dict(clipping=True,clip_epsilon=.2,
                   return_actor=True)
-    args = (current,old,old,torch.ones((2,1),dtype=torch.long),torch.tensor([1.,-1.]))
+    args = (current,old,torch.ones((2,1),dtype=torch.long),torch.tensor([1.,-1.]))
     loss,info,actor = per_bit_surrogate_loss(*args,kl_coef=1.,entropy_coef=.1,**common)
     _,_,unregularized = per_bit_surrogate_loss(*args,kl_coef=0.,entropy_coef=0.,**common)
     assert info['ppo_clip_fraction'].item()==1 and not info['ppo_actor_loss'].requires_grad
@@ -266,9 +259,6 @@ def test_refresh_uses_same_teacher_panel_and_only_initial_calibration(monkeypatc
     original_refresh = ConditionalTransferContext.refresh_context
     original_loss = ConditionalTransferContext.loss
 
-    def update_chain(self,steps):
-        pytest.fail('Same-generation transfer entered MH')
-
     def record_refresh(self,latents):
         refreshes.append(latents.clone())
         original_refresh(self,latents)
@@ -281,12 +271,11 @@ def test_refresh_uses_same_teacher_panel_and_only_initial_calibration(monkeypatc
         score_calls.append((self.columns.clone(),self.anchor_latents.clone()))
         return original_loss(self,policy)
 
-    monkeypatch.setattr(PosteriorChain,'advance',update_chain)
     monkeypatch.setattr(ConditionalTransferContext,'refresh_context',record_refresh)
     monkeypatch.setattr(ConditionalTransferContext,'balance',record_balance)
     monkeypatch.setattr(ConditionalTransferContext,'loss',record_loss)
     result = strategy.updateDistribution(fresh,FITNESS)
-    assert result['generator_updates']==3 and result['posterior_refreshes']==0
+    assert result['generator_updates']==3
     assert len(calls)==int(mode=='grad') and len(refreshes)==1
     if calls:
         torch.testing.assert_close(calls[0],refreshes[0])
@@ -303,7 +292,7 @@ def test_refresh_uses_same_teacher_panel_and_only_initial_calibration(monkeypatc
 
 
 def test_zero_replay_matches_rollout_updates_and_rng(monkeypatch):
-    cfg = config(replay_coef=0,replay_batch_size=0,replay_latent_candidates=0)
+    cfg = config(replay_coef=0)
     base = replace(cfg,transfer_loss='relative').validate()
 
     def unexpected(*args,**kwargs):
@@ -327,55 +316,56 @@ def test_zero_replay_matches_rollout_updates_and_rng(monkeypatch):
         assert torch.equal(params[key],ref_params[key])
 
 
-def test_transfer_smoke_fe_checkpoint_and_preference_control(tmp_path,capsys):
-    for variant in ('conditional-transfer','preference-transfer'):
-        out = tmp_path/variant
-        cfg = config(replay_variant=variant,out=str(out),replay_temperature=None,
-                     transfer_teacher_normalization=None)
-        result = train(cfg)
-        text_log = (out/'metrics.txt').read_text()
-        assert text_log==capsys.readouterr().out
-        with (out/'metrics.csv').open(newline='',encoding='utf-8') as stream:
-            rows = list(csv.DictReader(stream))
-        assert [int(row['fe']) for row in rows]==[10,20,30]
-        assert result['objective_evaluations']==30 and result['generator_updates']==9
-        assert result['surrogate_clipping']=='on'
-        _,payload = load_checkpoint(out/'checkpoint.pt')
-        assert payload['resolved_config'].replay_variant==variant
-        selection = 'top' if variant=='conditional-transfer' else 'diverse'
-        assert payload['replay_buffer']['selection']==payload['resolved_config'].replay_selection==selection
-        if variant=='conditional-transfer':
-            assert rows[0]['transfer_balance_status']=='empty_archive'
-            assert rows[0]['transfer_prior_ess']=='' and float(rows[1]['transfer_prior_ess'])>=1.
-            assert any(int(row['transfer_valid_anchors']) for row in rows[1:])
-            assert result['teacher_prior']=='empirical-softmax-elite-view'
-            assert (payload['resolved_config'].transfer_teacher_normalization,
-                    payload['resolved_config'].replay_temperature)==('rank',.5)
-            config_line = text_log.splitlines()[0]
-            for field in ('replay_selection=top','replay_pool_size=512','replay_capacity=128',
-                          'transfer_teacher_normalization=rank','replay_temperature=0.5'):
-                assert field in config_line
-            assert 'transfer_prior_ess=None' in text_log.splitlines()[1]
-            saved = torch.load(out/'checkpoint.pt',weights_only=False)
-            saved['config'].pop('replay_selection')
-            saved['replay_buffer'].pop('selection')
-            saved['config'].update(transfer_teacher_normalization='elite-zscore',replay_temperature=1.)
-            historical = out/'historical-checkpoint.pt'
-            torch.save(saved,historical)
-            _,historical_payload = load_checkpoint(historical)
-            resolved = historical_payload['resolved_config']
-            assert (resolved.replay_selection,resolved.transfer_teacher_normalization,resolved.replay_temperature)==('diverse','elite-zscore',1.)
-            saved['config'].pop('transfer_teacher_normalization')
-            saved['config']['replay_temperature'] = 200.
-            torch.save(saved,historical)
-            _,historical_payload = load_checkpoint(historical)
-            resolved = historical_payload['resolved_config']
-            assert (resolved.replay_selection,resolved.transfer_teacher_normalization,resolved.replay_temperature)==('diverse','raw',200.)
-            saved['config'].pop('replay_temperature')
-            torch.save(saved,historical)
-            _,historical_payload = load_checkpoint(historical)
-            assert historical_payload['resolved_config'].replay_temperature==1.
-            saved['config']['replay_selection'] = 'top'
-            torch.save(saved,historical)
-            with pytest.raises(ValueError,match='candidate pool does not match'):
-                load_checkpoint(historical)
+def test_transfer_smoke_fe_checkpoint_and_log_mirror(tmp_path,capsys):
+    out = tmp_path/'conditional-transfer'
+    cfg = config(out=str(out),replay_temperature=.5,transfer_teacher_normalization='rank')
+    result = train(cfg)
+    text_log = (out/'metrics.txt').read_text()
+    assert text_log==capsys.readouterr().out
+    with (out/'metrics.csv').open(newline='',encoding='utf-8') as stream:
+        rows = list(csv.DictReader(stream))
+    assert [int(row['fe']) for row in rows]==[10,20,30]
+    assert result['objective_evaluations']==30 and result['generator_updates']==9
+    assert result['surrogate_clipping']=='on'
+    _,payload = load_checkpoint(out/'checkpoint.pt')
+    assert payload['replay_buffer']['selection']==payload['resolved_config'].replay_selection=='top'
+    assert rows[0]['transfer_balance_status']=='empty_archive'
+    assert rows[0]['transfer_prior_ess']=='' and float(rows[1]['transfer_prior_ess'])>=1.
+    assert any(int(row['transfer_valid_anchors']) for row in rows[1:])
+    assert result['teacher_prior']=='empirical-softmax-elite-view'
+    assert (payload['resolved_config'].transfer_teacher_normalization,
+            payload['resolved_config'].replay_temperature)==('rank',.5)
+    config_line = text_log.splitlines()[0]
+    for field in ('replay_selection=top','replay_pool_size=512','replay_capacity=128',
+                  'transfer_teacher_normalization=rank','replay_temperature=0.5'):
+        assert field in config_line
+    assert 'transfer_prior_ess=None' in text_log.splitlines()[1]
+    saved = torch.load(out/'checkpoint.pt',weights_only=False)
+    saved['posterior_population'] = saved.pop('population')
+    saved['config'].update(objective='continuous-posterior-ppo-replay',policy_arch='continuous-ar',
+                           replay_variant='conditional-transfer',cross_training='none',
+                           fresh_latent='auto',posterior_mh_steps=4,latent_candidates=40,
+                           ratio_reference='training',kl_reference='generation',replay_batch_size=10)
+    saved['config'].pop('replay_selection')
+    saved['replay_buffer'].pop('selection')
+    saved['config'].update(transfer_teacher_normalization='elite-zscore',replay_temperature=1.)
+    historical = out/'historical-checkpoint.pt'
+    torch.save(saved,historical)
+    _,historical_payload = load_checkpoint(historical)
+    resolved = historical_payload['resolved_config']
+    assert historical_payload['population']==payload['population']==3
+    assert (resolved.replay_selection,resolved.transfer_teacher_normalization,resolved.replay_temperature)==('diverse','elite-zscore',1.)
+    saved['config'].pop('transfer_teacher_normalization')
+    saved['config']['replay_temperature'] = 200.
+    torch.save(saved,historical)
+    _,historical_payload = load_checkpoint(historical)
+    resolved = historical_payload['resolved_config']
+    assert (resolved.replay_selection,resolved.transfer_teacher_normalization,resolved.replay_temperature)==('diverse','raw',200.)
+    saved['config'].pop('replay_temperature')
+    torch.save(saved,historical)
+    _,historical_payload = load_checkpoint(historical)
+    assert historical_payload['resolved_config'].replay_temperature==1.
+    saved['config']['replay_selection'] = 'top'
+    torch.save(saved,historical)
+    with pytest.raises(ValueError,match='candidate pool does not match'):
+        load_checkpoint(historical)

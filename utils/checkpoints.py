@@ -1,129 +1,102 @@
-"""Strict policy checkpoint reconstruction with retired continuous-field migration."""
+"""Read current and historical same-generation conditional-transfer checkpoints."""
+from main_olco import Config, OBJECTIVE, POLICY_ARCH, REPLAY_VARIANT
 from .logging_utils import load_checkpoint_data
-from .olco_utils import ARCHITECTURES,make_policy,policy_metadata
-
-ARCHITECTURE=ARCHITECTURES['continuous-ar']
-RETIRED_CONFIG_FIELDS = {'baseline',
- 'beta_fixed',
- 'beta_init',
- 'beta_mode',
- 'beta_penalty',
- 'checkpoint',
- 'dense_hidden',
- 'diag_every',
- 'diag_samples',
- 'diag_structures',
- 'gamma_fixed',
- 'gamma_init',
- 'gamma_mode',
- 'gamma_penalty',
- 'graph_edge_prob',
- 'graph_entropy_coef',
- 'graph_lr',
- 'graph_mode',
- 'graph_sparsity_coef',
- 'legacy_encoding',
- 'order_mode',
- 'pervar_layers',
- 'policy_mode',
- 'posterior_dag_block_size',
- 'posterior_dag_moves',
- 'posterior_global_moves',
- 'posterior_perm_moves',
- 'ppo_clip',
- 'ppo_minibatch_size',
- 'ppo_reduction',
- 'residual_bound',
- 'sparse_bound',
- 'sparse_hidden',
- 'utility'}
-RETIRED_ARCHITECTURES={'dag-residual-v1','dag-pervar-legacy-v2','dag-pervar-dense-v2'}
+from .olco_utils import ARCHITECTURE, make_policy, policy_metadata
 
 
-def load_checkpoint(path,device='cpu'):
-    from main_olco import Config,OBJECTIVE_IDS
-    try:
-        payload=load_checkpoint_data(path,device)
-    except (AttributeError,ImportError) as error:
-        raise ValueError('Legacy/DAG checkpoint requires a historical OLCO revision') from error
-    architecture=payload.get('architecture_id',payload.get('architecture'))
-    if architecture in RETIRED_ARCHITECTURES:
-        raise ValueError('DAG-latent checkpoints are no longer supported; use a historical OLCO revision')
-    if architecture not in ARCHITECTURES.values():
-        raise ValueError(f'Unsupported/legacy checkpoint architecture: {architecture}')
-    if 'architecture' in payload and payload['architecture']!=architecture:
-        raise ValueError('Checkpoint architecture and architecture_id disagree')
-    saved=dict(payload['config'])
-    old_mlp_sharing = saved.pop('mlp_sharing',None)
-    for field in ('mode','optimizer','adam_state','cache','lookahead_bestof','instance_source'):
-        saved.pop(field,None)
-    if architecture==ARCHITECTURE:
-        first_weight = payload['policy'].get('backbone.net.0.weight')
-        if old_mlp_sharing=='shared' or (first_weight is not None and first_weight.ndim==2):
-            raise ValueError('Shared-MLP checkpoint requires a historical OLCO revision')
-        saved.setdefault('policy_arch','continuous-ar')
-        for name in RETIRED_CONFIG_FIELDS:
-            if name not in Config.__dataclass_fields__:
-                saved.pop(name,None)
-    if ARCHITECTURES.get(saved.get('policy_arch'))!=architecture:
-        raise ValueError('Checkpoint policy_arch does not match its architecture')
-    # Only known retired fields are ignored, only after verifying the architecture.
-    # Original continuous training always used rank, even if config said raw.
-    objective = saved.get('objective','rl-eda')
-    if saved.get('replay_variant')=='conditional-transfer' and saved.get('cross_training')=='posterior':
-        if 'transfer_loss' in saved or saved.get('fresh_latent','auto')!='generation':
-            raise ValueError('Historical cross-latent conditional-transfer checkpoint requires its original OLCO revision')
-        saved['cross_training'] = 'none'
-    if objective=='diffusion-path-ratio':
-        raise ValueError('diffusion-path-ratio checkpoints require a historical OLCO revision')
-    if objective=='diffusion-weighted-elbo' and 'surrogate_clipping' not in saved:
-        saved.pop('kl_reference',None)
-    objective_id = payload.get('objective_id')
-    if architecture==ARCHITECTURE and objective=='rl-eda' and objective_id is None and saved.get('reward') in (None,'raw'):
-        saved['reward']='rank'
-    unknown=set(saved)-set(Config.__dataclass_fields__)
+_HISTORICAL_OBJECTIVE_ID = 'continuous-posterior-ppo-replay-v1'
+_REMOVED_CONFIG_FIELDS = set('''
+    adam_state attention_heads baseline beta_fixed beta_init beta_mode beta_penalty
+    cache checkpoint dense_hidden diag_every diag_samples diag_structures diffusion_steps
+    ffn_dim gamma_fixed gamma_init gamma_mode gamma_penalty graph_edge_prob graph_entropy_coef
+    graph_lr graph_mode graph_sparsity_coef instance_source kl_reference latent_candidates
+    latent_interaction_rank latent_pairing latent_pairing_cost latent_refresh_every
+    legacy_encoding lookahead_bestof lookahead_candidates lookahead_ess_ratio
+    lookahead_max_probe_kl lookahead_selector lookahead_steps mode optimizer order_mode
+    ot_eps ot_max_iters pervar_layers policy_mode posterior_dag_block_size posterior_dag_moves
+    posterior_global_moves posterior_mh_steps posterior_pcn_beta posterior_perm_moves
+    posterior_refresh_every posterior_reveal_block ppo_minibatch_size ppo_reduction
+    prior_batch_size prior_capacity prior_coef prior_every prior_lr prior_samples
+    prior_steps prior_warmup_fe ratio_reference replay_batch_size replay_latent_candidates
+    replay_ot_eps replay_ot_iters residual_bound reward_temperature soft_coupling_chunk_size
+    sparse_bound sparse_hidden trajectory_refresh_every trajectory_training utility
+'''.split())
+
+
+def _historical_revision(reason):
+    return ValueError(f'{reason}. Use a historical OLCO revision for this checkpoint')
+
+
+def _config_from_checkpoint(payload, saved):
+    # Validate identity and active behavior before discarding inactive historical options.
+    historical = ('transfer_loss' not in saved and
+                  payload.get('objective_id')==_HISTORICAL_OBJECTIVE_ID)
+    if (saved.pop('objective',payload.get('objective'))!=OBJECTIVE
+            or saved.pop('replay_variant',payload.get('replay_variant'))!=REPLAY_VARIANT
+            or saved.pop('policy_arch',POLICY_ARCH)!=POLICY_ARCH):
+        raise _historical_revision('Checkpoint belongs to a removed legacy training path')
+
+    cross = saved.pop('cross_training','none')
+    fresh = saved.pop('fresh_latent','auto')
+    if fresh not in ('auto','generation') or (cross not in ('none','auto') and
+            not ('transfer_loss' not in saved and cross=='posterior' and fresh=='generation')):
+        raise _historical_revision('Checkpoint uses retired latent reassignment')
+
+    fixed_options = {'latent_conditioning':'linear','permutation_mode':'fixed','mi_coef':0.,
+                     'probability_floor':0.,'prior_mode':'off'}
+    if any(saved.pop(key,value)!=value for key,value in fixed_options.items()):
+        raise _historical_revision('Checkpoint uses a removed policy or training setting')
+    for name in _REMOVED_CONFIG_FIELDS:
+        saved.pop(name,None)
+    unknown = set(saved)-set(Config.__dataclass_fields__)
     if unknown:
-        label = {'ar':'AR','continuous-ar':'continuous','masked-diffusion':'diffusion'}[saved['policy_arch']]
-        raise ValueError(f'Unknown {label} checkpoint config fields: {sorted(unknown)}')
-    if saved.get('replay_variant')=='conditional-transfer':
-        saved.setdefault('transfer_teacher_normalization','raw')
-        saved.setdefault('replay_temperature',1.)
+        raise ValueError(f'Unknown continuous checkpoint config fields: {sorted(unknown)}')
+    saved.setdefault('transfer_teacher_normalization','raw')
+    saved.setdefault('replay_temperature',1.)
     saved.setdefault('replay_selection','diverse')
-    config=Config(**saved).validate()
-    historical_transfer = (config.replay_variant=='conditional-transfer' and 'transfer_loss' not in saved
-                           and objective_id==OBJECTIVE_IDS.get(objective))
-    if objective_id is not None and objective_id!=config.trainer_objective_id and not historical_transfer:
-        raise ValueError('Checkpoint objective_id does not match its training objective')
-    if config.replay_variant=='conditional-transfer' and config.transfer_loss=='relative':
+    config = Config(**saved).validate()
+    if payload.get('objective_id') not in (None,config.trainer_objective_id) and not historical:
+        raise _historical_revision('Checkpoint objective ID does not match conditional transfer')
+    return config
+
+
+def load_checkpoint(path, device='cpu'):
+    try:
+        payload = load_checkpoint_data(path,device)
+    except (AttributeError,ImportError) as error:
+        raise _historical_revision('Unsupported legacy checkpoint') from error
+    architecture = payload.get('architecture_id',payload.get('architecture'))
+    if architecture!=ARCHITECTURE:
+        raise _historical_revision(f'Unsupported legacy architecture {architecture}')
+    if payload.get('architecture',architecture)!=architecture:
+        raise ValueError('Checkpoint architecture and architecture_id disagree')
+
+    saved = dict(payload['config'])
+    first_weight = payload['policy'].get('backbone.net.0.weight')
+    if saved.pop('mlp_sharing',None)=='shared' or (first_weight is not None and first_weight.ndim==2):
+        raise _historical_revision('Shared-MLP checkpoint')
+    config = _config_from_checkpoint(payload,saved)
+    if config.transfer_loss=='relative':
         from conditional_transfer.scale import RecentFitnessScale
         scale = RecentFitnessScale(config)
         if 'recent_fitness_scale' not in payload:
             raise ValueError('Relative checkpoint is missing recent fitness scale state')
         scale.load_state_dict(payload['recent_fitness_scale'])
         payload['restored_fitness_scale'] = scale
-    if config.uses_replay and config.replay_coef>0:
+
+    if 'posterior_population' in payload:
+        payload.setdefault('population',payload['posterior_population'])
+    if config.replay_coef>0:
         replay = payload.get('replay_buffer')
-        if not isinstance(replay,dict) or 'posterior_population' not in payload:
+        if not isinstance(replay,dict) or 'population' not in payload:
             raise ValueError('Replay checkpoint is missing the candidate pool or population state')
         limits = ('pool_size','capacity','topk') if config.replay_selection=='diverse' else ('pool_size','capacity')
         if (replay.get('version')!=1 or replay.get('selection','diverse')!=config.replay_selection
                 or any(replay.get(key)!=getattr(config,'replay_'+key) for key in limits)):
             raise ValueError('Replay checkpoint candidate pool does not match its config')
-    policy=make_policy(config,payload['benchmark'].alphabet_size,device)
+
+    policy = make_policy(config,payload['benchmark'].alphabet_size,device)
     policy.load_state_dict(payload['policy'],strict=True)
-    if config.objective=='prior-ppo':
-        state = payload.get('online_prior')
-        if config.prior_enabled:
-            from .online_prior import OnlinePrior
-            if not isinstance(state,dict) or state.get('round_id')!=payload.get('step'):
-                raise ValueError('Prior checkpoint is missing online prior state for its population')
-            prior = OnlinePrior(policy,config,device)
-            prior.load_state_dict(state)
-            payload['restored_prior'] = prior
-        elif state is not None:
-            raise ValueError('Disabled prior checkpoint unexpectedly contains online prior state')
-    if config.latent_off and any(parameter.detach().count_nonzero().item() for parameter in policy.latent_parameters()):
-        raise ValueError('Latent-off checkpoint must have zero latent parameters')
-    payload['structural_distribution'],payload['resolved_config']=None,config
-    payload['policy_metadata']=policy_metadata(policy,config)
+    payload['resolved_config'] = config
+    payload['policy_metadata'] = policy_metadata(policy,config)
     return policy,payload

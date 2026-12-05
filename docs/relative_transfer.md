@@ -36,17 +36,13 @@ coefficients of 1. Use `--latent-dim 0` for unconditional transfer.
 
 The historical prior uses the top 128 elites and signed ranks at temperature
 0.5. The strict improvement threshold and the relative target use raw fitness
-gaps. The [replay guide](continuous_replay.md#conditional-transfer) lists the
+gaps. The [replay guide](continuous_replay.md#elite-view-and-teacher) lists the
 explicit normalization and temperature settings for earlier runs.
 The new independent latent RNG streams can change trajectories for old seeds.
 
-| Previous location | Current responsibility |
-|---|---|
-| `eda_strategies/ContinuousOLCO.py` | `conditional_transfer/strategy.py` for same-generation populations, `legacy/latent/strategy.py` for latent reassignment |
-| `utils/conditional_transfer.py` | `conditional_transfer/teacher.py` for frozen panels, `utils/loss.py` for tensor losses |
-| `utils/posterior_ppo.py` | `legacy/posterior_ppo.py` for MH; `conditional_transfer/trainer.py` for same-generation updates |
-| `utils/diffusion_policy.py`, `eda_strategies/DiffusionOLCO.py` | `legacy/diffusion/` |
-| `run.py` dispatcher | Same-generation CLI; older algorithms use `python -m legacy.latent.run` or `python -m legacy.diffusion.run` |
+The active implementation is in `conditional_transfer/strategy.py`,
+`conditional_transfer/trainer.py`, and `conditional_transfer/teacher.py`.
+The tensor losses live in `utils/loss.py`.
 
 New relative checkpoints require the saved recent-fitness window. Historical
 same-generation NLL checkpoints retain the NLL objective. Historical

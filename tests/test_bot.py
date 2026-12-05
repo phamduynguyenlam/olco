@@ -96,16 +96,16 @@ def test_invalid_instances(case, tmp_path):
 
 
 def test_olco_duplicate_fe_partial_batch_and_exact_coverage(tmp_path, monkeypatch):
-    from eda_strategies.PriorPPO import PriorPPO
+    from conditional_transfer.strategy import ConditionalOLCO
 
     config = Config(problem='bot', n=8, bot_k=4, bot_modes=2, instance='0', budget=5,
                     batch_size=4, ppo_epochs=1, device='cpu', hidden=4,
-                    policy_arch='ar', objective='prior-ppo', latent_dim=0, out=str(tmp_path / 'olco'))
+                    latent_dim=0, out=str(tmp_path / 'olco'))
     benchmark = make_benchmark(config)
     off_target = next(row for row in product((0, 1), repeat=8) if list(row) not in benchmark.optima.tolist())
     scripted = torch.stack([torch.tensor(off_target), benchmark.optima[0], benchmark.optima[0],
                             torch.tensor(off_target), benchmark.optima[1]])
-    method = PriorPPO.sample_solutions
+    method = ConditionalOLCO.sample_solutions
     batches = iter((scripted[:4], scripted[4:]))
 
     def sample(self, count):
@@ -118,7 +118,7 @@ def test_olco_duplicate_fe_partial_batch_and_exact_coverage(tmp_path, monkeypatc
         finally:
             self.policy.sample = original
 
-    monkeypatch.setattr(PriorPPO, 'sample_solutions', sample)
+    monkeypatch.setattr(ConditionalOLCO, 'sample_solutions', sample)
     result = train(config)
     assert result['fe'] == result['objective_evaluations'] == 5
     assert result['generator_updates'] == result['duplicates'] == 2

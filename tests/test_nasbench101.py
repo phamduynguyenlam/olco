@@ -70,7 +70,7 @@ def test_repeat_draws_are_per_valid_attempt_seeded_and_pickleable(tmp_path):
 @pytest.mark.parametrize('uniform', [0.,.005])
 def test_mixed_action_support_sampling_scoring_and_gradients(uniform):
     kwargs = dict(hidden=5,layers=1,latent_dim=2)
-    cfg = Config(problem='nasbench101',n=26,objective='continuous-posterior-ppo',
+    cfg = Config(problem='nasbench101',n=26,
                  ppo_uniform_mix=uniform,**kwargs)
     if uniform:
         cfg.validate()
@@ -85,8 +85,8 @@ def test_mixed_action_support_sampling_scoring_and_gradients(uniform):
     with torch.no_grad():
         policy.backbone.net[-1].bias[:,0].add_(.2)
     logs = policy.action_logits(x,z).log_softmax(-1)
-    loss,stats = per_bit_surrogate_loss(logs,old,old,x,torch.linspace(-1,1,len(x)),
-        ratio_reference='training',kl_reference='training',kl_coef=1.,entropy_coef=.1,
+    loss,stats = per_bit_surrogate_loss(logs,old,x,torch.linspace(-1,1,len(x)),
+        kl_coef=1.,entropy_coef=.1,
         clipping=True,clip_epsilon=.2)
     loss.backward()
     assert torch.isfinite(loss) and torch.isfinite(stats['kl']) and stats['kl']>0
@@ -104,5 +104,5 @@ def test_mixed_replay_state_and_validation():
     assert torch.equal(restored.select_elites()[0]['solution'],row[0])
     with pytest.raises(ValueError,match='categorical actions'):
         EliteReplayBuffer(4,4,2).add(row,torch.ones(1),torch.zeros(1,2),0)
-    with pytest.raises(ValueError,match='continuous-ar'):
-        Config(problem='nasbench101',n=26).validate()
+    with pytest.raises(ValueError,match='--n 26'):
+        Config(problem='nasbench101',n=25).validate()

@@ -13,14 +13,12 @@ class PerVariableLinear(nn.Module):
         self.weight = nn.Parameter(torch.empty(dimension,out_features,in_features).uniform_(-bound,bound))
         self.bias = nn.Parameter(torch.empty(dimension,out_features).uniform_(-bound,bound))
 
-    def forward(self, values, variable, variable_index=None):
+    def forward(self, values, variable_index=None):
         if values.ndim==3:
             # Teacher forcing scores all targets in natural column order.
             projected = torch.bmm(values.transpose(0,1),self.weight.transpose(1,2))
             return projected.transpose(0,1)+self.bias
-        if variable_index is not None:
-            return F.linear(values,self.weight[variable_index],self.bias[variable_index])
-        return torch.bmm(self.weight[variable],values.unsqueeze(-1)).squeeze(-1)+self.bias[variable]
+        return F.linear(values,self.weight[variable_index],self.bias[variable_index])
 
 
 class MaskedConditionalNetwork(nn.Module):
@@ -35,7 +33,7 @@ class MaskedConditionalNetwork(nn.Module):
             width = hidden
         self.net = nn.Sequential(*blocks,PerVariableLinear(dimension,width,alphabet_size))
 
-    def forward(self, X, visibility, variable, *, return_hidden=False, variable_index=None):
+    def forward(self, X, visibility, variable, *, variable_index=None):
         values = F.one_hot(X.long(), self.alphabet_size).to(self.variable_embedding.weight.dtype)
         if visibility.ndim == 3:
             values = values[:, None]
@@ -44,6 +42,5 @@ class MaskedConditionalNetwork(nn.Module):
         hidden = features
         for index in range(len(self.net)-1):
             layer = self.net[index]
-            hidden = layer(hidden,variable,variable_index) if isinstance(layer,PerVariableLinear) else layer(hidden)
-        logits = self.net[-1](hidden,variable,variable_index)
-        return (logits,hidden) if return_hidden else logits
+            hidden = layer(hidden,variable_index) if isinstance(layer,PerVariableLinear) else layer(hidden)
+        return self.net[-1](hidden,variable_index)

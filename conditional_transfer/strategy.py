@@ -32,7 +32,7 @@ class ConditionalOLCO:
         return torch.Generator().manual_seed(seed)
 
     def checkpoint_state(self):
-        state = {'posterior_population':self.population}
+        state = {'population':self.population}
         if self.replay_buffer is not None:
             state['replay_buffer'] = self.replay_buffer.state_dict()
         if self.fitness_scale is not None:
@@ -90,5 +90,4 @@ class ConditionalOLCO:
         return {**metrics,**replay,**diagnostics,
             'policy_loss':config.fresh_ppo_coef*fresh_loss+weighted,
             'replay_seconds':replay_seconds+perf_counter()-started,
-            'generator_updates':self.generator_updates,'population_unique_fraction':len(X.unique(dim=0))/len(X),
-            'posterior_mh_acceptance':None,'posterior_proposals':0,'posterior_refreshes':0}
+            'generator_updates':self.generator_updates,'population_unique_fraction':len(X.unique(dim=0))/len(X)}

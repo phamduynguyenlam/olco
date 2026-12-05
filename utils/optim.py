@@ -10,7 +10,7 @@ def clip_joint_grad_norm(parameters, max_norm):
         torch.linalg.vector_norm(grad,dtype=torch.float64) for grad in gradients
     ]))
     if not torch.isfinite(norm):
-        raise FloatingPointError('Nonfinite joint-ratio gradients; reduce the learning rate')
+        raise FloatingPointError('Nonfinite policy gradients; reduce the learning rate')
     if max_norm>0:
         scale = (max_norm / (norm + 1e-6)).clamp(max=1.)
         for grad in gradients:

@@ -64,26 +64,16 @@ class ContinuousARPolicy(nn.Module):
         return self._logits(X,U[:,None,:],prefix.expand(len(X),-1,-1),variables)
 
     @torch.no_grad()
-    def sample(self, U, return_action_log_probs=False, *, generator=None):
+    def sample(self, U, return_action_log_probs=False):
         if U.ndim != 2 or U.shape[1] != self.latent_dim:
             raise ValueError('Expected Gaussian latents [B,latent_dim]')
         X = torch.zeros(len(U),self.dimension,dtype=torch.long,device=U.device)
         logs = []
         prefix = torch.zeros_like(X,dtype=torch.bool)
-        uniforms = None
-        if generator is not None:
-            uniforms = torch.rand(X.shape,device=generator.device,dtype=U.dtype,generator=generator).to(X.device)
         for j in range(self.dimension):
             variables = torch.full((len(U),),j,device=U.device,dtype=torch.long)
             logits = self._logits(X,U,prefix,variables,variable_index=j)
-            if uniforms is None:
-                bits = torch.distributions.Categorical(logits=logits).sample()
-            elif self.action_sizes is not None:
-                cdf = logits.softmax(-1).cumsum(-1)
-                bits = ((uniforms[:,j,None]>=cdf).sum(-1)
-                        .minimum(self.valid_actions[variables].sum(-1)-1))
-            else:
-                bits = (uniforms[:,j]>=logits.softmax(-1)[:,0]).long()
+            bits = torch.distributions.Categorical(logits=logits).sample()
             X[:,j] = bits
             if return_action_log_probs:
                 logs.append(logits.log_softmax(-1).gather(1,bits[:,None]).squeeze(1))

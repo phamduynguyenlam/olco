@@ -1,97 +1,118 @@
-"""Continuous training entry point, reproducibility and common budget tooling."""
+"""Conditional-transfer training, budget accounting and artifact tools."""
 from dataclasses import replace
-import json
 from pathlib import Path
 import subprocess
 import sys
+
 import pandas as pd
 import pytest
 import torch
-from main_olco import Config,parser
+
+from environment import QUBO
 from environment.runner import train
+from main_olco import Config, parser
 from utils.checkpoints import load_checkpoint
 from utils.logging_utils import EvaluationCounter
-from environment import QUBO
 
 
 @pytest.mark.parametrize('problem',['qubo','nk'])
-@pytest.mark.parametrize('cross,pairing,cost',[('none','random','logprob'),('prior','random','logprob'),
-    ('low-pop-likelihood','hungarian','alignment'),('prior','lookahead','alignment')])
-def test_training_and_checkpoint(tmp_path,problem,cross,pairing,cost):
-    c=Config(problem=problem,n=4,epistasis=1,cross_training=cross,latent_pairing=pairing,latent_pairing_cost=cost,
-        latent_dim=4,hidden=5,layers=1,embedding_dim=2,latent_candidates=6,budget=7,batch_size=3,ppo_epochs=2,device='cpu',out=str(tmp_path/'run'))
-    summary=train(c)
+@pytest.mark.parametrize('latent_dim',[0,16])
+def test_training_and_checkpoint(tmp_path,problem,latent_dim):
+    config = Config(problem=problem,n=4,epistasis=1,latent_dim=latent_dim,
+                    hidden=5,layers=1,embedding_dim=2,budget=7,batch_size=3,
+                    ppo_epochs=2,device='cpu',out=str(tmp_path/'run'))
+    summary = train(config)
     assert summary['fe']==summary['objective_evaluations']==7
-    assert summary['generator_updates']==6 and 'graph_updates' not in summary
-    p,payload=load_checkpoint(tmp_path/'run/checkpoint.pt')
-    U=torch.randn(3,4);X=p.sample(U)
-    assert torch.isfinite(p.log_prob_matrix(X,U)).all()
+    assert summary['generator_updates']==6
+    policy,payload = load_checkpoint(tmp_path/'run/checkpoint.pt')
+    U = torch.randn(3,latent_dim)
+    assert torch.isfinite(policy.log_prob(policy.sample(U),U)).all()
+    assert payload['population']==3
     assert payload['benchmark'].evaluate(torch.tensor([summary['best_solution']])).item()==summary['best']
-    with pytest.raises(FileExistsError):train(c)
+    with pytest.raises(FileExistsError):
+        train(config)
 
 
 def test_determinism(tmp_path):
-    c=Config(n=4,hidden=5,layers=1,embedding_dim=2,budget=7,batch_size=3,ppo_epochs=2,device='cpu',seed=8,out=str(tmp_path/'a'))
-    a=train(c);b=train(replace(c,out=str(tmp_path/'b')))
+    config = Config(n=4,hidden=5,layers=1,embedding_dim=2,budget=7,batch_size=3,
+                    ppo_epochs=2,device='cpu',seed=8,out=str(tmp_path/'a'))
+    a = train(config)
+    b = train(replace(config,out=str(tmp_path/'b')))
     assert a['best_solution']==b['best_solution']
-    pd.testing.assert_frame_equal(pd.read_csv(tmp_path/'a/metrics.csv').drop(columns='elapsed'),pd.read_csv(tmp_path/'b/metrics.csv').drop(columns='elapsed'))
+    times = ['elapsed','replay_seconds','transfer_balance_seconds']
+    pd.testing.assert_frame_equal(pd.read_csv(tmp_path/'a/metrics.csv').drop(columns=times),
+                                  pd.read_csv(tmp_path/'b/metrics.csv').drop(columns=times))
 
 
 def test_caching_repeats_and_budget():
     for cache in [False,True]:
-        counter=EvaluationCounter(QUBO.generated(4),7,cache)
-        counter.evaluate(torch.zeros(4,4,dtype=torch.long));counter.evaluate(torch.zeros(3,4,dtype=torch.long))
+        counter = EvaluationCounter(QUBO.generated(4),7,cache)
+        counter.evaluate(torch.zeros(4,4,dtype=torch.long))
+        counter.evaluate(torch.zeros(3,4,dtype=torch.long))
         assert counter.queries==7 and counter.duplicates==6
         assert counter.evaluations==(1 if cache else 7)
-        with pytest.raises(ValueError):counter.evaluate(torch.zeros(1,4,dtype=torch.long))
+        with pytest.raises(ValueError):
+            counter.evaluate(torch.zeros(1,4,dtype=torch.long))
 
 
-@pytest.mark.parametrize('changes',[{'policy_arch':'pervar-dag'},{'cross_training':'posterior'},
-    {'latent_dim':0},{'ppo_epochs':0},{'problem':'nk','n':2,'epistasis':2},{'budget':0}])
+@pytest.mark.parametrize('changes',[{'latent_dim':-1},{'ppo_epochs':0},
+                                   {'problem':'nk','n':2,'epistasis':2},{'budget':0}])
 def test_invalid_configuration(changes):
-    with pytest.raises(ValueError):Config(**changes).validate()
+    with pytest.raises(ValueError):
+        Config(**changes).validate()
 
 
-def test_removed_cli_flags():
-    for flag in ['--graph-mode','--gamma-mode','--posterior-perm-moves','--diag-every',
-                 '--optimizer','--cache','--mode','--lookahead-bestof']:
-        with pytest.raises(SystemExit):parser().parse_args([flag,'1'])
+@pytest.mark.parametrize('flag', [
+    '--objective','--policy-arch','--replay-variant','--cross-training','--fresh-latent',
+    '--ratio-reference','--kl-reference','--latent-pairing','--posterior-mh-steps',
+    '--trajectory-training','--diffusion-steps','--prior-mode','--instance-source',
+    '--graph-mode','--gamma-mode','--posterior-perm-moves','--diag-every',
+    '--optimizer','--cache','--mode','--lookahead-bestof',
+])
+def test_removed_cli_flags(flag,capsys):
+    with pytest.raises(SystemExit):
+        parser().parse_args([flag,'1'])
+    assert f'unrecognized arguments: {flag}' in capsys.readouterr().err
 
 
-def test_legacy_checkpoint_clear_error(tmp_path):
-    old=tmp_path/'old.pt';torch.save({'architecture':'dag-pervar-dense-v2','config':{},'policy':{}},old)
-    with pytest.raises(ValueError,match='DAG-latent'):load_checkpoint(old)
-    torch.save({'config':{'latent':'categorical'},'policy':{}},old)
-    with pytest.raises(ValueError,match='legacy'):load_checkpoint(old)
-    torch.save({'architecture':'continuous-ar-v1','config':{},
-                'policy':{'backbone.net.0.weight':torch.zeros(4,8)}},old)
-    with pytest.raises(ValueError,match='Shared-MLP'):load_checkpoint(old)
+@pytest.mark.parametrize('architecture,saved,policy', [
+    ('dag-pervar-dense-v2',{},{}),
+    (None,{'latent':'categorical'},{}),
+    ('continuous-ar-v1',{}, {'backbone.net.0.weight':torch.zeros(4,8)}),
+    ('continuous-ar-v1',{'objective':'rl-eda','replay_variant':'baseline'},{}),
+    ('continuous-ar-v1',{'objective':'continuous-posterior-ppo-replay','replay_variant':'preference-transfer'},{}),
+    ('masked-diffusion-v1',{'objective':'diffusion-posterior-ppo'},{}),
+    ('unconditional-ar-v1',{'objective':'prior-ppo'},{}),
+])
+def test_removed_checkpoints_require_historical_revision(tmp_path,architecture,saved,policy):
+    old = tmp_path/'old.pt'
+    torch.save({'architecture':architecture,'config':saved,'policy':policy},old)
+    with pytest.raises(ValueError,match='historical OLCO revision'):
+        load_checkpoint(old)
 
 
-def test_old_continuous_checkpoint_migrates_only_known_removed_fields(tmp_path):
-    c=Config(n=3,hidden=4,layers=1,embedding_dim=2,budget=3,batch_size=2,ppo_epochs=2,device='cpu',out=str(tmp_path/'run'))
-    train(c)
-    old=tmp_path/'run/checkpoint.pt'
-    payload=torch.load(old,weights_only=False)
-    payload.pop('objective_id')
-    payload['config'].pop('objective')
-    payload['config'].update(policy_mode='hybrid',graph_mode='fixed',gamma_mode='learned',
-        baseline='ema',utility='raw',reward='raw',ppo_minibatch_size=32,ppo_reduction='mean',checkpoint=None)
-    legacy=tmp_path/'legacy-continuous.pt';torch.save(payload,legacy)
-    policy,loaded=load_checkpoint(legacy)
-    assert loaded['resolved_config'].reward=='rank'
-    for key,value in policy.state_dict().items():torch.testing.assert_close(value,payload['policy'][key],rtol=0,atol=0)
-    payload['config']['unknown_future_option']=1;torch.save(payload,legacy)
-    with pytest.raises(ValueError,match='Unknown continuous checkpoint config'):load_checkpoint(legacy)
+def test_checkpoint_rejects_unknown_and_active_retired_options(tmp_path):
+    config = Config(n=3,hidden=4,layers=1,embedding_dim=2,budget=3,batch_size=2,
+                    ppo_epochs=2,device='cpu',out=str(tmp_path/'run'))
+    train(config)
+    payload = torch.load(tmp_path/'run/checkpoint.pt',weights_only=False)
+    path = tmp_path/'unsupported.pt'
+    for extra,message in (
+        ({'unknown_future_option':1},'Unknown continuous checkpoint config'),
+        ({'cross_training':'posterior','fresh_latent':'posterior'},'historical OLCO revision'),
+        ({'latent_conditioning':'bilinear'},'historical OLCO revision'),
+    ):
+        torch.save({**payload,'config':{**payload['config'],**extra}},path)
+        with pytest.raises(ValueError,match=message):
+            load_checkpoint(path)
 
 
-def test_plotting_cli_and_sweep(tmp_path):
-    for mode in ['none','prior']:
-        train(Config(n=4,cross_training=mode,hidden=5,layers=1,embedding_dim=2,budget=7,batch_size=3,ppo_epochs=2,device='cpu',out=str(tmp_path/mode)))
-    root=Path(__file__).resolve().parents[1]
-    result=subprocess.run([sys.executable,str(root/'plot.py'),str(tmp_path),'--out',str(tmp_path/'figures'),'--bootstrap-samples','20'],capture_output=True,text=True)
+def test_plotting_cli(tmp_path):
+    for selection in ('top','diverse'):
+        train(Config(n=4,hidden=5,layers=1,embedding_dim=2,budget=7,batch_size=3,
+                     ppo_epochs=2,device='cpu',replay_selection=selection,out=str(tmp_path/selection)))
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run([sys.executable,str(root/'plot.py'),str(tmp_path),'--out',str(tmp_path/'figures'),
+                             '--bootstrap-samples','20'],capture_output=True,text=True)
     assert result.returncode==0,result.stdout+result.stderr
     assert len(list((tmp_path/'figures').glob('*.pdf')))>=2
-    result=subprocess.run([sys.executable,str(root/'scripts/sweep_continuous.py'),'--dry-run','--instances','1','--seeds','0','--n','64'],capture_output=True,text=True)
-    assert result.returncode==0,result.stdout+result.stderr
-    assert '--instance-source' not in result.stdout

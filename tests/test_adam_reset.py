@@ -2,14 +2,14 @@
 import pytest
 import torch
 from main_olco import Config,parser
-from legacy.latent.strategy import ContinuousOLCO
+from conditional_transfer.strategy import ConditionalOLCO
 from environment.runner import train
 from utils.checkpoints import load_checkpoint
 
 
 def test_adam_population_lifecycle(monkeypatch):
     config=Config(n=4,hidden=5,layers=1,embedding_dim=2,ppo_epochs=3,device='cpu')
-    strategy=ContinuousOLCO(config,2,'cpu');policy=strategy.policy
+    strategy=ConditionalOLCO(config,2,'cpu');policy=strategy.policy
     params=tuple(policy.parameters());original=torch.optim.Adam.step
     expected=[];first_steps=[];count=[0]
     def observe(adam,*args,**kwargs):
