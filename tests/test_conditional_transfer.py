@@ -57,8 +57,13 @@ def test_conditional_transfer_defaults_and_explicit_no_latent(monkeypatch):
     assert (cfg.replay_temperature,cfg.transfer_teacher_normalization)==(1.,'elite-zscore')
     assert (cfg.batch_size,cfg.budget,cfg.ppo_epochs,cfg.lr,cfg.resolved_reward)==(10,10_000,50,.001,'rank')
     assert (cfg.ppo_kl_coef,cfg.ppo_clip,cfg.ppo_entropy_coef,cfg.grad_clip)==(1.,.2,0.,10.)
+    assert (cfg.transfer_loss,cfg.transfer_samples,cfg.ppo_uniform_mix)==('nll',2,.005)
     explicit = Config(**vars(parser().parse_args(arguments+['--latent-dim','0']))).validate()
     assert explicit.latent_dim==0 and explicit.resolved_cross_training=='none'
+    relative = Config(**vars(parser().parse_args(arguments+['--transfer-loss','relative']))).validate()
+    assert relative.ppo_uniform_mix==.02
+    override = Config(**vars(parser().parse_args(arguments+['--ppo-uniform-mix','0.01']))).validate()
+    assert override.ppo_uniform_mix==.01
     assert Config().latent_dim==16
     with pytest.raises(ValueError,match='same-generation'):
         config(latent_dim=0,fresh_latent='posterior')

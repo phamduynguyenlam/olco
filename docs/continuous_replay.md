@@ -83,6 +83,7 @@ past elites whose fitness is strictly greater than the anchor's fitness plus
 using population standard deviation with a floor of `1e-8`, then takes a
 softmax over the eligible elites with `--replay-temperature 1` by default.
 Each teacher uses its anchor's 16-dimensional generation latent by default.
+The NLL variant defaults to `--ppo-uniform-mix 0.005`.
 Use `--latent-dim 0` for unconditional transfer. Conditional transfer
 holds the teacher panel, reference policy, and context fixed across epochs.
 See [the relative regression objective](relative_transfer.md).

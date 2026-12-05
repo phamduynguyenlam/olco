@@ -67,7 +67,7 @@ class Config:
     ppo_kl_coef: float = 1.0
     ppo_clip: float = .2
     ppo_entropy_coef: float = 0.
-    ppo_uniform_mix: float = .02
+    ppo_uniform_mix: float | None = None
     posterior_refresh_every: int = 5
     posterior_mh_steps: int = 4
     posterior_pcn_beta: float = .3
@@ -130,6 +130,8 @@ class Config:
             self.replay_coef = 1. if conditional else .1
         if self.transfer_weight is None:
             self.transfer_weight = 'fixed' if conditional else 'grad'
+        if self.ppo_uniform_mix is None:
+            self.ppo_uniform_mix = .005 if conditional and self.transfer_loss=='nll' else .02
         diffusion = self.policy_arch=='masked-diffusion'
         if self.hidden is None:
             self.hidden = 128 if diffusion else 64
@@ -460,7 +462,7 @@ HELP = {'latent_dim': 'Gaussian latent dimension (16 by default; use 0 for uncon
  'utility_scale': 'Fixed scale for raw-fitness posterior PPO advantages',
  'ppo_clip': 'Per-position PPO ratio clip radius for posterior objectives',
  'ppo_entropy_coef': 'Categorical entropy bonus coefficient for posterior PPO',
- 'ppo_uniform_mix': 'Uniform probability mass mixed into every conditional in posterior PPO',
+ 'ppo_uniform_mix': 'Uniform probability mass in posterior PPO (0.005 for conditional-transfer NLL, 0.02 otherwise)',
  'posterior_refresh_every': 'Adam epochs between posterior MH refreshes',
  'posterior_mh_steps': 'MH steps per refresh for each evaluated endpoint',
  'posterior_pcn_beta': 'pCN proposal noise coefficient for continuous latent MH',
@@ -552,7 +554,7 @@ def parser(options=None, description=__doc__):
         value = getattr(config, field.name)
         kwargs = {"default": value, "help": HELP[field.name]}
         if field.name in ('instance','instance_source','hidden','layers','latent_dim',
-                          'replay_temperature','replay_coef','transfer_weight'):
+                          'replay_temperature','replay_coef','transfer_weight','ppo_uniform_mix'):
             kwargs["default"] = None
         if isinstance(value, bool):
             kwargs["action"] = "store_true"
