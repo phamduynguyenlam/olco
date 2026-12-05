@@ -8,6 +8,6 @@ ARCHITECTURE=ARCHITECTURES['continuous-ar']
 def train(config):
     config.validate()
     if config.policy_arch=='masked-diffusion':
-        from .diffusion_runner import train_diffusion
+        from legacy.diffusion.runner import train_diffusion
         return train_diffusion(config)
     return train_continuous(config)

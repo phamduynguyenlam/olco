@@ -70,13 +70,15 @@ def load_checkpoint(path,device='cpu'):
     # Only known retired fields are ignored, only after verifying the architecture.
     # Original continuous training always used rank, even if config said raw.
     objective = saved.get('objective','rl-eda')
+    if saved.get('replay_variant')=='conditional-transfer' and saved.get('cross_training')=='posterior':
+        if 'transfer_loss' in saved or saved.get('fresh_latent','auto')!='generation':
+            raise ValueError('Historical cross-latent conditional-transfer checkpoint requires its original OLCO revision')
+        saved['cross_training'] = 'none'
     if objective=='diffusion-path-ratio':
         raise ValueError('diffusion-path-ratio checkpoints require a historical OLCO revision')
     if objective=='diffusion-weighted-elbo' and 'surrogate_clipping' not in saved:
         saved.pop('kl_reference',None)
     objective_id = payload.get('objective_id')
-    if objective_id is not None and objective_id!=OBJECTIVE_IDS.get(objective):
-        raise ValueError('Checkpoint objective_id does not match its training objective')
     if architecture==ARCHITECTURE and objective=='rl-eda' and objective_id is None and saved.get('reward') in (None,'raw'):
         saved['reward']='rank'
     unknown=set(saved)-set(Config.__dataclass_fields__)
@@ -84,6 +86,17 @@ def load_checkpoint(path,device='cpu'):
         label = {'ar':'AR','continuous-ar':'continuous','masked-diffusion':'diffusion'}[saved['policy_arch']]
         raise ValueError(f'Unknown {label} checkpoint config fields: {sorted(unknown)}')
     config=Config(**saved).validate()
+    historical_transfer = (config.replay_variant=='conditional-transfer' and 'transfer_loss' not in saved
+                           and objective_id==OBJECTIVE_IDS.get(objective))
+    if objective_id is not None and objective_id!=config.trainer_objective_id and not historical_transfer:
+        raise ValueError('Checkpoint objective_id does not match its training objective')
+    if config.replay_variant=='conditional-transfer' and config.transfer_loss=='relative':
+        from conditional_transfer.scale import RecentFitnessScale
+        scale = RecentFitnessScale(config)
+        if 'recent_fitness_scale' not in payload:
+            raise ValueError('Relative checkpoint is missing recent fitness scale state')
+        scale.load_state_dict(payload['recent_fitness_scale'])
+        payload['restored_fitness_scale'] = scale
     if config.uses_replay and config.replay_coef>0:
         replay = payload.get('replay_buffer')
         if not isinstance(replay,dict) or 'posterior_population' not in payload:

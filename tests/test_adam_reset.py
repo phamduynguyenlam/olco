@@ -2,7 +2,7 @@
 import pytest
 import torch
 from main_olco import Config,parser
-from eda_strategies.ContinuousOLCO import ContinuousOLCO
+from legacy.latent.strategy import ContinuousOLCO
 from environment.runner import train
 from utils.checkpoints import load_checkpoint
 

@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from main_olco import Config
-from utils.posterior_ppo import PosteriorChain,categorical_ppo,leave_one_out_advantage,propose_reveals
+from legacy.posterior_ppo import PosteriorChain,categorical_ppo,leave_one_out_advantage,propose_reveals
 from utils.olco_utils import make_policy
 
 
@@ -167,10 +167,10 @@ def test_diffusion_replay_uses_past_elites_and_preserves_fe(tmp_path,monkeypatch
 
 def test_diffusion_preference_refreshes_from_fresh_chain_and_round_trips(tmp_path,monkeypatch):
     import csv
-    from eda_strategies.DiffusionOLCO import DiffusionOLCO
+    from legacy.diffusion.strategy import DiffusionOLCO
     from environment.runner import train
     from utils.checkpoints import load_checkpoint
-    from utils.replay_weighted_likelihood import PreferenceReplay
+    from legacy.replay import PreferenceReplay
 
     cfg = Config(policy_arch='masked-diffusion',objective='diffusion-posterior-ppo-replay',
         replay_variant='preference-transfer',n=4,hidden=8,layers=1,diffusion_steps=3,

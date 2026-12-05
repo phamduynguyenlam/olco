@@ -4,7 +4,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 from .masked_network import MaskedConditionalNetwork
-from .posterior_ppo import mix_categorical_logits
+from .categorical import mix_categorical_logits
 
 
 class ContinuousARPolicy(nn.Module):
@@ -15,7 +15,7 @@ class ContinuousARPolicy(nn.Module):
     def __init__(self, dimension, latent_dim=16, hidden=64, layers=2,
                  embedding_dim=16, likelihood_chunk_size=128, probability_floor=0., uniform_mix=0.,
                  *, latent_conditioning='linear', latent_interaction_rank=4, conditioning_seed=0,
-                 action_sizes=None):
+                 action_sizes=None, isolated_latent_init=False):
         super().__init__()
         self.dimension, self.latent_dim = dimension, latent_dim
         self.action_sizes = tuple(action_sizes) if action_sizes is not None else None
@@ -41,7 +41,8 @@ class ContinuousARPolicy(nn.Module):
             self.register_buffer('valid_actions',mask,persistent=False)
         weight_shape = ((dimension,latent_dim) if self.action_sizes is None
                         else (dimension,self.alphabet_size,latent_dim))
-        self.latent_weight = (nn.Parameter(torch.empty(weight_shape).normal_(std=.01))
+        latent_rng = torch.Generator().manual_seed(conditioning_seed+1000000007) if isolated_latent_init else None
+        self.latent_weight = (nn.Parameter(torch.empty(weight_shape).normal_(std=.01,generator=latent_rng))
                               if latent_dim else None)
         self.latent_conditioning = latent_conditioning
         self.latent_interaction_rank = latent_interaction_rank

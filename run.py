@@ -1,5 +1,5 @@
-"""Compatibility import; implementation lives in main_olco."""
-from main_olco import *  # noqa: F401,F403
+"""Main same-generation conditional-transfer entry point."""
+from conditional_transfer.cli import main
 
 
 if __name__ == "__main__":

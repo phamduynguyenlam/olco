@@ -71,3 +71,21 @@ def conditional_transfer_loss(joint_log_probs, *, dimension, weights=None):
     if weights is None:
         return -joint_log_probs.mean()/dimension
     return -(weights.detach().to(joint_log_probs)*joint_log_probs).sum(-1).mean()/dimension
+
+
+def relative_transfer_loss(live_plus, live_anchor, old_plus, old_anchor, target, *, weights=None):
+    """Regress changes in joint log-likelihood preference against fitness gaps."""
+    score = (live_plus-old_plus.detach())-(live_anchor-old_anchor.detach())[:,None]
+    target = target.detach().to(score)
+    if not score.numel():
+        zero = score.sum()
+        return zero,{'score':zero.detach(),'target':zero.detach(),'mse':zero.detach()}
+    residual = score-target
+    if weights is not None:
+        mass = weights.detach().to(score)
+        residual = residual.masked_fill(mass==0,0.)
+        mean = lambda values: (mass*values.masked_fill(mass==0,0.)).sum(-1).mean()
+    else:
+        mean = torch.mean
+    loss = mean(residual.square())
+    return loss,{'score':mean(score.detach()),'target':mean(target),'mse':loss.detach()}

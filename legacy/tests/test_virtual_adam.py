@@ -3,7 +3,7 @@ import random
 import numpy as np
 import pytest
 import torch
-from utils.virtual_adam import VirtualAdam
+from legacy.latent.virtual_adam import VirtualAdam
 
 
 def assert_tree_equal(a,b):

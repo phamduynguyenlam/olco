@@ -5,14 +5,7 @@ from environment import make_benchmark
 from benchmark_functions.bot import BOT_METRICS, OptimumCoverage
 from eda_strategies.FactoryStrategyEA import FactoryStrategyEA
 from utils.olco_utils import policy_metadata
-from utils.continuous_lookahead import LOOKAHEAD_FIELDS
-from utils.soft_coupling import SOFT_FIELDS
-from utils.latent_specialization import MI_FIELDS
-from utils.estimators import JOINT_RATIO_FIELDS
-from utils.rewards import HISTORICAL_UTILITY_FIELDS
-from utils.posterior_ppo import POSTERIOR_PPO_FIELDS
-from utils.replay_weighted_likelihood import REPLAY_FIELDS
-from utils.conditional_transfer import TRANSFER_FIELDS
+from conditional_transfer.teacher import TRANSFER_FIELDS
 from utils.run_naming import run_start_time
 from utils.benchmark_protocol import REPORT_FES
 from utils.console_logging import config_log_values,train_log_values,done_log_values
@@ -24,6 +17,18 @@ METRICS=['policy_arch','step','best','mean_reward','policy_loss','kl','kl_penalt
          'grad_norm','generator_updates','population_unique_fraction','elapsed']
 
 def train_continuous(config):
+    if config.replay_variant=='conditional-transfer':
+        from conditional_transfer.strategy import REPLAY_METRICS
+        return run_populations(config,(*REPLAY_METRICS,*TRANSFER_FIELDS,
+            'posterior_mh_acceptance','posterior_refreshes','posterior_proposals','ppo_clip_fraction',
+            'ppo_entropy','ppo_actor_loss','advantage_mean','advantage_std','ratio_mean','ratio_max'))
+    from legacy.latent.continuous_lookahead import LOOKAHEAD_FIELDS
+    from utils.soft_coupling import SOFT_FIELDS
+    from legacy.latent.latent_specialization import MI_FIELDS
+    from legacy.latent.estimators import JOINT_RATIO_FIELDS
+    from utils.rewards import HISTORICAL_UTILITY_FIELDS
+    from legacy.posterior_ppo import POSTERIOR_PPO_FIELDS
+    from legacy.replay import REPLAY_FIELDS
     fields = []
     if config.objective=='prior-ppo':
         from eda_strategies.PriorPPO import PRIOR_PPO_FIELDS
@@ -32,8 +37,6 @@ def train_continuous(config):
         fields.extend((*POSTERIOR_PPO_FIELDS,'posterior_latent_l2','latent_context_sensitivity','ratio_mean','ratio_max'))
     if config.uses_replay:
         fields.extend(REPLAY_FIELDS)
-        if config.replay_variant=='conditional-transfer':
-            fields.extend(TRANSFER_FIELDS)
     if config.objective=='joint-ratio':
         fields.extend(JOINT_RATIO_FIELDS)
         if config.resolved_reward=='raw':

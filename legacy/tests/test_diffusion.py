@@ -6,9 +6,9 @@ import pytest
 import torch
 
 from main_olco import Config
-from utils.diffusion_estimators import diffusion_target_weights,weighted_path_loss
-from utils.diffusion_policy import MaskedDiffusionPolicy
-from utils.replay_weighted_likelihood import PreferenceReplay
+from legacy.diffusion.estimators import diffusion_target_weights,weighted_path_loss
+from legacy.diffusion.policy import MaskedDiffusionPolicy
+from legacy.replay import PreferenceReplay
 
 
 def small_policy(alphabet=2):

@@ -1,69 +1,25 @@
-# OLCO: continuous latent autoregressive optimization
+# OLCO: same-generation conditional transfer
 
-Online black-box binary combinatorial optimization with one masked MLP per variable,
-fixed variable order and one Gaussian latent vector per solution. `python run.py`
-now defaults to `continuous-ar` and the full-batch `rl-eda` bit-ratio surrogate.
-Every run starts with fresh model weights and optimizers. Objective gradients
-are never used.
-
-## Quick start
+`python run.py` runs black-box optimization with one masked MLP per variable
+and a conditional teacher from previously evaluated elites. It supports
+binary and mixed-categorical benchmarks. Training uses the same latent that
+generated each fresh anchor. The default latent dimension is zero.
 
 ```powershell
-python -m pip install -e ".[dev,ot]"
-python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --cross-training prior --latent-pairing hungarian --latent-pairing-cost alignment --kl-reference training --probability-floor 0 --ppo-epochs 50 --device cuda:0 --log-every 1 --seed 0
+python -m pip install -e ".[dev]"
+python run.py --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --latent-dim 16 --hidden 20 --transfer-weight fixed --transfer-loss relative --replay-coef 0.01 --ppo-uniform-mix 0.005 --device cuda:0 --seed 0
 ```
 
-The benchmark defaults use **50 real Adam steps per population**. Adam moments
-reset once per population. The default RL-EDA loss has
-unclipped per-bit ratios with the old generation denominator and configurable
-generation/training KL reference. Effective reward weights are RL-EDA signed
-ranks. Latent dimension defaults to 16.
+Conditional transfer defaults to teacher NLL. Relative transfer instead
+fits the change in joint log-likelihood preference to the fitness gap,
+scaled by recent fitness dispersion. Set `--transfer-loss relative` to
+select it. Both modes use the same archive, teacher panel, and Adam loop.
+See [the formulation and migration guide](docs/relative_transfer.md).
 
-## Experiments
-
-- `--cross-training none`: keep the generation latent for training.
-- `--cross-training prior`: Gaussian training bank, first B of M candidates.
-- `--cross-training low-pop-likelihood`: retain B candidates with smallest R.
-- `--latent-pairing random|hungarian|lookahead`: assignment after bank selection.
-- `--latent-pairing-cost logprob|alignment`: reverse-NLL or projected gradient alignment.
-- `--kl-reference generation|training`, `--probability-floor 0|0.001` are independent ablations.
-
-Lookahead evaluates full-policy virtual Adam steps with an in-sample SNIS
-best-of-two proxy; linear and nonlinear selectors share proposals and gates.
-It adds compute, not objective FE, and has no guarantee of better true fitness.
-See [the complete continuous pilot guide](docs/continuous_pilot.md),
-[usage](docs/usage.md) and [CLI](docs/cli.md).
-
-## Layout
-
-- `main_olco.py`, `run.py`: continuous-only configuration and entry point.
-- `eda_strategies/ContinuousOLCO.py`: generation, training banks and real updates.
-- `utils/masked_network.py`, `utils/continuous_policy.py`: per-variable causal MLPs and latent conditioner.
-- `utils/estimators.py`: unchanged continuous RL-EDA surrogate.
-- `utils/continuous_pairing.py`, `continuous_alignment.py`, `continuous_lookahead.py`, `virtual_adam.py`: matchers.
-- `environment/continuous_runner.py`: evaluation budgets, logging and checkpoints.
-- `scripts/sweep_continuous.py`: paired sweeps; children timestamp themselves at start.
-- `plot.py`: continuous learning curves, with separate groups for incompatible settings.
-- `baseline/RL-EDA/`: upstream baseline and its pairing extensions, retained as controls.
-- `bellman_batch/`: separate Bellman experiments, retained.
-
-Run directories use `utils/run_naming.py`, including source/instance/seed and
-Asia/Saigon timestamps with microseconds. CSV records every population;
-metrics.txt mirrors terminal CONFIG/TRAIN/DONE at the configured log interval.
-
-## Checkpoints and removed DAG code
-
-The main OLCO DAG-latent implementations were removed on 2026-11-20. Shared-v1,
-pervar-legacy, pervar-dag, posterior structural relabeling and structural diagnostic
-CLI modes are no longer executable in this checkout. DAG checkpoints are
-rejected clearly; use their historical Git revision to reconstruct them.
-
-Continuous checkpoints use `continuous-ar-v1` with a separate MLP for each
-variable. Historical shared-MLP checkpoints require their original Git revision.
-
-Historical descriptions are preserved in [the archived README](docs/history/README_dag_legacy.md),
-[PV-DAG report](docs/pvdag_v2_report.md), [refactor report](docs/refactor_report.md)
-and [posterior description](docs/posterior_relabeling.md).
+Cross-latent, posterior and pairing experiments use
+`python -m legacy.latent.run`. Masked diffusion uses
+`python -m legacy.diffusion.run`. The shared backbone and benchmark loaders
+are under `utils/` and `environment/`.
 
 ## RL-EDA baseline
 

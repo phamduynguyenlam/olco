@@ -6,7 +6,7 @@ import pytest
 import torch
 from main_olco import Config
 from utils.continuous_policy import ContinuousARPolicy
-from utils.estimators import ContinuousRLEDAEstimator
+from legacy.latent.estimators import ContinuousRLEDAEstimator
 from utils.soft_coupling import sinkhorn,normalize_plan
 from scripts.rl_eda_pairing import PopulationPairing,SoftContexts,soft_loss
 
@@ -163,7 +163,7 @@ def test_soft_validation_and_continuous_singleton():
     for kwargs in [{'ot_eps':0},{'ot_eps':float('nan')},{'ot_max_iters':0},{'soft_coupling_chunk_size':0},
                    {'permutation_mode':'independent'}]:
         with pytest.raises(ValueError):Config(cross_training='prior',latent_pairing='sinkhorn-soft',**kwargs).validate()
-    from eda_strategies.ContinuousOLCO import ContinuousOLCO
+    from legacy.latent.strategy import ContinuousOLCO
     cfg=Config(n=3,hidden=4,layers=1,embedding_dim=2,cross_training='prior',latent_pairing='sinkhorn-soft',
                latent_candidates=4,batch_size=2,ppo_epochs=3,latent_refresh_every=2,kl_reference='training')
     s=ContinuousOLCO(cfg,2,'cpu')
@@ -177,7 +177,7 @@ def test_soft_validation_and_continuous_singleton():
 
 
 def test_soft_snapshot_reference_and_coupling_cache_refresh_and_backward_chunks():
-    from eda_strategies.ContinuousOLCO import ContinuousOLCO
+    from legacy.latent.strategy import ContinuousOLCO
     torch.manual_seed(31)
     c=Config(n=3,hidden=4,layers=1,embedding_dim=2,batch_size=3,latent_candidates=6,
              cross_training='prior',latent_pairing='sinkhorn-soft',kl_reference='training',

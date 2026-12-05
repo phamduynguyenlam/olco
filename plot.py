@@ -93,6 +93,11 @@ def method(config):
         if variant=='conditional-transfer':
             label += (f"/weight={config['transfer_weight']}/target={config['transfer_grad_ratio']:g}"
                       f"/delta={config['transfer_delta']:g}/samples={config['transfer_samples']}")
+            if config.get('transfer_loss')=='relative':
+                scale = config['transfer_scale'] if config['transfer_scale_mode']=='fixed' else config['transfer_scale_window']
+                label += f"/relative/eta={config['transfer_eta']:g}/{config['transfer_scale_mode']}={scale:g}"
+            else:
+                label += '/nll'
         return label+local
     if config.get('objective') in POSTERIOR_OBJECTIVES:
         return f"{config['objective']}/mh={config['posterior_mh_steps']}/refresh={config['posterior_refresh_every']}{local}"

@@ -1,2 +1,2 @@
-"""Compatibility import; implementation lives in utils.estimators."""
-from utils.estimators import *  # noqa: F401,F403
+"""Compatibility import; implementation lives in legacy.latent.estimators."""
+from legacy.latent.estimators import *  # noqa: F401,F403

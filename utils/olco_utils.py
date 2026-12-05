@@ -1,7 +1,6 @@
 """Continuous AR factory and versioned metadata."""
 from .continuous_policy import ContinuousARPolicy
 from main_olco import OBJECTIVE_IDS
-from .replay_weighted_likelihood import REPLAY_OT_TOL,REPLAY_SETTINGS
 
 ARCHITECTURES = {'continuous-ar':'continuous-ar-v1','masked-diffusion':'masked-diffusion-v1',
                  'ar':'unconditional-ar-v1'}
@@ -10,7 +9,7 @@ ARCHITECTURES = {'continuous-ar':'continuous-ar-v1','masked-diffusion':'masked-d
 def make_policy(config,alphabet_size,device='cpu'):
     uniform_mix = config.ppo_uniform_mix if config.uses_categorical_ppo else 0.
     if config.policy_arch=='masked-diffusion':
-        from .diffusion_policy import MaskedDiffusionPolicy
+        from legacy.diffusion.policy import MaskedDiffusionPolicy
         return MaskedDiffusionPolicy(config.n,alphabet_size,config.diffusion_steps,config.hidden,
             config.layers,config.attention_heads,config.ffn_dim,uniform_mix=uniform_mix,
             likelihood_chunk_size=config.likelihood_chunk_size).to(device)
@@ -28,7 +27,8 @@ def make_policy(config,alphabet_size,device='cpu'):
     policy = ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
         config.embedding_dim,config.likelihood_chunk_size,config.probability_floor,uniform_mix=uniform_mix,
         latent_conditioning=config.latent_conditioning,latent_interaction_rank=config.latent_interaction_rank,
-        conditioning_seed=config.seed,action_sizes=action_sizes).to(device)
+        conditioning_seed=config.seed,action_sizes=action_sizes,
+        isolated_latent_init=config.replay_variant=='conditional-transfer').to(device)
     if config.latent_off:
         for parameter in policy.latent_parameters():
             parameter.detach().zero_()
@@ -39,16 +39,20 @@ def make_policy(config,alphabet_size,device='cpu'):
 def replay_metadata(config):
     variant = config.replay_variant
     if variant=='conditional-transfer':
+        relative = config.transfer_loss=='relative'
         return {
             'replay_variant':variant,
             'replay_assignment':('teacher endpoints use the training latent of their fresh anchor'
                                  if config.latent_dim else 'teacher endpoints scored unconditionally'),
             'teacher_prior':'empirical-softmax-elite-view',
             'teacher_condition':'strict-fitness-improvement',
-            'transfer_projection':'forward-kl',
-            'transfer_loss':'per-variable-weighted-nll',
+            'transfer_projection':'relative-regression' if relative else 'forward-kl',
+            'transfer_loss_id':'conditional-transfer-relative-v1' if relative else 'conditional-transfer-nll-v1',
+            'transfer_loss':config.transfer_loss,
+            'context_mode':'same-generation','effective_latent_dim':config.latent_dim,
             'replay_coef_role':'upper-bound' if config.transfer_weight=='grad' else 'fixed-coefficient',
         }
+    from legacy.replay import REPLAY_OT_TOL,REPLAY_SETTINGS
     assignment = {
         'baseline':'frozen behavior posterior on a Gaussian bank',
         'latent-off':'zero latent for all contexts',
@@ -88,7 +92,7 @@ def policy_metadata(policy,config):
                      if config.prior_enabled else '')
         return {
             'architecture_id':ARCHITECTURES['ar'], 'policy_arch':'ar',
-            'objective_id':OBJECTIVE_IDS[config.objective], 'optimizer':'adam',
+            'objective_id':config.trainer_objective_id, 'optimizer':'adam',
             'order':'fixed-natural', 'effective_cross_training':'none',
             'input_encoding':policy.input_encoding, 'combiner_type':policy.combiner_type,
             'probability_convention':'softmax plus uniform mixture',
@@ -122,7 +126,7 @@ def policy_metadata(policy,config):
         counts = policy.parameter_counts()
         return {
             'architecture_id':ARCHITECTURES[policy.policy_arch], 'policy_arch':policy.policy_arch,
-            'objective_id':OBJECTIVE_IDS[config.objective], 'optimizer':'adam',
+            'objective_id':config.trainer_objective_id, 'optimizer':'adam',
             'parameter_counts':counts, 'parameter_count':counts['total'],
             'latent_dim':None if diffusion else config.latent_dim,
             'alphabet_size':policy.alphabet_size, 'effective_reward':config.resolved_reward,

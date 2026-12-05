@@ -1,5 +1,11 @@
 # OLCO CLI
 
+`python run.py --help` lists the same-generation conditional-transfer options.
+Use [the relative transfer guide](relative_transfer.md) for the main
+configuration. The broader options below describe historical algorithms
+available through `python -m legacy.latent.run` and
+`python -m legacy.diffusion.run`.
+
 `python run.py --help` is the current full option list. The main entry point
 supports continuous-ar, unconditional AR, and masked diffusion. The main policy's
 Adam resets once per population.

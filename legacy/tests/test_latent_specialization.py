@@ -8,10 +8,10 @@ import pytest
 import torch
 from main_olco import Config
 from utils.continuous_policy import ContinuousARPolicy
-from utils.estimators import ContinuousRLEDAEstimator
-from utils.latent_specialization import specialization_bonus
+from legacy.latent.estimators import ContinuousRLEDAEstimator
+from legacy.latent.latent_specialization import specialization_bonus
 from utils.rewards import RewardProcessor
-from eda_strategies.ContinuousOLCO import ContinuousOLCO
+from legacy.latent.strategy import ContinuousOLCO
 
 
 def table_behavior(ell):
@@ -97,7 +97,7 @@ def test_rank_then_bonus_cached_once_and_unchanged_across_epochs(monkeypatch):
         assert behavior is frozen and x is X and u is U
         calls.append(1)
         return specialization_bonus(behavior,x,u)
-    module=importlib.import_module('eda_strategies.ContinuousOLCO')
+    module=importlib.import_module('legacy.latent.strategy')
     monkeypatch.setattr(module,'specialization_bonus',bonus_spy)
     estimate=s.estimator.estimate
     def capture(policy,x,u,weights,actions,ref,config):
@@ -124,7 +124,7 @@ def test_zero_coefficient_matches_original_rank_only_updates_without_bonus_work(
         opt.zero_grad(set_to_none=True);result.loss.backward()
         torch.nn.utils.clip_grad_norm_(original.parameters(),c.grad_clip,error_if_nonfinite=True)
         opt.step()
-    module=importlib.import_module('eda_strategies.ContinuousOLCO')
+    module=importlib.import_module('legacy.latent.strategy')
     def forbidden(*args):raise AssertionError('MI disabled must not score a bank')
     monkeypatch.setattr(module,'specialization_bonus',forbidden)
     result=s.updateDistribution(X,rewards)

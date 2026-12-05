@@ -3,7 +3,7 @@ from time import perf_counter
 
 import torch
 
-from utils.estimators import clip_joint_grad_norm
+from legacy.latent.estimators import clip_joint_grad_norm
 from utils.loss import empirical_prior_loss, per_bit_surrogate_loss, prior_distillation_loss
 from utils.olco_utils import make_policy
 from utils.online_prior import OnlinePrior

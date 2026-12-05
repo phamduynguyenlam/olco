@@ -5,7 +5,7 @@ import pytest
 import torch
 from main_olco import Config
 from utils.continuous_policy import ContinuousARPolicy
-from eda_strategies.ContinuousOLCO import ContinuousOLCO
+from legacy.latent.strategy import ContinuousOLCO
 
 
 @pytest.mark.parametrize('floor',[0.,.001])

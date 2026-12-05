@@ -20,8 +20,8 @@ nasbench101 = ["protobuf>=4.25"]
 py-modules = ["main_olco", "run", "trainer", "policy", "estimators", "rewards", "plot"]
 
 [tool.setuptools.packages.find]
-include = ["eda_strategies*", "environment*", "utils*", "benchmarks*", "benchmark_functions*", "bellman_batch*"]
+include = ["eda_strategies*", "environment*", "utils*", "benchmarks*", "benchmark_functions*", "bellman_batch*", "conditional_transfer*", "legacy*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "legacy/tests"]
 pythonpath = ["."]

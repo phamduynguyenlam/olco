@@ -4,14 +4,14 @@ from time import perf_counter
 
 import torch
 
-from .Abstract_EDA import Abstract_EDA
-from utils.diffusion_estimators import diffusion_target_weights,weighted_path_loss
-from utils.estimators import clip_joint_grad_norm
+from eda_strategies.Abstract_EDA import Abstract_EDA
+from legacy.diffusion.estimators import diffusion_target_weights,weighted_path_loss
+from legacy.latent.estimators import clip_joint_grad_norm
 from utils.rewards import RewardProcessor
 from utils.olco_utils import make_policy
-from utils.posterior_ppo import PosteriorChain,propose_reveals,train_posterior_ppo
+from legacy.posterior_ppo import PosteriorChain,propose_reveals,train_posterior_ppo
 from utils.elite_replay import EliteReplayBuffer
-from utils.replay_weighted_likelihood import PREFERENCE_REPLAY_FIELDS,REPLAY_FIELDS,PreferenceReplay,ReplayContext
+from legacy.replay import PREFERENCE_REPLAY_FIELDS,REPLAY_FIELDS,PreferenceReplay,ReplayContext
 
 
 class DiffusionOLCO(Abstract_EDA):

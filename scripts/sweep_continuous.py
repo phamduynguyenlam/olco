@@ -34,7 +34,7 @@ def main():
     if base.out and len(children)>1:
         cli.error('Omit --out for multi-run sweeps: children use automatic names at their actual start time')
     for child in children:
-        command=[sys.executable,str(Path(__file__).resolve().parents[1]/'run.py')]
+        command=[sys.executable,'-m','legacy.diffusion.run' if child.policy_arch=='masked-diffusion' else 'legacy.latent.run']
         for key,value in child.to_dict().items():
             if value is None or value is False:continue
             command.append('--'+key.replace('_','-'))

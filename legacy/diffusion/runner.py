@@ -1,8 +1,8 @@
 """Select diffusion diagnostics for the shared budgeted population loop."""
-from .continuous_runner import run_populations
-from utils.diffusion_estimators import DIFFUSION_FIELDS
-from utils.posterior_ppo import POSTERIOR_PPO_FIELDS
-from utils.replay_weighted_likelihood import PREFERENCE_REPLAY_FIELDS,REPLAY_FIELDS
+from environment.continuous_runner import run_populations
+from legacy.diffusion.estimators import DIFFUSION_FIELDS
+from legacy.posterior_ppo import POSTERIOR_PPO_FIELDS
+from legacy.replay import PREFERENCE_REPLAY_FIELDS,REPLAY_FIELDS
 
 
 def train_diffusion(config):

@@ -5,13 +5,13 @@ import math
 import pytest
 import torch
 
-from eda_strategies.ContinuousOLCO import ContinuousOLCO
+from conditional_transfer.strategy import ConditionalOLCO
 from environment.runner import train
 from main_olco import Config, parser
 from utils.checkpoints import load_checkpoint
-from utils.conditional_transfer import ConditionalTransferContext, calibrate_transfer
+from conditional_transfer.teacher import ConditionalTransferContext, calibrate_transfer
 from utils.loss import conditional_transfer_loss, per_bit_surrogate_loss
-from utils.posterior_ppo import PosteriorChain
+from legacy.posterior_ppo import PosteriorChain
 from utils.run_naming import run_directory_name
 
 
@@ -53,9 +53,9 @@ def test_conditional_transfer_defaults_to_no_latent(monkeypatch):
     cfg = Config(**vars(parser().parse_args(arguments))).validate()
     assert cfg.latent_dim==0 and cfg.resolved_cross_training=='none'
     explicit = Config(**vars(parser().parse_args(arguments+['--latent-dim','16']))).validate()
-    assert explicit.latent_dim==16 and explicit.resolved_cross_training=='posterior'
+    assert explicit.latent_dim==16 and explicit.resolved_cross_training=='none'
     assert Config().latent_dim==16
-    with pytest.raises(ValueError,match='positive latent-dim'):
+    with pytest.raises(ValueError,match='same-generation'):
         config(latent_dim=0,fresh_latent='posterior')
 
     def unexpected(*args,**kwargs):
@@ -63,7 +63,7 @@ def test_conditional_transfer_defaults_to_no_latent(monkeypatch):
 
     monkeypatch.setattr(torch,'randn',unexpected)
     monkeypatch.setattr(PosteriorChain,'advance',unexpected)
-    strategy = ContinuousOLCO(config(latent_dim=0,batch_size=4,transfer_weight='fixed'),2,'cpu')
+    strategy = ConditionalOLCO(config(latent_dim=0,batch_size=4,transfer_weight='fixed'),2,'cpu')
     assert not strategy.policy.latent_parameters()
     strategy.updateDistribution(strategy.sample_solutions(),torch.ones(4))
     result = strategy.updateDistribution(strategy.sample_solutions(),torch.zeros(4))
@@ -72,16 +72,16 @@ def test_conditional_transfer_defaults_to_no_latent(monkeypatch):
 
 @pytest.mark.parametrize('samples', [0,2])
 def test_conditional_only_trains_with_eligible_teacher(monkeypatch,samples):
-    import utils.posterior_ppo
+    import conditional_transfer.trainer
 
     def unexpected(*args,**kwargs):
         pytest.fail('Conditional-only update computed fresh PPO or gradient calibration')
 
-    monkeypatch.setattr(utils.posterior_ppo,'per_bit_surrogate_loss',unexpected)
+    monkeypatch.setattr(conditional_transfer.trainer,'per_bit_surrogate_loss',unexpected)
     monkeypatch.setattr(ConditionalTransferContext,'balance',unexpected)
     cfg = config(fresh_ppo_coef=0.,transfer_weight='fixed',replay_coef=1.,
                  transfer_samples=samples,fresh_latent='generation',batch_size=4)
-    strategy = ContinuousOLCO(cfg,2,'cpu')
+    strategy = ConditionalOLCO(cfg,2,'cpu')
     first = strategy.updateDistribution(strategy.sample_solutions(),torch.full((4,),10.))
     assert first['generator_updates']==0 and first['transfer_balance_status']=='empty_archive'
     assert not strategy.optimizer.state
@@ -113,7 +113,7 @@ def test_weights_eligibility_ties_and_empty_teacher():
 @pytest.mark.parametrize('samples', [0,3])
 def test_exact_and_sampled_nll_gradients_with_anchor_latents(samples):
     cfg = config(transfer_samples=samples,transfer_delta=1.)
-    policy = ContinuousOLCO(cfg,2,'cpu').policy
+    policy = ConditionalOLCO(cfg,2,'cpu').policy
     teacher = prepare(cfg)
     latents = torch.arange(8.).reshape(4,2)/10
     teacher.refresh_context(latents)
@@ -189,7 +189,7 @@ def test_actor_tensor_excludes_kl_and_entropy_and_keeps_clipping():
 @pytest.mark.parametrize('mode', ['grad','fixed'])
 def test_refresh_uses_same_teacher_panel_and_only_initial_calibration(monkeypatch,mode):
     cfg = config(transfer_weight=mode,batch_size=4)
-    strategy = ContinuousOLCO(cfg,2,'cpu')
+    strategy = ConditionalOLCO(cfg,2,'cpu')
     strategy.replay_buffer.add(X,FITNESS+10,torch.zeros(4,2),0)
     fresh = strategy.sample_solutions()
     calls = []
@@ -200,8 +200,7 @@ def test_refresh_uses_same_teacher_panel_and_only_initial_calibration(monkeypatc
     original_loss = ConditionalTransferContext.loss
 
     def update_chain(self,steps):
-        self.context = self.context+1
-        return torch.tensor(0)
+        pytest.fail('Same-generation transfer entered MH')
 
     def record_refresh(self,latents):
         refreshes.append(latents.clone())
@@ -220,15 +219,15 @@ def test_refresh_uses_same_teacher_panel_and_only_initial_calibration(monkeypatc
     monkeypatch.setattr(ConditionalTransferContext,'balance',record_balance)
     monkeypatch.setattr(ConditionalTransferContext,'loss',record_loss)
     result = strategy.updateDistribution(fresh,FITNESS)
-    assert result['generator_updates']==3 and result['posterior_refreshes']==2
-    assert len(calls)==int(mode=='grad') and len(refreshes)==2
+    assert result['generator_updates']==3 and result['posterior_refreshes']==0
+    assert len(calls)==int(mode=='grad') and len(refreshes)==1
     if calls:
         torch.testing.assert_close(calls[0],refreshes[0])
-    assert len(score_calls)==5  # Three optimizer objectives and two final-context diagnostics.
+    assert len(score_calls)==3  # Only update calls; diagnostics use the frozen scores.
     for cols,_ in score_calls:
         assert torch.equal(cols,score_calls[0][0])
     for index,(_,latents) in enumerate(score_calls):
-        torch.testing.assert_close(latents,refreshes[0 if index<2 else 1])
+        torch.testing.assert_close(latents,refreshes[0])
     assert result['policy_loss']==pytest.approx(result['fresh_policy_loss']+result['transfer_loss_weighted'])
     assert result['replay_loss_weighted']==result['transfer_loss_weighted']
     if mode=='fixed':
@@ -238,7 +237,7 @@ def test_refresh_uses_same_teacher_panel_and_only_initial_calibration(monkeypatc
 
 def test_zero_replay_matches_rollout_updates_and_rng(monkeypatch):
     cfg = config(replay_coef=0,replay_batch_size=0,replay_latent_candidates=0)
-    base = replace(cfg,objective='continuous-posterior-ppo',replay_variant='baseline').validate()
+    base = replace(cfg,transfer_loss='relative').validate()
 
     def unexpected(*args,**kwargs):
         pytest.fail('Zero replay prepared a transfer controller')
@@ -247,7 +246,7 @@ def test_zero_replay_matches_rollout_updates_and_rng(monkeypatch):
 
     def execute(settings):
         torch.manual_seed(4)
-        strategy = ContinuousOLCO(settings,2,'cpu')
+        strategy = ConditionalOLCO(settings,2,'cpu')
         assert strategy.replay_buffer is None
         rollout = strategy.sample_solutions(4)
         result = strategy.updateDistribution(rollout,FITNESS)

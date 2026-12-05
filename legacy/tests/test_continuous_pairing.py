@@ -4,9 +4,9 @@ from dataclasses import replace
 import pytest
 import torch
 from main_olco import Config
-from utils.continuous_pairing import hungarian_assignment,pairing_diagnostics
+from legacy.latent.continuous_pairing import hungarian_assignment,pairing_diagnostics
 from utils.run_naming import run_directory_name,run_start_time
-from eda_strategies.ContinuousOLCO import ContinuousOLCO,select_latents
+from legacy.latent.strategy import ContinuousOLCO,select_latents
 
 
 def config(**kwargs):

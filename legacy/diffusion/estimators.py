@@ -3,7 +3,7 @@ import math
 
 import torch
 
-from .estimators import GradientResult
+from legacy.latent.estimators import GradientResult
 
 
 DIFFUSION_FIELDS = (

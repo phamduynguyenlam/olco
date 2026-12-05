@@ -3,23 +3,15 @@ import math
 
 import torch
 
-from .estimators import clip_joint_grad_norm
-from .loss import per_bit_surrogate_loss
-from .rewards import RewardProcessor
+from legacy.latent.estimators import clip_joint_grad_norm
+from utils.loss import per_bit_surrogate_loss
+from utils.rewards import RewardProcessor
 
 
 POSTERIOR_PPO_FIELDS = (
     'posterior_mh_acceptance','posterior_refreshes','posterior_proposals',
     'ppo_clip_fraction','ppo_entropy','ppo_actor_loss','advantage_mean','advantage_std',
 )
-
-
-def mix_categorical_logits(logits, epsilon):
-    """Return logits for (1-epsilon) * softmax(logits) + epsilon / K."""
-    if not epsilon:
-        return logits
-    uniform_log_mass = logits.new_tensor(math.log(epsilon / logits.shape[-1]))
-    return torch.logaddexp(logits.log_softmax(-1)+math.log1p(-epsilon),uniform_log_mass)
 
 
 def leave_one_out_advantage(rewards, scale):
@@ -90,15 +82,11 @@ class PosteriorChain:
 
 def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score, config,
                         auxiliary_loss_fn=None, *, advance_posterior=True, old_generation_log_probs=None,
-                        auxiliary_controller=None, fresh_coef=1.):
+                        fresh_coef=1.):
     """Run one population with persistent MH state and frozen rewards."""
-    if auxiliary_loss_fn is not None and auxiliary_controller is not None:
-        raise ValueError('Choose one PPO auxiliary mechanism')
     if fresh_coef==0:
-        if auxiliary_loss_fn is None and auxiliary_controller is None:
+        if auxiliary_loss_fn is None:
             raise ValueError('Disabling fresh PPO requires an auxiliary loss')
-        if auxiliary_controller is not None and config.transfer_weight!='fixed':
-            raise ValueError('Disabling fresh PPO requires a fixed auxiliary coefficient')
         advantage = None
     elif config.resolved_reward=='rank':
         advantage = RewardProcessor(reward='rank').advantages(rewards)
@@ -123,24 +111,15 @@ def train_posterior_ppo(policy, optimizer, endpoint, rewards, chain, live_score,
             if advance_posterior:
                 accepted += chain.advance(config.posterior_mh_steps)
                 refreshes += 1
-            if auxiliary_controller is not None:
-                auxiliary_controller.refresh_context(chain.context)
         optimizer.zero_grad(set_to_none=True)
         if advantage is None:
-            loss = (auxiliary_loss_fn(epoch) if auxiliary_controller is None
-                    else auxiliary_controller.coefficient*auxiliary_controller.loss(policy))
+            loss = auxiliary_loss_fn(epoch)
         else:
-            needs_balance = auxiliary_controller is not None and epoch==0 and config.transfer_weight=='grad'
-            loss,_,*actor = fresh_loss(return_actor=needs_balance)
+            loss,_ = fresh_loss()
             if fresh_coef!=1:
                 loss = fresh_coef*loss
             if auxiliary_loss_fn is not None:
                 loss = loss+auxiliary_loss_fn(epoch)
-            elif auxiliary_controller is not None:
-                transfer = auxiliary_controller.loss(policy)
-                if needs_balance:
-                    auxiliary_controller.balance(actor[0],transfer,policy)
-                loss = loss+auxiliary_controller.coefficient*transfer
         if not torch.isfinite(loss):
             raise FloatingPointError('Nonfinite posterior PPO loss')
         loss.backward()

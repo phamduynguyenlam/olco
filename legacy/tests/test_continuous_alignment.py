@@ -4,9 +4,9 @@ import pytest
 import torch
 from main_olco import Config
 from utils.continuous_policy import ContinuousARPolicy
-from utils.continuous_alignment import reference_gradient,alignment_matrix
-from utils.continuous_pairing import hungarian_cost_assignment
-from eda_strategies.ContinuousOLCO import ContinuousOLCO
+from legacy.latent.continuous_alignment import reference_gradient,alignment_matrix
+from legacy.latent.continuous_pairing import hungarian_cost_assignment
+from legacy.latent.strategy import ContinuousOLCO
 
 
 @pytest.mark.parametrize('floor',[0.,.001])

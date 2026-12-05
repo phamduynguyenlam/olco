@@ -64,6 +64,8 @@ def run_directory_name(config, started_at=None):
                 settings += tuple((key,value) for key,value in config.to_dict().items() if key.startswith('transfer_'))
             tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
             algorithm = f'olco-replay-{config.replay_variant}-d{config.latent_dim}-{tag}'
+            if config.replay_variant=='conditional-transfer' and config.transfer_loss=='relative':
+                algorithm = f'olco-ct-relative-d{config.latent_dim}-{tag}'
             if config.policy_arch=='masked-diffusion':
                 mode = 'preference-transfer' if config.replay_variant=='preference-transfer' else 'replay'
                 algorithm = f'olco-diffusion-{mode}-t{config.diffusion_steps}-{tag}'

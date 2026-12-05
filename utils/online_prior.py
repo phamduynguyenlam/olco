@@ -4,7 +4,7 @@ from time import perf_counter
 
 import torch
 
-from .estimators import clip_joint_grad_norm
+from .optim import clip_joint_grad_norm
 from .loss import empirical_prior_loss
 
 

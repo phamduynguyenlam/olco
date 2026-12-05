@@ -5,8 +5,8 @@ import math
 import pytest
 import torch
 from main_olco import Config
-from eda_strategies.ContinuousOLCO import ContinuousOLCO
-from utils.continuous_lookahead import (weighted_bestof_proxy,bestof_proxy,probe_conditional_kl,
+from legacy.latent.strategy import ContinuousOLCO
+from legacy.latent.continuous_lookahead import (weighted_bestof_proxy,bestof_proxy,probe_conditional_kl,
                                       build_assignment_candidates,select_assignment)
 from test_virtual_adam import assert_tree_equal
 
@@ -132,7 +132,7 @@ def test_fallbacks_and_generation_probe_context(monkeypatch):
 
 
 def test_baseline_ties_and_invalid_baseline_do_not_create_improvement_claim(monkeypatch):
-    from utils import continuous_lookahead as module
+    from legacy.latent import continuous_lookahead as module
     c=config(lookahead_max_probe_kl=10.)
     s,X,U,actions,old,bank=prepare(c)
     count=[0];reject_baseline=[False]
@@ -152,7 +152,7 @@ def test_baseline_ties_and_invalid_baseline_do_not_create_improvement_claim(monk
 
 
 def test_nonfinite_candidate_gradients_rejected_without_live_side_effects(monkeypatch):
-    from utils.estimators import GradientResult
+    from legacy.latent.estimators import GradientResult
     c=config();s,X,U,actions,old,bank=prepare(c)
     saved=copy.deepcopy(s.policy.state_dict());opt=copy.deepcopy(s.optimizer.state_dict())
     def invalid(model,*args):

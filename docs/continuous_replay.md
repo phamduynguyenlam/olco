@@ -81,11 +81,10 @@ Use `--replay-variant conditional-transfer` with
 past elites whose fitness is strictly greater than the anchor's fitness plus
 `--transfer-delta`. Its distribution over those elites is a softmax of raw
 fitness divided by `--replay-temperature`. Teacher likelihood is evaluated
-without latent conditioning by default. Set `--latent-dim 16 --fresh-latent
-generation` to restore the earlier generation-latent setup, in which each
-teacher uses its fresh anchor's latent. With posterior training enabled, the
-context follows the anchor's MH refreshes. The teacher endpoints and weights
-are held fixed across epochs.
+without latent conditioning by default. Set `--latent-dim 16` to use the same
+generation latent for each teacher and its fresh anchor. Conditional transfer
+holds the teacher panel, reference policy, and context fixed across epochs.
+See [the relative regression objective](relative_transfer.md).
 
 `--transfer-samples 2` draws two endpoints per eligible anchor with replacement.
 `--transfer-samples 0` scores all eligible pairs and computes the exact weighted
@@ -148,5 +147,5 @@ Run from the repository root in PowerShell with QUBO128 type 5, instance 1,
 seed 0 and 10,000 FE.
 
 ```powershell
-python run.py --objective continuous-posterior-ppo-replay --policy-arch continuous-ar --cross-training posterior --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --hidden 64 --layers 2 --embedding-dim 16 --posterior-pcn-beta 0.3 --posterior-mh-steps 4 --posterior-refresh-every 5 --ppo-epochs 50 --ppo-clip 0.2 --ppo-kl-coef 1 --ppo-entropy-coef 0.01 --ppo-uniform-mix 0.005 --reward rank --lr 0.001 --grad-clip 10 --replay-pool-size 512 --replay-capacity 128 --replay-topk 64 --replay-batch-size 10 --replay-latent-candidates 32 --replay-temperature 10 --replay-coef 0.1 --replay-variant baseline --device cuda:0 --log-every 1 --seed 0
+python -m legacy.latent.run --objective continuous-posterior-ppo-replay --policy-arch continuous-ar --cross-training posterior --problem qubo --n 128 --epistasis 5 --instance-source rl-eda --instance 1 --budget 10000 --batch-size 10 --latent-dim 16 --hidden 64 --layers 2 --embedding-dim 16 --posterior-pcn-beta 0.3 --posterior-mh-steps 4 --posterior-refresh-every 5 --ppo-epochs 50 --ppo-clip 0.2 --ppo-kl-coef 1 --ppo-entropy-coef 0.01 --ppo-uniform-mix 0.005 --reward rank --lr 0.001 --grad-clip 10 --replay-pool-size 512 --replay-capacity 128 --replay-topk 64 --replay-batch-size 10 --replay-latent-candidates 32 --replay-temperature 10 --replay-coef 0.1 --replay-variant baseline --device cuda:0 --log-every 1 --seed 0
 ```

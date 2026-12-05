@@ -6,13 +6,13 @@ from itertools import product
 import pytest
 import torch
 
-from eda_strategies.ContinuousOLCO import ContinuousOLCO
+from legacy.latent.strategy import ContinuousOLCO
 from environment.runner import train
 from main_olco import Config
 from utils.checkpoints import load_checkpoint
 from utils.elite_replay import EliteReplayBuffer
 from utils.olco_utils import make_policy
-from utils.replay_weighted_likelihood import PreferenceReplay,ReplayContext,joint_log_prob_matrix
+from legacy.replay import PreferenceReplay,ReplayContext,joint_log_prob_matrix
 
 
 def config(**kwargs):
@@ -29,12 +29,12 @@ def seeded(seed=7):
 
 @pytest.mark.parametrize('context', ['generation','posterior'])
 def test_preference_only_skips_ppo_and_updates_only_with_valid_pairs(monkeypatch,context):
-    import utils.posterior_ppo
+    import legacy.posterior_ppo
 
     def unexpected(*args,**kwargs):
         pytest.fail('Preference-only run evaluated the fresh PPO surrogate')
 
-    monkeypatch.setattr(utils.posterior_ppo,'per_bit_surrogate_loss',unexpected)
+    monkeypatch.setattr(legacy.posterior_ppo,'per_bit_surrogate_loss',unexpected)
     cfg = config(replay_variant='preference-transfer',fresh_ppo_coef=0.,replay_coef=1.,
                  fresh_latent=context,ppo_epochs=2,batch_size=4,posterior_mh_steps=1,
                  posterior_refresh_every=1)
@@ -168,7 +168,7 @@ def test_generation_replay_keeps_sampled_rows_paired_with_saved_latents():
 
 
 def test_preference_transfer_at_generation_latent(tmp_path,monkeypatch):
-    from utils.posterior_ppo import PosteriorChain
+    from legacy.posterior_ppo import PosteriorChain
 
     sampled_latents = []
     refreshed = []

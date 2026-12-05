@@ -6,7 +6,7 @@ import torch
 
 from main_olco import Config
 from utils.continuous_policy import ContinuousARPolicy
-from utils.estimators import ContinuousJointRatioEstimator,clip_joint_grad_norm
+from legacy.latent.estimators import ContinuousJointRatioEstimator,clip_joint_grad_norm
 from utils.rewards import HistoricalFitness
 
 

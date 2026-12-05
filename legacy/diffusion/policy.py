@@ -4,7 +4,7 @@ from numbers import Integral
 
 import torch
 from torch import nn
-from .posterior_ppo import mix_categorical_logits
+from utils.categorical import mix_categorical_logits
 
 
 class MaskedDiffusionPolicy(nn.Module):

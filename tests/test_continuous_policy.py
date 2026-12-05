@@ -5,8 +5,8 @@ import pytest
 import torch
 from main_olco import Config
 from utils.continuous_policy import ContinuousARPolicy
-from utils.estimators import ContinuousRLEDAEstimator
-from eda_strategies.ContinuousOLCO import ContinuousOLCO,select_latents
+from legacy.latent.estimators import ContinuousRLEDAEstimator
+from legacy.latent.strategy import ContinuousOLCO,select_latents
 
 
 def config(**kwargs):

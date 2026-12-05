@@ -57,8 +57,12 @@ def config_log_values(config,out):
                        and (not (diffusion_preference or conditional) or key in replay_settings)})
         if conditional:
             fields = ('transfer_weight','transfer_grad_ratio','transfer_delta','transfer_samples',
-                      'replay_coef_role','teacher_prior','teacher_condition','transfer_projection','transfer_loss')
+                      'replay_coef_role','teacher_prior','teacher_condition','transfer_projection','transfer_loss',
+                      'transfer_loss_id','context_mode','effective_latent_dim')
             values.update({key:config[key] for key in fields})
+            if config['transfer_loss']=='relative':
+                values.update({key:config[key] for key in ('transfer_eta','transfer_scale_mode','transfer_scale_window',
+                    'transfer_scale_eps','transfer_scale_fallback','transfer_scale') if config.get(key) is not None})
         if diffusion and not diffusion_preference and 'likelihood_chunk_size' in config:
             values['likelihood_chunk_size'] = config['likelihood_chunk_size']
     if 'ppo_kl_coef' in config and config.get('objective')!='diffusion-weighted-elbo':
@@ -102,7 +106,7 @@ def train_log_values(row,gate_name=None):
         values.update({key:value for key,value in row.items() if key.startswith(('posterior_','ppo_','advantage_'))})
     if 'replay_enabled' in row:
         values['fresh_policy_loss'] = row['fresh_policy_loss']
-        values.update({key:value for key,value in row.items() if key.startswith(('replay_','transfer_'))})
+        values.update({key:value for key,value in row.items() if key.startswith(('replay_','transfer_','relative_'))})
     if 'prior_mode' in row:
         values['fresh_policy_loss'] = row['fresh_policy_loss']
         values.update({key:value for key,value in row.items() if key.startswith(('prior_','ppo_','advantage_'))})

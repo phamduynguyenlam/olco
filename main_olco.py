@@ -86,6 +86,13 @@ class Config:
     transfer_grad_ratio: float = .25
     transfer_delta: float = 0.
     transfer_samples: int = 2
+    transfer_loss: str = 'nll'
+    transfer_eta: float = .1
+    transfer_scale_mode: str = 'recent-std'
+    transfer_scale_window: int = 512
+    transfer_scale_eps: float = 1e-8
+    transfer_scale_fallback: float = 1.
+    transfer_scale: float | None = None
     prior_mode: str = 'off'
     prior_coef: float = .1
     prior_warmup_fe: int = 200
@@ -169,10 +176,11 @@ class Config:
             raise ValueError('Bilinear latent conditioning requires a continuous posterior PPO objective')
         if diffusion!=(self.objective in DIFFUSION_OBJECTIVES):
             raise ValueError('Diffusion objectives require --policy-arch masked-diffusion and vice versa')
-        if self.unconditional_transfer and self.resolved_cross_training!='none':
-            raise ValueError('Conditional-transfer with latent-dim 0 requires cross-training none')
+        if self.replay_variant=='conditional-transfer' and (self.resolved_cross_training!='none'
+                                                            or self.fresh_latent=='posterior'):
+            raise ValueError('Conditional-transfer requires same-generation context; use cross-training none')
         if (self.resolved_cross_training=='posterior')!=(self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES
-                                                        and not self.unconditional_transfer):
+                                                        and self.replay_variant!='conditional-transfer'):
             raise ValueError('Posterior latent training requires a continuous posterior PPO objective and vice versa')
         if self.fresh_latent!='auto' and (self.objective not in CONTINUOUS_POSTERIOR_OBJECTIVES
                                          or self.replay_variant in ('latent-off','replay-only')):
@@ -219,8 +227,18 @@ class Config:
                 raise ValueError('conditional-transfer requires continuous-posterior-ppo-replay')
             if self.transfer_weight not in ('grad','fixed'):
                 raise ValueError('transfer-weight must be grad or fixed')
-            if self.latent_dim==0 and (self.fresh_latent=='posterior' or self.latent_conditioning!='linear'):
-                raise ValueError('Conditional-transfer needs a positive latent-dim for posterior MH or bilinear conditioning')
+            if self.latent_conditioning!='linear':
+                raise ValueError('Conditional-transfer requires linear latent conditioning')
+            if self.transfer_loss not in ('nll','relative') or self.transfer_scale_mode not in ('recent-std','fixed'):
+                raise ValueError('Invalid transfer-loss or transfer-scale-mode')
+            if not all(math.isfinite(v) and v>0 for v in (
+                    self.transfer_eta,self.transfer_scale_eps,self.transfer_scale_fallback)) or self.transfer_scale_window<1:
+                raise ValueError('Relative eta and scale settings must be finite and positive')
+            if self.transfer_loss=='relative' and self.transfer_scale_mode=='fixed':
+                if self.transfer_scale is None or not math.isfinite(self.transfer_scale) or self.transfer_scale<=0:
+                    raise ValueError('Fixed relative scale requires positive --transfer-scale')
+            elif self.transfer_scale is not None:
+                raise ValueError('--transfer-scale only applies to relative loss with fixed scale')
             if self.fresh_ppo_coef!=1 and self.transfer_weight!='fixed':
                 raise ValueError('Changing fresh-ppo-coef for conditional-transfer requires --transfer-weight fixed')
             if not 0<self.transfer_grad_ratio<1:
@@ -328,10 +346,16 @@ class Config:
         return self.replay_variant=='conditional-transfer' and self.latent_dim==0
 
     @property
+    def trainer_objective_id(self):
+        if self.replay_variant=='conditional-transfer':
+            return f'conditional-transfer-{self.transfer_loss}-v1'
+        return OBJECTIVE_IDS[self.objective]
+
+    @property
     def resolved_cross_training(self):
         if self.cross_training!='auto':
             return self.cross_training
-        if self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES and not self.unconditional_transfer:
+        if self.objective in CONTINUOUS_POSTERIOR_OBJECTIVES and self.replay_variant!='conditional-transfer':
             return 'posterior'
         return 'prior' if self.objective=='joint-ratio' else 'none'
 
@@ -377,6 +401,8 @@ class Config:
 
     @property
     def fresh_generation_latent(self):
+        if self.replay_variant=='conditional-transfer':
+            return True
         if self.fresh_latent!='auto':
             return self.fresh_latent=='generation'
         return self.replay_variant in ('fresh-generation','both-generation')
@@ -443,6 +469,13 @@ HELP = {'latent_dim': 'Gaussian latent dimension; defaults to 0 for conditional-
  'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
  'transfer_delta': 'Strict fitness improvement margin for eligible teacher endpoints',
  'transfer_samples': 'Teacher draws per eligible anchor; zero uses the exact weighted expectation',
+ 'transfer_loss': 'Conditional-transfer objective: nll (default) or relative raw MSE',
+ 'transfer_eta': 'Relative target multiplier; inactive for NLL',
+ 'transfer_scale_mode': 'Relative fitness scale: recent-std or fixed; inactive for NLL',
+ 'transfer_scale_window': 'Recent fitness observations kept for relative scale',
+ 'transfer_scale_eps': 'Minimum usable recent population standard deviation',
+ 'transfer_scale_fallback': 'Relative scale before any usable dispersion is observed',
+ 'transfer_scale': 'Positive scale for relative fixed mode',
  'reward_temperature': 'Raw fitness softmax temperature for diffusion-weighted-elbo',
  'mi_coef': 'Batch contrastive MI bonus added AFTER signed fitness rank; v1 requires none/fixed; 0 disables',
  'ot_eps': 'Soft Sinkhorn entropic temperature in the units of the selected cost',
@@ -499,10 +532,12 @@ HELP = {'latent_dim': 'Gaussian latent dimension; defaults to 0 for conditional-
  'n': 'Number of variables'}
 
 
-def parser():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+def parser(options=None, description=__doc__):
+    p = argparse.ArgumentParser(description=description, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     config = Config()
     for field in fields(config):
+        if options is not None and field.name.replace("_", "-") not in options:
+            continue
         value = getattr(config, field.name)
         kwargs = {"default": value, "help": HELP[field.name]}
         if field.name in ('instance','instance_source','hidden','layers','latent_dim'):
@@ -510,7 +545,7 @@ def parser():
         if isinstance(value, bool):
             kwargs["action"] = "store_true"
         else:
-            kwargs["type"] = type(value) if value is not None else str
+            kwargs["type"] = float if field.name=='transfer_scale' else type(value) if value is not None else str
         p.add_argument("--" + field.name.replace("_", "-"), **kwargs)
     return p
 

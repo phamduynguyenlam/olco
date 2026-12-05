@@ -6,7 +6,7 @@ from torch.nn import functional as F
 
 from main_olco import Config,parser
 from utils.loss import per_bit_surrogate_loss,preference_transfer_loss
-from utils.posterior_ppo import PosteriorChain,categorical_ppo,train_posterior_ppo
+from legacy.posterior_ppo import PosteriorChain,categorical_ppo,train_posterior_ppo
 
 
 def categorical(probability):
@@ -51,7 +51,7 @@ def test_independent_references_and_gradients(ratio_ref,kl_ref):
 
 
 def test_mh_refresh_updates_train_reference_for_generation_ratio(monkeypatch):
-    import utils.posterior_ppo as module
+    import legacy.posterior_ppo as module
     config = Config(objective='continuous-posterior-ppo',ppo_epochs=2,
                     posterior_mh_steps=1,posterior_refresh_every=1,
                     ratio_reference='generation',kl_reference='training',surrogate_clipping='off').validate()
@@ -119,7 +119,7 @@ def test_diffusion_reference_choices_reach_loss_logs_and_checkpoint(tmp_path,mon
     import csv
     import json
 
-    import utils.posterior_ppo as module
+    import legacy.posterior_ppo as module
     from environment.runner import train
     from utils.checkpoints import load_checkpoint
 

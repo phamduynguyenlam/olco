@@ -7,7 +7,7 @@ import itertools
 import math
 from time import perf_counter
 import torch
-from .virtual_adam import VirtualAdam,preserve_rng
+from legacy.latent.virtual_adam import VirtualAdam,preserve_rng
 
 
 LOOKAHEAD_FIELDS=['lookahead_seconds','lookahead_virtual_steps','lookahead_virtual_backwards',

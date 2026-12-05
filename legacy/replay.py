@@ -2,10 +2,10 @@
 from dataclasses import dataclass,field
 
 import torch
-from .loss import preference_transfer_loss
-from .elite_replay import sample_preference_winners
+from utils.loss import preference_transfer_loss
+from utils.elite_replay import sample_preference_winners
 
-from .soft_coupling import sinkhorn
+from utils.soft_coupling import sinkhorn
 
 
 REPLAY_SETTINGS = ('replay_pool_size','replay_capacity','replay_topk','replay_batch_size',
