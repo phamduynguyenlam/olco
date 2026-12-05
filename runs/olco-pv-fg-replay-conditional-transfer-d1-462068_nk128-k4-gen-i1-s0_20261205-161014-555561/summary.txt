@@ -1,0 +1,122 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 10000
+unique_solutions: 3141
+duplicates: 6859
+duplicate_rate: 0.6859
+policy_arch: "continuous-ar"
+step: 1000
+best: 0.729881227016449
+mean_reward: 0.725033700466156
+policy_loss: 0.027342559842104996
+ppo_actor_loss: -0.0026403390802443027
+kl: 0.003907426726073027
+kl_penalty: 0.003907426726073027
+ppo_entropy: 0.04165966436266899
+ppo_clip_fraction: 0.015625
+ratio_mean: 0.9970232248306274
+ratio_max: 1.4136288166046143
+advantage_mean: 0.0
+advantage_std: 0.6382847428321838
+grad_norm: 0.011893210295232723
+posterior_mh_acceptance: null
+posterior_proposals: 0
+posterior_refreshes: 0
+fresh_policy_loss: 0.001267087645828724
+replay_enabled: true
+replay_pool_size: 512
+replay_buffer_size: 128
+replay_batch_size: 18
+replay_fitness_mean: null
+replay_fitness_best: null
+replay_sampling_ess: null
+replay_latent_ess: null
+replay_nll_before: 0.051391789587998775
+replay_nll_after: 0.026075472196276272
+replay_loss_weighted: 0.026075472196276272
+replay_seconds: 0.04556779999984428
+replay_ot_marginal_error: null
+replay_ot_iterations: null
+replay_assignment_entropy: null
+replay_latent_logp_std: null
+replay_valid_pairs: null
+replay_fitness_gap_mean: null
+replay_preference_margin_before: null
+replay_preference_margin_after: null
+replay_preference_loss_after: null
+transfer_valid_anchors: 9
+transfer_teacher_samples: 18
+transfer_teacher_ess: 43.88888888360672
+transfer_teacher_entropy: 2.708115935116361
+transfer_fitness_gap_mean: 0.002731269447473767
+transfer_nll_before: 0.051391789587998775
+transfer_nll_after: 0.026075472196276272
+transfer_actor_grad_norm: null
+transfer_grad_norm: null
+transfer_grad_cosine: null
+transfer_effective_coef: 1.0
+transfer_initial_weighted_grad_ratio: null
+transfer_loss_weighted: 0.026075472196276272
+transfer_balance_seconds: 0.0
+transfer_balance_status: "fixed"
+generator_updates: 50000
+population_unique_fraction: 0.9
+posterior_latent_l2: 0.0
+latent_context_sensitivity: 0.0
+elapsed: 1141.3412122000009
+architecture_id: "continuous-ar-v1"
+objective_id: "continuous-posterior-ppo-replay-v1"
+optimizer: "adam"
+parameter_counts:
+  backbone: 1087744
+  latent: 2048
+  total: 1089792
+parameter_count: 1089792
+latent_dim: 16
+alphabet_size: 2
+effective_reward: "rank"
+effective_baseline: "none"
+utility_scale: 200.0
+surrogate: "clipped local categorical surrogate plus conditional-transfer replay"
+surrogate_clipping: "on"
+fresh_training_context: "generation"
+ratio_scope: "per-bit"
+kl_direction: "old||live"
+ppo_ratio_reference: "training"
+ppo_kl_reference: "training"
+ppo_clip: 0.2
+ppo_kl_coef: 1.0
+ppo_entropy_coef: 0.0
+ppo_uniform_mix: 0.005
+probability_convention: "softmax plus uniform mixture"
+posterior_refresh_every: 5
+posterior_mh_steps: 4
+replay_variant: "conditional-transfer"
+replay_assignment: "teacher endpoints use the training latent of their fresh anchor"
+teacher_prior: "empirical-softmax-elite-view"
+teacher_condition: "strict-fitness-improvement"
+transfer_projection: "forward-kl"
+transfer_loss: "per-variable-weighted-nll"
+replay_coef_role: "fixed-coefficient"
+order: "fixed-natural"
+latent_prior: "N(0,I)"
+posterior_proposal: "none"
+effective_cross_training: "none"
+posterior_pcn_beta: 0.3
+cross_training: "posterior"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "per-variable-prefix-mlp+variable-linear-latent"
+latent_conditioning: "linear"
+latent_interaction_rank: 4
+started_at: "2026-12-05T16:10:14.555561+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+out: "runs\\olco-pv-fg-replay-conditional-transfer-d1-462068_nk128-k4-gen-i1-s0_20261205-161014-555561"
+best_solution: [1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0]
+best_by_fe:
+  1000: 0.675951361656189
+  2000: 0.6972304582595825
+  5000: 0.7203073501586914
+  10000: 0.729881227016449
+native_objective_score: 0.729881227016449
+instance_id: "nk2-n128-k4-s1941079782"
