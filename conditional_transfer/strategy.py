@@ -11,7 +11,7 @@ from .classifier import CLASSIFIER_FIELDS, ClassifierTeacher
 from .classifier_panel import PANEL_FIELDS, prepare_classifier_panel
 from .margin import MARGIN_FIELDS, RetainedMassMargin
 from .scale import RecentFitnessScale
-from .trainer import train_same_generation
+from .trainer import train_pairwise, train_same_generation
 from conditional_transfer.teacher import TRANSFER_FIELDS, ConditionalTransferContext
 
 
@@ -25,15 +25,17 @@ class ConditionalOLCO:
         self.config,self.device = config,device
         self.policy = make_policy(config,alphabet_size,device)
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
-        self.fitness_scale = RecentFitnessScale(config) if config.transfer_loss=='relative' else None
+        conditional = config.training_objective=='conditional-transfer'
+        self.fitness_scale = RecentFitnessScale(config) if config.uses_fitness_scale else None
         self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk,
                                                selection=config.replay_selection,action_sizes=self.policy.action_sizes)
-                              if config.replay_coef>0 else None)
+                              if config.uses_replay_buffer else None)
         action_sizes = self.policy.action_sizes or (alphabet_size,)*config.n
         self.classifier = (ClassifierTeacher(config,action_sizes,device)
-                           if config.transfer_teacher=='classifier' and config.replay_coef>0 else None)
+                           if conditional and config.transfer_teacher=='classifier' and config.replay_coef>0 else None)
         self.margin_schedule = (RetainedMassMargin(config)
-                                if config.transfer_margin_schedule=='retained-mass' and config.replay_coef>0 else None)
+                                if conditional and config.transfer_margin_schedule=='retained-mass'
+                                and config.replay_coef>0 else None)
         self.population = self.generator_updates = 0
         self._rollout = self._behavior = None
 
@@ -47,7 +49,7 @@ class ConditionalOLCO:
             state['replay_buffer'] = self.replay_buffer.state_dict()
         if self.fitness_scale is not None:
             state['recent_fitness_scale'] = self.fitness_scale.state_dict()
-        if self.config.transfer_teacher=='classifier':
+        if self.config.training_objective=='conditional-transfer' and self.config.transfer_teacher=='classifier':
             state['classifier_teacher'] = self.classifier.state_dict() if self.classifier is not None else None
         if self.margin_schedule is not None:
             state['margin_schedule'] = self.margin_schedule.state_dict()
@@ -56,6 +58,9 @@ class ConditionalOLCO:
     def load_round_state(self, payload):
         """Restore the strategy and its RNG at a saved population boundary."""
         saved = payload['resolved_config']
+        if (saved.trainer_objective_id,saved.pairwise_source)!=(
+                self.config.trainer_objective_id,self.config.pairwise_source):
+            raise ValueError('Checkpoint objective or pairwise source does not match strategy')
         if (saved.transfer_teacher,saved.transfer_margin_schedule)!=(self.config.transfer_teacher,self.config.transfer_margin_schedule):
             raise ValueError('Checkpoint teacher mode or margin schedule does not match strategy')
         self.policy.load_state_dict(payload['policy'])
@@ -79,8 +84,10 @@ class ConditionalOLCO:
                   else next(self.policy.parameters()).new_empty(count,0))
         self._behavior = deepcopy(self.policy).eval().requires_grad_(False)
         X = self._behavior.sample(latent)
-        with torch.no_grad():
-            old = self._behavior.action_logits(X,latent).log_softmax(-1)
+        old = None
+        if self.config.training_objective=='conditional-transfer':
+            with torch.no_grad():
+                old = self._behavior.action_logits(X,latent).log_softmax(-1)
         self._rollout = X,latent,old
         return X
 
@@ -105,6 +112,29 @@ class ConditionalOLCO:
         if self._rollout is None or X is not self._rollout[0]:
             raise ValueError('Update requires the freshly sampled population')
         _,latent,old = self._rollout
+        if self.config.training_objective=='pairwise':
+            count,metrics = self._update_pairwise(X,rewards)
+        else:
+            count,metrics = self._update_conditional(X,rewards,latent,old)
+        self.generator_updates += count
+        if self.replay_buffer is not None:
+            self.replay_buffer.add(X,rewards,latent,self.population)
+        self.population += 1
+        self._rollout = self._behavior = None
+        return {**metrics,'generator_updates':self.generator_updates,
+                'population_unique_fraction':len(X.unique(dim=0))/len(X)}
+
+    def _update_pairwise(self, X, rewards):
+        config,buffer = self.config,self.replay_buffer
+        scale,status = self.fitness_scale.observe(rewards)
+        elites = buffer.select_elites() if buffer else ()
+        self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
+        count,metrics = train_pairwise(self.policy,self._behavior,self.optimizer,X,rewards,scale,status,
+                                      elites,self.rng(36),config)
+        return count,{**metrics,'replay_enabled':bool(elites),'replay_pool_size':len(buffer) if buffer else 0,
+                      'replay_buffer_size':len(elites)}
+
+    def _update_conditional(self, X, rewards, latent, old):
         config,buffer = self.config,self.replay_buffer
         started = perf_counter()
         scale,status = self.fitness_scale.observe(rewards) if self.fitness_scale is not None else (None,None)
@@ -132,7 +162,6 @@ class ConditionalOLCO:
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         count,metrics = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,config,transfer)
         started = perf_counter()
-        self.generator_updates += count
         diagnostics.update(transfer_valid_anchors=0,transfer_valid_anchor_fraction=0.,
             transfer_teacher_samples=0,transfer_effective_coef=0.,transfer_loss_weighted=0.,
             transfer_balance_seconds=0.,transfer_balance_status=status_without_panel,
@@ -148,11 +177,6 @@ class ConditionalOLCO:
             replay_loss_weighted=weighted)
         if self.classifier is not None:
             self.classifier.observe(X,rewards)
-        if buffer is not None:
-            buffer.add(X,rewards,latent,self.population)
-        self.population += 1
-        self._rollout = self._behavior = None
-        return {**metrics,**replay,**diagnostics,
+        return count,{**metrics,**replay,**diagnostics,
             'policy_loss':config.fresh_ppo_coef*fresh_loss+weighted,
-            'replay_seconds':replay_seconds+perf_counter()-started,
-            'generator_updates':self.generator_updates,'population_unique_fraction':len(X.unique(dim=0))/len(X)}
+            'replay_seconds':replay_seconds+perf_counter()-started}

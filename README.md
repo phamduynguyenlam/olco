@@ -23,6 +23,10 @@ softmax temperature of 0.5 determine the prior weights before each anchor's
 strict improvement filter.
 See [the formulation and migration guide](docs/relative_transfer.md).
 
+`--training-objective pairwise` runs a separate policy-improvement loop
+using only squared regression on joint log-ratio differences. See the
+[pairwise objective and run commands](docs/pairwise_training.md).
+
 For NLL, `--transfer-teacher classifier` adds a threshold classifier and
 proposes teacher endpoints beyond the elite archive. The default remains
 `empirical`. See [the classifier-guided teacher](docs/classifier_teacher.md).

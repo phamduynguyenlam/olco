@@ -8,6 +8,7 @@ from benchmark_functions.catalog import resolve_instance_source
 
 # Retain the recorded objective name for historical conditional-transfer artifacts.
 OBJECTIVE = 'continuous-posterior-ppo-replay'
+PAIRWISE_OBJECTIVE = 'pairwise-policy-improvement'
 REPLAY_VARIANT = 'conditional-transfer'
 POLICY_ARCH = 'continuous-ar'
 
@@ -22,6 +23,8 @@ class Config:
     instance: str | None = None
     instance_path: str | None = None
     instance_seed: int = 123
+    training_objective: str = 'conditional-transfer'
+    pairwise_source: str = 'fresh'
     latent_dim: int = 0
     fresh_ppo_coef: float = 1.
     surrogate_clipping: str = 'auto'
@@ -91,14 +94,36 @@ class Config:
 
     @property
     def trainer_objective_id(self):
+        if self.training_objective=='pairwise':
+            return f'{PAIRWISE_OBJECTIVE}-v1'
         return f'conditional-transfer-{self.transfer_loss}-v1'
 
     @property
+    def uses_fitness_scale(self):
+        return self.training_objective=='pairwise' or self.transfer_loss=='relative'
+
+    @property
+    def uses_replay_buffer(self):
+        if self.training_objective=='pairwise':
+            return self.pairwise_source=='fresh-replay'
+        return self.replay_coef>0
+
+    @property
+    def replay_variant(self):
+        if self.training_objective=='pairwise':
+            return 'evaluated-elite-pairs' if self.uses_replay_buffer else 'none'
+        return REPLAY_VARIANT
+
+    @property
     def resolved_surrogate_clipping(self):
+        if self.training_objective=='pairwise':
+            return 'off'
         return 'on' if self.surrogate_clipping=='auto' else self.surrogate_clipping
 
     @property
     def resolved_reward(self):
+        if self.training_objective=='pairwise':
+            return 'raw'
         return 'rank' if self.reward=='auto' else self.reward
 
     def validate(self):
@@ -121,19 +146,26 @@ class Config:
             value = getattr(self,name)
             if not math.isfinite(value) or value<0:
                 raise ValueError(f'{name} must be finite and nonnegative')
-        if not 0<self.ppo_uniform_mix<1 or (self.resolved_surrogate_clipping=='on' and not 0<self.ppo_clip<1):
-            raise ValueError('PPO uniform mixture and enabled clipping epsilon must be in (0,1)')
-        if self.fresh_ppo_coef==0 and self.replay_coef==0:
+        if not 0<self.ppo_uniform_mix<1:
+            raise ValueError('Uniform mixture must be in (0,1)')
+        pairwise = self.training_objective=='pairwise'
+        if pairwise and self.latent_dim!=0:
+            raise ValueError('Pairwise joint likelihood requires --latent-dim 0')
+        if not pairwise and self.pairwise_source!='fresh':
+            raise ValueError('--pairwise-source fresh-replay requires --training-objective pairwise')
+        if not pairwise and self.resolved_surrogate_clipping=='on' and not 0<self.ppo_clip<1:
+            raise ValueError('Enabled PPO clipping epsilon must be in (0,1)')
+        if not pairwise and self.fresh_ppo_coef==0 and self.replay_coef==0:
             raise ValueError('Disabling fresh PPO requires a positive replay-coef')
-        if self.fresh_ppo_coef!=1 and self.transfer_weight!='fixed':
+        if not pairwise and self.fresh_ppo_coef!=1 and self.transfer_weight!='fixed':
             raise ValueError('Changing fresh-ppo-coef requires --transfer-weight fixed')
-        if self.transfer_margin_schedule=='retained-mass':
+        if not pairwise and self.transfer_margin_schedule=='retained-mass':
             if self.transfer_teacher!='empirical' or self.transfer_delta!=0:
                 raise ValueError('retained-mass requires --transfer-teacher empirical and --transfer-delta 0')
             if self.transfer_margin_warmup_fe<0 or not all(0<value<=1 for value in (
                     self.transfer_margin_retain,self.transfer_margin_anchor_fraction,self.transfer_margin_rise)):
                 raise ValueError('Margin warmup must be nonnegative and margin fractions must be in (0,1]')
-        if self.transfer_teacher=='classifier':
+        if not pairwise and self.transfer_teacher=='classifier':
             if self.transfer_density_lambda>0:
                 raise ValueError('Inverse-density weighting requires --transfer-teacher empirical')
             if self.transfer_loss!='nll':
@@ -154,11 +186,11 @@ class Config:
             raise ValueError('Replay requires pool size >= capacity >= 1')
         if self.replay_selection=='diverse' and not self.replay_capacity>=self.replay_topk>=1:
             raise ValueError('Replay requires pool size >= capacity >= topk >= 1')
-        if self.transfer_loss=='relative' and self.transfer_scale_mode=='fixed':
+        if self.uses_fitness_scale and self.transfer_scale_mode=='fixed':
             if self.transfer_scale is None or not math.isfinite(self.transfer_scale) or self.transfer_scale<=0:
-                raise ValueError('Fixed relative scale requires positive --transfer-scale')
+                raise ValueError('Fixed relative or pairwise scale requires positive --transfer-scale')
         elif self.transfer_scale is not None:
-            raise ValueError('--transfer-scale only applies to relative loss with fixed scale')
+            raise ValueError('--transfer-scale only applies to relative or pairwise loss with fixed scale')
         if not 0<=self.seed<2**32:
             raise ValueError('seed must lie in [0,2**32)')
         if self.problem in ('nk','nk3') and not 0<=self.epistasis<self.n:
@@ -176,6 +208,8 @@ class Config:
 
 
 CHOICES = {
+    'training_objective': ('conditional-transfer','pairwise'),
+    'pairwise_source': ('fresh','fresh-replay'),
     'problem': ('qubo','nk','nk3','bot','nasbench101'),
     'reward': ('auto','rank','raw'),
     'surrogate_clipping': ('auto','on','off'),
@@ -189,6 +223,8 @@ CHOICES = {
 }
 
 HELP = {
+    'training_objective': 'Conditional transfer or joint pairwise policy improvement',
+    'pairwise_source': 'All fresh pairs, optionally with one past elite draw per fresh solution',
     'n': 'Problem dimension',
     'epistasis': 'PUBOi type or NK neighborhood size K',
     'bot_k': 'Best-of-Traps block size',
@@ -233,7 +269,7 @@ HELP = {
     'transfer_samples': 'Teacher draws per eligible anchor (0 uses exact weights)',
     'transfer_loss': 'Teacher NLL (default) or relative raw MSE',
     'transfer_eta': 'Relative target multiplier',
-    'transfer_scale_mode': 'Recent raw-fitness dispersion or fixed scale for relative transfer',
+    'transfer_scale_mode': 'Recent raw-fitness dispersion or fixed scale for relative or pairwise regression',
     'transfer_scale_window': 'Number of recent fitness observations for relative scaling',
     'transfer_scale_eps': 'Minimum usable recent-fitness dispersion',
     'transfer_scale_fallback': 'Initial scale if recent dispersion is unusable',

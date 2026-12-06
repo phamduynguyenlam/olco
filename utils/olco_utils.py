@@ -1,5 +1,5 @@
 """Construct the conditional-transfer policy and describe its training context."""
-from main_olco import OBJECTIVE, POLICY_ARCH, REPLAY_VARIANT
+from main_olco import OBJECTIVE, PAIRWISE_OBJECTIVE, POLICY_ARCH, REPLAY_VARIANT
 from .continuous_policy import ContinuousARPolicy
 
 
@@ -22,6 +22,21 @@ def make_policy(config, alphabet_size, device='cpu'):
 
 def policy_metadata(policy, config):
     counts = policy.parameter_counts()
+    if config.training_objective=='pairwise':
+        return {
+            'architecture_id':ARCHITECTURE,'policy_arch':POLICY_ARCH,'objective':PAIRWISE_OBJECTIVE,
+            'objective_id':config.trainer_objective_id,'optimizer':'adam',
+            'parameter_counts':counts,'parameter_count':counts['total'],
+            'alphabet_size':policy.alphabet_size,
+            **({'action_sizes':list(policy.action_sizes)} if policy.action_sizes is not None else {}),
+            'reward':'raw','effective_reward':'raw','effective_baseline':'none',
+            'surrogate':'joint log-ratio difference MSE','surrogate_clipping':'off',
+            'ratio_scope':'joint','kl_direction':'none',
+            'probability_convention':'softmax plus uniform mixture','order':'fixed-natural',
+            'input_encoding':policy.input_encoding,'combiner_type':policy.combiner_type,
+            'replay_variant':config.replay_variant,'effective_latent_dim':0,
+            'pairwise_source':config.pairwise_source,
+        }
     fresh = config.fresh_ppo_coef>0
     clipping = config.resolved_surrogate_clipping if fresh else 'off'
     relative = config.transfer_loss=='relative'

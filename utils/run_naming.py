@@ -50,6 +50,14 @@ def run_directory_name(config, started_at=None):
     bot = dict(bot_k=config.bot_k,bot_modes=config.bot_modes) if config.problem=='bot' else {}
     problem = problem_label(config.problem,config.n,config.epistasis,
                             config.instance_source,config.instance,config.seed,**bot)
+    if config.training_objective=='pairwise':
+        fields = ('transfer_eta','transfer_scale_mode','transfer_scale_window','transfer_scale_eps',
+                  'transfer_scale_fallback','transfer_scale','hidden','layers','ppo_uniform_mix')
+        if config.uses_replay_buffer:
+            fields += ('replay_pool_size','replay_capacity','replay_selection','replay_topk')
+        settings = tuple(getattr(config,key) for key in fields)
+        tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
+        return experiment_name(f'olco-pairwise-{config.pairwise_source}-{tag}',problem,started_at)
     ignored = {'transfer_teacher'}
     if config.transfer_margin_schedule=='fixed':
         ignored.update(key for key in config.to_dict() if key.startswith('transfer_margin_'))

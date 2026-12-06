@@ -10,6 +10,16 @@ def config_log_values(config, out):
     values = {'problem':config['problem'],'instance':config.get('instance_id',config.get('instance'))}
     if config['problem']=='bot':
         values.update({key:config[key] for key in ('n','bot_k','bot_modes','raw_optimum','instance_sha256')})
+    if config.get('training_objective')=='pairwise':
+        fields = ('optimizer','objective_id','ratio_scope','kl_direction','surrogate_clipping','reward',
+                  'pairwise_source','replay_variant','policy_arch','latent_dim','hidden','layers',
+                  'ppo_uniform_mix','ppo_epochs','lr','grad_clip','transfer_eta','transfer_scale_mode',
+                  'transfer_scale_window','transfer_scale_eps','transfer_scale_fallback','transfer_scale',
+                  'batch_size','budget')
+        if config['pairwise_source']=='fresh-replay':
+            fields += ('replay_pool_size','replay_capacity','replay_selection')
+        values.update({key:config[key] for key in fields if config.get(key) is not None})
+        return dict(values,device=config['resolved_device'],parameters=config['parameter_count'],out=str(out))
     fields = ('optimizer','objective_id','ratio_scope','kl_direction','surrogate_clipping',
               'fresh_training_context','ppo_ratio_reference','ppo_kl_reference')
     values.update({key:config[key] for key in fields if key in config})
@@ -60,7 +70,8 @@ def train_log_values(row):
         values['unique_solutions'] = row['unique_solutions']
     values.update({key:value for key,value in row.items() if key.startswith(('ppo_','advantage_'))})
     values.update({key:row[key] for key in ('fresh_policy_loss',) if key in row})
-    values.update({key:value for key,value in row.items() if key.startswith(('replay_','transfer_','relative_'))})
+    values.update({key:value for key,value in row.items()
+                   if key.startswith(('replay_','transfer_','relative_','pairwise_'))})
     bot_fields = ('best_normalized','optimal_modes_seen','optimal_mode_coverage','first_optimum_fe','all_optima_fe')
     values.update({key:row[key] for key in bot_fields if key in row})
     return values

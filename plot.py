@@ -72,6 +72,15 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('training_objective')=='pairwise':
+        mode = config['transfer_scale_mode']
+        scale = config['transfer_scale'] if mode=='fixed' else config['transfer_scale_window']
+        label = (f"pairwise/{config['pairwise_source']}/eta={config['transfer_eta']:g}/{mode}={scale:g}"
+                 f"/width={config['hidden']}/layers={config['layers']}/mix={config['ppo_uniform_mix']:g}")
+        if config['pairwise_source']=='fresh-replay':
+            label += (f"/pool={config['replay_pool_size']}/capacity={config['replay_capacity']}"
+                      f"/selection={config['replay_selection']}")
+        return label
     if config.get('replay_variant')=='conditional-transfer':
         loss = config.get('transfer_loss','nll')
         teacher = config.get('transfer_teacher','empirical')

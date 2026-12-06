@@ -1,5 +1,5 @@
 """Read current and historical same-generation conditional-transfer checkpoints."""
-from main_olco import Config, OBJECTIVE, POLICY_ARCH, REPLAY_VARIANT
+from main_olco import Config, OBJECTIVE, PAIRWISE_OBJECTIVE, POLICY_ARCH, REPLAY_VARIANT
 from .logging_utils import load_checkpoint_data
 from .olco_utils import ARCHITECTURE, make_policy, policy_metadata
 
@@ -31,8 +31,10 @@ def _config_from_checkpoint(payload, saved):
     # Validate identity and active behavior before discarding inactive historical options.
     historical = ('transfer_loss' not in saved and
                   payload.get('objective_id')==_HISTORICAL_OBJECTIVE_ID)
-    if (saved.pop('objective',payload.get('objective'))!=OBJECTIVE
-            or saved.pop('replay_variant',payload.get('replay_variant'))!=REPLAY_VARIANT
+    pairwise = saved.get('training_objective')=='pairwise'
+    replay_variant = saved.pop('replay_variant',payload.get('replay_variant'))
+    if (saved.pop('objective',payload.get('objective'))!=(PAIRWISE_OBJECTIVE if pairwise else OBJECTIVE)
+            or (not pairwise and replay_variant!=REPLAY_VARIANT)
             or saved.pop('policy_arch',POLICY_ARCH)!=POLICY_ARCH):
         raise _historical_revision('Checkpoint belongs to a removed legacy training path')
 
@@ -57,6 +59,8 @@ def _config_from_checkpoint(payload, saved):
     saved.setdefault('latent_dim',16)
     saved.setdefault('ppo_uniform_mix',.02 if saved.get('transfer_loss')=='relative' else .005)
     config = Config(**saved).validate()
+    if pairwise and replay_variant!=config.replay_variant:
+        raise ValueError('Checkpoint replay variant does not match its config')
     if payload.get('transfer_teacher',config.transfer_teacher)!=config.transfer_teacher:
         raise ValueError('Checkpoint teacher mode does not match its config')
     if payload.get('objective_id') not in (None,config.trainer_objective_id) and not historical:
@@ -80,17 +84,17 @@ def load_checkpoint(path, device='cpu'):
     if saved.pop('mlp_sharing',None)=='shared' or (first_weight is not None and first_weight.ndim==2):
         raise _historical_revision('Shared-MLP checkpoint')
     config = _config_from_checkpoint(payload,saved)
-    if config.transfer_loss=='relative':
+    if config.uses_fitness_scale:
         from conditional_transfer.scale import RecentFitnessScale
         scale = RecentFitnessScale(config)
         if 'recent_fitness_scale' not in payload:
-            raise ValueError('Relative checkpoint is missing recent fitness scale state')
+            raise ValueError('Checkpoint is missing recent fitness scale state')
         scale.load_state_dict(payload['recent_fitness_scale'])
         payload['restored_fitness_scale'] = scale
 
     if 'posterior_population' in payload:
         payload.setdefault('population',payload['posterior_population'])
-    if config.replay_coef>0:
+    if config.uses_replay_buffer:
         replay = payload.get('replay_buffer')
         if not isinstance(replay,dict) or 'population' not in payload:
             raise ValueError('Replay checkpoint is missing the candidate pool or population state')
@@ -101,13 +105,14 @@ def load_checkpoint(path, device='cpu'):
 
     policy = make_policy(config,payload['benchmark'].alphabet_size,device)
     policy.load_state_dict(payload['policy'],strict=True)
-    if config.transfer_margin_schedule=='retained-mass' and config.replay_coef>0:
+    conditional = config.training_objective=='conditional-transfer'
+    if conditional and config.transfer_margin_schedule=='retained-mass' and config.replay_coef>0:
         from conditional_transfer.margin import RetainedMassMargin
         schedule = RetainedMassMargin(config)
         schedule.load_state_dict(payload.get('margin_schedule'))
         if 'counter' in payload and schedule.fe!=payload['counter'].queries:
             raise ValueError('Margin checkpoint FE does not match evaluation counter')
-    if config.transfer_teacher=='classifier':
+    if conditional and config.transfer_teacher=='classifier':
         if 'classifier_teacher' not in payload:
             raise ValueError('Checkpoint is missing classifier teacher state')
         if config.replay_coef>0:
