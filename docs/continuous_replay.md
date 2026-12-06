@@ -1,9 +1,9 @@
 # Same-generation conditional transfer
 
 Both transfer losses use one fixed-order autoregressive policy with an
-independent MLP per variable. For each fresh anchor, the teacher endpoints
-are scored at that anchor's generation latent. `--latent-dim 0` gives a
-policy without latent conditioning.
+independent MLP per variable. The default `--latent-dim 0` disables latent
+conditioning. With `--latent-dim 16`, teacher endpoints are scored at the
+fresh anchor's generation latent.
 
 ## Elite view and teacher
 
@@ -24,6 +24,14 @@ Softmax uses temperature 0.5 in signed-rank units. Each anchor keeps only
 elites with raw fitness strictly greater than its own fitness plus
 `--transfer-delta`; the surviving prior probabilities are renormalized.
 The elite view and sampled teacher panel stay fixed across optimizer steps.
+
+Set `--transfer-density-lambda 0.5 --transfer-density-bandwidth 4` to weight
+the empirical prior by inverse density. For each elite, sum
+`exp(-Hamming distance / bandwidth)` over the full unique candidate pool,
+including the elite itself and entries outside the elite view. Multiply the
+quality prior weight by this density to the power `-lambda` before applying
+the raw improvement mask. `lambda=0` is the default. Density weighting adds
+pairwise distance computations and uses Hamming distance as a structural heuristic.
 
 `--transfer-samples 2` draws two endpoints with replacement per eligible
 anchor. `--transfer-samples 0` computes the exact weighted expectation.

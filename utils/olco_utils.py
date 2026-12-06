@@ -53,6 +53,7 @@ def policy_metadata(policy, config):
                              if config.latent_dim else 'teacher endpoints scored unconditionally'),
         'transfer_teacher':config.transfer_teacher,'threshold_mode':'anchor',
         'teacher_prior':('behavior-uniform-solution-mixture' if config.transfer_teacher=='classifier'
+                         else 'empirical-quality-inverse-density' if config.transfer_density_lambda>0
                          else 'empirical-softmax-elite-view'),
         'transfer_teacher_normalization':config.transfer_teacher_normalization,
         'teacher_condition':'strict-fitness-improvement',

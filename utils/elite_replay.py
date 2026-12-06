@@ -43,6 +43,10 @@ class EliteReplayBuffer:
     def _ranked(self):
         return sorted(self._pool.items(),key=lambda pair:(-pair[1]['fitness'],pair[0]))
 
+    def pool_solutions(self):
+        """Stack the full candidate pool in deterministic solution-key order."""
+        return torch.stack([self._pool[key]['solution'] for key in sorted(self._pool)])
+
     def _valid_solutions(self, solutions):
         if self.action_sizes is None:
             return ((solutions==0)|(solutions==1)).all()

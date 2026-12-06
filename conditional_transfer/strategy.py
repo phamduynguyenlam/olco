@@ -107,8 +107,9 @@ class ConditionalOLCO:
             status_without_panel = diagnostics['transfer_teacher_status']
         else:
             elites = buffer.select_elites() if buffer else ()
+            archive = buffer.pool_solutions() if elites and config.transfer_density_lambda>0 else None
             transfer = (ConditionalTransferContext.prepare(X,rewards,elites,config,self.rng(24),
-                                                           prior_diagnostics=diagnostics) if elites else None)
+                                    prior_diagnostics=diagnostics,archive_solutions=archive) if elites else None)
             status_without_panel = ('disabled' if buffer is None else
                                     'no_eligible_anchors' if elites else 'empty_archive')
         if transfer is not None:

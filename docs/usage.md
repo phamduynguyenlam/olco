@@ -8,8 +8,8 @@ python -u run.py --problem qubo --n 128 --epistasis 5 --instance 1 --device cuda
 python -u run.py --problem nk --n 128 --epistasis 4 --instance 1 --transfer-loss relative --device cuda:0 --seed 0
 ```
 
-The first command uses NLL. Both commands reuse the latent that generated each
-anchor. Add `--latent-dim 0` to disable latent conditioning, `--replay-coef 0`
+The first command uses NLL. Add `--latent-dim 16` to enable latent conditioning
+and reuse each anchor's generation latent during training, `--replay-coef 0`
 for fresh PPO only, or `--fresh-ppo-coef 0` for teacher updates only. See the
 [CLI guide](cli.md) and [teacher details](continuous_replay.md).
 

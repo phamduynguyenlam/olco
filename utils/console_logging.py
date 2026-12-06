@@ -20,13 +20,15 @@ def config_log_values(config, out):
               'replay_variant','transfer_weight','transfer_grad_ratio','transfer_delta','transfer_samples',
               'replay_coef_role','teacher_prior','teacher_condition','transfer_projection','transfer_loss',
               'transfer_loss_id','context_mode','effective_latent_dim','transfer_teacher_normalization',
-              'transfer_teacher','threshold_mode')
+              'transfer_teacher','threshold_mode','transfer_density_lambda','transfer_density_bandwidth')
     if config['reward']=='raw':
         values['utility_scale'] = config['utility_scale']
     values.update({key:config[key] for key in fields if key in config})
     if config.get('transfer_teacher')=='classifier':
         values.pop('transfer_teacher_normalization',None)
         values.pop('replay_temperature',None)
+        values.pop('transfer_density_lambda',None)
+        values.pop('transfer_density_bandwidth',None)
         classifier_fields = ('classifier_hidden','classifier_steps','classifier_batch_size','classifier_lr',
                              'classifier_warmup_fe','teacher_uniform_prob','teacher_candidates','teacher_min_mass')
         values.update({key:config[key] for key in classifier_fields})

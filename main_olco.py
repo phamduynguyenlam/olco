@@ -22,7 +22,7 @@ class Config:
     instance: str | None = None
     instance_path: str | None = None
     instance_seed: int = 123
-    latent_dim: int = 16
+    latent_dim: int = 0
     fresh_ppo_coef: float = 1.
     surrogate_clipping: str = 'auto'
     utility_scale: float = 200.
@@ -39,6 +39,8 @@ class Config:
     transfer_weight: str = 'fixed'
     transfer_teacher: str = 'empirical'
     transfer_teacher_normalization: str = 'rank'
+    transfer_density_lambda: float = 0.
+    transfer_density_bandwidth: float = 4.
     classifier_hidden: int = 128
     classifier_steps: int = 50
     classifier_batch_size: int = 128
@@ -107,11 +109,12 @@ class Config:
         if self.latent_dim<0:
             raise ValueError('latent_dim must be nonnegative')
         for name in ('lr','utility_scale','replay_temperature','transfer_eta','transfer_scale_eps',
-                     'transfer_scale_fallback'):
+                     'transfer_scale_fallback','transfer_density_bandwidth'):
             value = getattr(self,name)
             if not math.isfinite(value) or value<=0:
                 raise ValueError(f'{name} must be finite and positive')
-        for name in ('grad_clip','ppo_kl_coef','ppo_entropy_coef','fresh_ppo_coef','replay_coef','transfer_delta'):
+        for name in ('grad_clip','ppo_kl_coef','ppo_entropy_coef','fresh_ppo_coef','replay_coef','transfer_delta',
+                     'transfer_density_lambda'):
             value = getattr(self,name)
             if not math.isfinite(value) or value<0:
                 raise ValueError(f'{name} must be finite and nonnegative')
@@ -122,6 +125,8 @@ class Config:
         if self.fresh_ppo_coef!=1 and self.transfer_weight!='fixed':
             raise ValueError('Changing fresh-ppo-coef requires --transfer-weight fixed')
         if self.transfer_teacher=='classifier':
+            if self.transfer_density_lambda>0:
+                raise ValueError('Inverse-density weighting requires --transfer-teacher empirical')
             if self.transfer_loss!='nll':
                 raise ValueError('Classifier teacher requires --transfer-loss nll; synthetic endpoints have no true fitness gap')
             if self.transfer_weight!='fixed':
@@ -181,7 +186,7 @@ HELP = {
     'instance': 'Instance ID in the benchmark catalog',
     'instance_path': 'Override the bundled instance with a local file or directory',
     'instance_seed': 'Benchmark seed independent of the training seed for generated shapes',
-    'latent_dim': 'Gaussian latent dimension (default 16, use 0 to disable latent conditioning)',
+    'latent_dim': 'Gaussian latent dimension (default 0 disables latent conditioning)',
     'fresh_ppo_coef': 'Fresh PPO weight (0 trains only on eligible transfers)',
     'surrogate_clipping': 'PPO clipping (auto enables it)',
     'utility_scale': 'Raw-fitness leave-one-out advantage scale',
@@ -198,6 +203,8 @@ HELP = {
     'transfer_weight': 'Fixed coefficient or population-start gradient balance',
     'transfer_teacher': 'Historical empirical teacher or classifier-guided NLL teacher',
     'transfer_teacher_normalization': 'Empirical teacher scores (rank is the default)',
+    'transfer_density_lambda': 'Empirical inverse-density exponent (0 disables density weighting)',
+    'transfer_density_bandwidth': 'Empirical density kernel bandwidth in differing variables',
     'classifier_hidden': 'Hidden width of both classifier layers',
     'classifier_steps': 'Classifier Adam updates per ready round',
     'classifier_batch_size': 'Classifier training pairs per update and held-out pairs per round',

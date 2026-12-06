@@ -82,6 +82,8 @@ def method(config):
                  if teacher=='classifier' else
                  f"/teacher={config.get('transfer_teacher_normalization','raw')}"
                  f"/T={config.get('replay_temperature',1.):g}")
+        if teacher=='empirical' and config.get('transfer_density_lambda',0)>0:
+            prior += f"/lambda={config['transfer_density_lambda']:g}/h={config['transfer_density_bandwidth']:g}"
         label = (f"conditional-transfer/{loss}/width={config.get('hidden',64)}"
                  f"/pool={config.get('replay_pool_size',512)}/capacity={config['replay_capacity']}"
                  f"/selection={config.get('replay_selection','diverse')}"

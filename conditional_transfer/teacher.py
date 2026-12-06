@@ -82,7 +82,8 @@ class ConditionalTransferContext:
 
     @classmethod
     @torch.no_grad()
-    def prepare(cls, fresh_x, fresh_rewards, elites, config, generator, *, prior_diagnostics=None):
+    def prepare(cls, fresh_x, fresh_rewards, elites, config, generator, *, prior_diagnostics=None,
+                archive_solutions=None):
         """Build a frozen teacher panel and report prior ESS even without eligible anchors."""
         if not elites:
             return None
@@ -100,6 +101,14 @@ class ConditionalTransferContext:
                 average_rank = (first_rank+past_last_rank-1).to(fitness.dtype)/2
                 teacher_fitness = 2*average_rank/(fitness.numel()-1)-1
         logits = (teacher_fitness-teacher_fitness.max())/config.replay_temperature
+        solutions = None
+        if config.transfer_density_lambda>0:
+            if archive_solutions is None or not len(archive_solutions):
+                raise ValueError('Inverse-density weighting requires the evaluated candidate pool')
+            solutions = torch.stack([entry['solution'].detach() for entry in elites])
+            distances = torch.cdist(solutions.double(),archive_solutions.double(),p=0)
+            log_density = torch.logsumexp(-distances/config.transfer_density_bandwidth,dim=1)
+            logits = logits-config.transfer_density_lambda*log_density
         if prior_diagnostics is not None:
             prior_diagnostics['transfer_prior_ess'] = logits.softmax(0).square().sum().reciprocal().item()
         rewards = fresh_rewards.detach().to(device='cpu',dtype=torch.double)
@@ -110,7 +119,8 @@ class ConditionalTransferContext:
         eligible = eligible[rows]
         weights = logits.expand_as(eligible).masked_fill(~eligible,-torch.inf).softmax(-1)
         gap = ((weights*fitness).sum(-1)-rewards[rows]).mean().item()
-        solutions = torch.stack([entry['solution'].detach() for entry in elites])
+        if solutions is None:
+            solutions = torch.stack([entry['solution'].detach() for entry in elites])
         if config.transfer_samples:
             columns = torch.multinomial(weights,config.transfer_samples,replacement=True,generator=generator)
             row_ids = torch.arange(len(rows))[:,None].expand_as(columns)

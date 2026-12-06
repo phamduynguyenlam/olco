@@ -2,9 +2,9 @@
 
 `python run.py` runs black-box optimization with one masked MLP per variable
 and a conditional teacher from previously evaluated elites. It supports
-binary and mixed-categorical benchmarks. Training uses the same latent that
-generated each fresh anchor. The default is 16 latent dimensions, hidden
-width 64, two layers, and fixed PPO/transfer coefficients of 1.
+binary and mixed-categorical benchmarks. The default is latent dimension 0,
+hidden width 64, two layers, and fixed PPO/transfer coefficients of 1. With
+`--latent-dim 16`, training reuses each fresh anchor's generation latent.
 
 OLCO and RL-EDA use the shared [benchmark catalog](problems/README.md).
 Choose the problem shape and `--instance` to select a bundled instance.

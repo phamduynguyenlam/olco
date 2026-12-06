@@ -36,6 +36,8 @@ def prepare(cfg, rewards=FITNESS):
     {'transfer_weight':'other'}, {'transfer_grad_ratio':1.}, {'transfer_grad_ratio':float('nan')},
     {'transfer_delta':-1.}, {'transfer_samples':-1}, {'transfer_samples':1.5},
     {'replay_temperature':0.},
+    {'transfer_density_lambda':-1.}, {'transfer_density_bandwidth':0.},
+    {'transfer_teacher':'classifier','transfer_density_lambda':.5},
 ])
 def test_validation(changes):
     with pytest.raises(ValueError):
@@ -47,10 +49,10 @@ def test_conditional_only_requires_fixed_weight():
         config(fresh_ppo_coef=0.,transfer_weight='grad')
 
 
-def test_conditional_transfer_defaults_and_explicit_no_latent(monkeypatch):
+def test_conditional_transfer_defaults_without_latent_and_explicit_latent(monkeypatch):
     arguments = []
     cfg = Config(**vars(parser().parse_args(arguments))).validate()
-    assert cfg.latent_dim==16
+    assert cfg.latent_dim==0
     assert (cfg.hidden,cfg.layers,cfg.fresh_ppo_coef,cfg.replay_coef,cfg.transfer_weight)==(64,2,1.,1.,'fixed')
     assert (cfg.replay_temperature,cfg.transfer_teacher_normalization)==(.5,'rank')
     assert (cfg.batch_size,cfg.budget,cfg.ppo_epochs,cfg.lr,cfg.resolved_reward)==(10,10_000,50,.001,'rank')
@@ -60,8 +62,8 @@ def test_conditional_transfer_defaults_and_explicit_no_latent(monkeypatch):
     assert replace(cfg,replay_capacity=4).validate().replay_selection=='top'
     with pytest.raises(ValueError,match='capacity >= topk'):
         replace(cfg,replay_capacity=4,replay_selection='diverse').validate()
-    explicit = Config(**vars(parser().parse_args(arguments+['--latent-dim','0']))).validate()
-    assert explicit.latent_dim==0
+    explicit = Config(**vars(parser().parse_args(arguments+['--latent-dim','16']))).validate()
+    assert explicit.latent_dim==16
     relative = Config(**vars(parser().parse_args(arguments+['--transfer-loss','relative']))).validate()
     assert (relative.replay_selection,relative.transfer_teacher_normalization,relative.replay_temperature)==('top','rank',.5)
     assert relative.ppo_uniform_mix==.02
@@ -70,16 +72,14 @@ def test_conditional_transfer_defaults_and_explicit_no_latent(monkeypatch):
     override = Config(**vars(parser().parse_args(arguments+controls))).validate()
     assert override.ppo_uniform_mix==.01
     assert (override.replay_selection,override.transfer_teacher_normalization,override.replay_temperature)==('diverse','elite-zscore',1.)
-    assert Config().latent_dim==16
-
     def unexpected(*args,**kwargs):
         pytest.fail('Unconditional transfer requested Gaussian noise')
 
     monkeypatch.setattr(torch,'randn',unexpected)
-    strategy = ConditionalOLCO(config(latent_dim=0,batch_size=4,transfer_weight='fixed'),2,'cpu')
+    strategy = ConditionalOLCO(replace(cfg,n=4,hidden=5,layers=1,embedding_dim=3,ppo_epochs=2),2,'cpu')
     assert not strategy.policy.latent_parameters()
-    strategy.updateDistribution(strategy.sample_solutions(),torch.ones(4))
-    result = strategy.updateDistribution(strategy.sample_solutions(),torch.zeros(4))
+    strategy.updateDistribution(strategy.sample_solutions(4),torch.ones(4))
+    result = strategy.updateDistribution(strategy.sample_solutions(4),torch.zeros(4))
     assert result['transfer_valid_anchors']==4
 
 
@@ -99,6 +99,26 @@ def test_teacher_zscore_uses_full_elite_view_and_keeps_raw_margin():
     tied = tuple(dict(solution=x,fitness=2.) for x in X[1:])
     equal = ConditionalTransferContext.prepare(X,torch.zeros(4),tied,cfg,torch.Generator().manual_seed(7))
     torch.testing.assert_close(equal.weights,torch.full_like(equal.weights,1/3))
+
+
+def test_density_prior_uses_nonelite_history_and_preserves_raw_eligibility():
+    cfg = config(transfer_samples=0,transfer_density_lambda=.5,transfer_density_bandwidth=4.,transfer_delta=1.)
+    archive = torch.tensor([[0,0,0,0],[1,1,1,1],[0,0,0,1],[0,0,1,0]])
+    elites = [dict(solution=x,fitness=fitness) for x,fitness in zip(archive[:2],[5.,6.],strict=True)]
+    rewards = torch.tensor([3.,4.,5.,8.])
+    diagnostics = {}
+    panel = ConditionalTransferContext.prepare(X,rewards,elites,cfg,torch.Generator().manual_seed(7),
+                                                archive_solutions=archive,prior_diagnostics=diagnostics)
+    density = torch.tensor([1+math.exp(-1)+2*math.exp(-.25),1+math.exp(-1)+2*math.exp(-.75)],dtype=torch.double)
+    expected = torch.tensor([0.,.5],dtype=torch.double).exp()/density.sqrt()
+    expected /= expected.sum()
+    assert panel.anchor_rows.tolist()==[0,1]
+    torch.testing.assert_close(panel.weights[0],expected)
+    assert panel.weights[1].tolist()==[0.,1.]
+    assert diagnostics['transfer_prior_ess']==pytest.approx(1/expected.square().sum().item())
+    baseline = ConditionalTransferContext.prepare(X,rewards,elites,replace(cfg,transfer_density_lambda=0.),
+                                                    torch.Generator().manual_seed(7))
+    assert panel.weights[0,1]>baseline.weights[0,1]
 
 
 def test_teacher_rank_uses_full_elite_view_and_averages_ties():

@@ -31,8 +31,8 @@ regression. Finite panels do not guarantee improvement.
 Use `--transfer-loss relative` to select this loss. Relative defaults to recent
 dispersion. `--transfer-scale-mode fixed --transfer-scale VALUE` uses a
 positive constant. NLL remains the default transfer loss. The defaults are
-16 latent dimensions, hidden width 64, two layers, and fixed PPO/transfer
-coefficients of 1. Use `--latent-dim 0` for unconditional transfer.
+latent dimension 0, hidden width 64, two layers, and fixed PPO/transfer
+coefficients of 1. Use `--latent-dim 16` for latent conditioning.
 
 The historical prior uses the top 128 elites and signed ranks at temperature
 0.5. The strict improvement threshold and the relative target use raw fitness

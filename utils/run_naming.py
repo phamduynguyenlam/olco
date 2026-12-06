@@ -51,6 +51,8 @@ def run_directory_name(config, started_at=None):
     problem = problem_label(config.problem,config.n,config.epistasis,
                             config.instance_source,config.instance,config.seed,**bot)
     ignored = {'transfer_teacher'}
+    if config.transfer_density_lambda==0:
+        ignored.update(('transfer_density_lambda','transfer_density_bandwidth'))
     if config.transfer_teacher=='classifier':
         ignored.update(('replay_temperature','transfer_teacher_normalization'))
     settings = tuple((key,value) for key,value in config.to_dict().items()
@@ -62,6 +64,8 @@ def run_directory_name(config, started_at=None):
     mode = 'ct-relative' if config.transfer_loss=='relative' else 'replay-conditional-transfer'
     if config.transfer_teacher=='classifier':
         mode = 'ct-classifier'
+    elif config.transfer_density_lambda>0:
+        mode = f'{mode}-density' if config.transfer_loss=='relative' else 'ct-nll-density'
     prefix = 'olco-pv'
     if config.fresh_ppo_coef!=1:
         prefix += f'-ppo{config.fresh_ppo_coef:g}'

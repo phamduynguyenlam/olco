@@ -8,7 +8,7 @@ transfer.
 | --- | --- |
 | `--problem`, `--n`, `--epistasis`, `--instance` | Select QUBO, NK, NK3, BoT or NAS-Bench-101 from the [catalog](../problems/README.md). |
 | `--instance-path`, `--instance-seed` | Override the catalog path or seed generation for unbundled shapes. |
-| `--latent-dim`, `--hidden`, `--layers`, `--embedding-dim` | Fixed-order AR with an independent MLP per variable. Default is 16 latent dimensions, two hidden layers of width 64 and a 16-dimensional embedding. Use `--latent-dim 0` to disable latent conditioning. |
+| `--latent-dim`, `--hidden`, `--layers`, `--embedding-dim` | Fixed-order AR with an independent MLP per variable. Defaults are latent dimension 0, two hidden layers of width 64 and a 16-dimensional embedding. Use `--latent-dim 16` for latent conditioning. |
 | `--transfer-loss nll` or `relative` | Select the auxiliary loss. NLL is the default. |
 | `--transfer-teacher empirical` or `classifier` | Empirical is the default. Classifier supports NLL with a fixed coefficient. |
 | `--classifier-hidden`, `--classifier-steps`, `--classifier-batch-size`, `--classifier-lr`, `--classifier-warmup-fe` | Classifier defaults are 128, 50, 128, 0.001 and 200 past FE. |
