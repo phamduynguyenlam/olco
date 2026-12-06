@@ -19,7 +19,7 @@ transfer.
 | `--fresh-ppo-coef`, `--replay-coef`, `--transfer-weight` | Default 1 / 1 fixed. Use `--replay-coef 0` for fresh-only or `--fresh-ppo-coef 0` for transfer-only. |
 | `--transfer-eta`, `--transfer-scale-mode`, `--transfer-scale-window`, `--transfer-scale` | Relative target coefficient and scale. The default scale is recent raw-fitness dispersion. |
 | `--reward`, `--utility-scale` | Signed rank by default. Raw reward uses leave-one-out advantages divided by the chosen scale. |
-| `--surrogate-clipping`, `--ppo-clip`, `--ppo-kl-coef`, `--ppo-entropy-coef`, `--ppo-uniform-mix` | Clipping enabled at 0.2, KL 1, entropy 0. Uniform mix defaults to 0.005 for NLL and 0.02 for relative. Both PPO references use the behavior policy at the original generation context. |
+| `--surrogate-clipping`, `--ppo-clip`, `--ppo-kl-coef`, `--ppo-entropy-coef`, `--ppo-uniform-mix` | Clipping enabled at 0.2, KL 1, entropy 0. Uniform mix defaults to 0.01 for both NLL and relative. Both PPO references use the behavior policy at the original generation context. |
 | `--budget`, `--batch-size`, `--ppo-epochs`, `--lr`, `--grad-clip` | 10,000 FE, population 10, 50 full-batch Adam steps with state reset per population, LR 0.001, gradient norm cap 10. |
 | `--seed`, `--device`, `--log-every`, `--save-every`, `--out` | Training seed, compute device and output settings. |
 

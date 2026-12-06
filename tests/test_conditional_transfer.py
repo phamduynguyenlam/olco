@@ -57,7 +57,7 @@ def test_conditional_transfer_defaults_without_latent_and_explicit_latent(monkey
     assert (cfg.replay_temperature,cfg.transfer_teacher_normalization)==(.5,'rank')
     assert (cfg.batch_size,cfg.budget,cfg.ppo_epochs,cfg.lr,cfg.resolved_reward)==(10,10_000,50,.001,'rank')
     assert (cfg.ppo_kl_coef,cfg.ppo_clip,cfg.ppo_entropy_coef,cfg.grad_clip)==(1.,.2,0.,10.)
-    assert (cfg.transfer_loss,cfg.transfer_samples,cfg.ppo_uniform_mix)==('nll',2,.005)
+    assert (cfg.transfer_loss,cfg.transfer_samples,cfg.ppo_uniform_mix)==('nll',2,.01)
     assert (cfg.replay_pool_size,cfg.replay_capacity,cfg.replay_selection)==(512,128,'top')
     assert replace(cfg,replay_capacity=4).validate().replay_selection=='top'
     with pytest.raises(ValueError,match='capacity >= topk'):
@@ -66,11 +66,11 @@ def test_conditional_transfer_defaults_without_latent_and_explicit_latent(monkey
     assert explicit.latent_dim==16
     relative = Config(**vars(parser().parse_args(arguments+['--transfer-loss','relative']))).validate()
     assert (relative.replay_selection,relative.transfer_teacher_normalization,relative.replay_temperature)==('top','rank',.5)
-    assert relative.ppo_uniform_mix==.02
-    controls = ['--ppo-uniform-mix','0.01','--replay-selection','diverse',
+    assert relative.ppo_uniform_mix==.01
+    controls = ['--ppo-uniform-mix','0.005','--replay-selection','diverse',
                 '--transfer-teacher-normalization','elite-zscore','--replay-temperature','1']
     override = Config(**vars(parser().parse_args(arguments+controls))).validate()
-    assert override.ppo_uniform_mix==.01
+    assert override.ppo_uniform_mix==.005
     assert (override.replay_selection,override.transfer_teacher_normalization,override.replay_temperature)==('diverse','elite-zscore',1.)
     def unexpected(*args,**kwargs):
         pytest.fail('Unconditional transfer requested Gaussian noise')

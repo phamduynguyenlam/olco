@@ -29,7 +29,7 @@ class Config:
     ppo_kl_coef: float = 1.
     ppo_clip: float = .2
     ppo_entropy_coef: float = 0.
-    ppo_uniform_mix: float | None = None
+    ppo_uniform_mix: float = .01
     replay_pool_size: int = 512
     replay_capacity: int = 128
     replay_topk: int = 64
@@ -82,8 +82,6 @@ class Config:
     threads: int = 1
 
     def __post_init__(self):
-        if self.ppo_uniform_mix is None:
-            self.ppo_uniform_mix = .005 if self.transfer_loss=='nll' else .02
         if self.instance is None:
             self.instance = '1' if self.problem=='qubo' and self.instance_source!='generated' else '0'
 
@@ -205,7 +203,7 @@ HELP = {
     'ppo_kl_coef': 'Old-to-live KL coefficient',
     'ppo_clip': 'PPO ratio clipping epsilon',
     'ppo_entropy_coef': 'Entropy bonus coefficient',
-    'ppo_uniform_mix': 'Uniform action mass (default 0.005 for NLL, 0.02 for relative)',
+    'ppo_uniform_mix': 'Uniform action mass (default 0.01)',
     'replay_pool_size': 'Maximum number of unique past candidates',
     'replay_capacity': 'Maximum elite view size',
     'replay_topk': 'Mandatory highest-fitness entries in the diverse replay view',
@@ -264,7 +262,7 @@ def parser():
                                   formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     for field in fields(Config):
         default = field.default
-        value_type = (float if field.name in ('ppo_uniform_mix','transfer_scale') else
+        value_type = (float if field.name=='transfer_scale' else
                       type(default) if default is not None else str)
         cli.add_argument('--'+field.name.replace('_','-'), type=value_type, default=default,
                          choices=CHOICES.get(field.name), help=HELP.get(field.name))

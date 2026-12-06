@@ -55,6 +55,7 @@ def _config_from_checkpoint(payload, saved):
     saved.setdefault('replay_temperature',1.)
     saved.setdefault('replay_selection','diverse')
     saved.setdefault('latent_dim',16)
+    saved.setdefault('ppo_uniform_mix',.02 if saved.get('transfer_loss')=='relative' else .005)
     config = Config(**saved).validate()
     if payload.get('transfer_teacher',config.transfer_teacher)!=config.transfer_teacher:
         raise ValueError('Checkpoint teacher mode does not match its config')
