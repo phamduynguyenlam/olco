@@ -51,6 +51,8 @@ def run_directory_name(config, started_at=None):
     problem = problem_label(config.problem,config.n,config.epistasis,
                             config.instance_source,config.instance,config.seed,**bot)
     ignored = {'transfer_teacher'}
+    if config.transfer_margin_schedule=='fixed':
+        ignored.update(key for key in config.to_dict() if key.startswith('transfer_margin_'))
     if config.transfer_density_lambda==0:
         ignored.update(('transfer_density_lambda','transfer_density_bandwidth'))
     if config.transfer_teacher=='classifier':
@@ -66,6 +68,8 @@ def run_directory_name(config, started_at=None):
         mode = 'ct-classifier'
     elif config.transfer_density_lambda>0:
         mode = f'{mode}-density' if config.transfer_loss=='relative' else 'ct-nll-density'
+    if config.transfer_margin_schedule=='retained-mass':
+        mode = f'ct-{config.transfer_loss}-margin'
     prefix = 'olco-pv'
     if config.fresh_ppo_coef!=1:
         prefix += f'-ppo{config.fresh_ppo_coef:g}'

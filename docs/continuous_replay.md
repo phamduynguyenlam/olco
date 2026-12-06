@@ -33,6 +33,19 @@ quality prior weight by this density to the power `-lambda` before applying
 the raw improvement mask. `lambda=0` is the default. Density weighting adds
 pairwise distance computations and uses Hamming distance as a structural heuristic.
 
+`--transfer-margin-schedule retained-mass` enables an adaptive margin for the
+empirical teacher. The default `fixed` uses `--transfer-delta` as before.
+Adaptive mode starts at zero and requires `--transfer-delta 0`. After 200 FE,
+it picks the largest observed positive gap (or zero) at which at least 80%
+of anchors with a base teacher retain at least 80% of their margin-zero prior
+mass. The strict comparison is `fitness(elite) - fitness(anchor) > margin`,
+including at ties. The margin moves 20% toward higher targets each round and
+drops immediately to a lower target. With no base teacher it resets to zero.
+The calculation uses the active empirical prior on the elite view, including
+inverse-density weights when enabled. Logs report the applied and target
+margins, retention, and unique endpoints. The checkpoint saves the previous
+margin and elapsed FE.
+
 `--transfer-samples 2` draws two endpoints with replacement per eligible
 anchor. `--transfer-samples 0` computes the exact weighted expectation.
 `transfer_prior_ess` measures effective support before conditioning and is

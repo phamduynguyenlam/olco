@@ -13,6 +13,10 @@ def config_log_values(config, out):
     fields = ('optimizer','objective_id','ratio_scope','kl_direction','surrogate_clipping',
               'fresh_training_context','ppo_ratio_reference','ppo_kl_reference')
     values.update({key:config[key] for key in fields if key in config})
+    if 'transfer_margin_schedule' in config:
+        values['transfer_margin_schedule'] = config['transfer_margin_schedule']
+        if config['transfer_margin_schedule']=='retained-mass':
+            values.update({key:value for key,value in config.items() if key.startswith('transfer_margin_')})
     values.update(reward=config['reward'],baseline=config.get('effective_baseline','none'))
     fields = ('policy_arch','latent_dim','hidden','layers','ppo_clip','ppo_entropy_coef',
               'ppo_uniform_mix','ppo_epochs','lr','grad_clip','fresh_ppo_coef','replay_pool_size',

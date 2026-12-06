@@ -9,6 +9,7 @@ from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
 from .classifier import CLASSIFIER_FIELDS, ClassifierTeacher
 from .classifier_panel import PANEL_FIELDS, prepare_classifier_panel
+from .margin import MARGIN_FIELDS, RetainedMassMargin
 from .scale import RecentFitnessScale
 from .trainer import train_same_generation
 from conditional_transfer.teacher import TRANSFER_FIELDS, ConditionalTransferContext
@@ -31,6 +32,8 @@ class ConditionalOLCO:
         action_sizes = self.policy.action_sizes or (alphabet_size,)*config.n
         self.classifier = (ClassifierTeacher(config,action_sizes,device)
                            if config.transfer_teacher=='classifier' and config.replay_coef>0 else None)
+        self.margin_schedule = (RetainedMassMargin(config)
+                                if config.transfer_margin_schedule=='retained-mass' and config.replay_coef>0 else None)
         self.population = self.generator_updates = 0
         self._rollout = self._behavior = None
 
@@ -46,12 +49,15 @@ class ConditionalOLCO:
             state['recent_fitness_scale'] = self.fitness_scale.state_dict()
         if self.config.transfer_teacher=='classifier':
             state['classifier_teacher'] = self.classifier.state_dict() if self.classifier is not None else None
+        if self.margin_schedule is not None:
+            state['margin_schedule'] = self.margin_schedule.state_dict()
         return state
 
     def load_round_state(self, payload):
         """Restore the strategy and its RNG at a saved population boundary."""
-        if payload['resolved_config'].transfer_teacher!=self.config.transfer_teacher:
-            raise ValueError('Checkpoint teacher mode does not match strategy')
+        saved = payload['resolved_config']
+        if (saved.transfer_teacher,saved.transfer_margin_schedule)!=(self.config.transfer_teacher,self.config.transfer_margin_schedule):
+            raise ValueError('Checkpoint teacher mode or margin schedule does not match strategy')
         self.policy.load_state_dict(payload['policy'])
         self.optimizer.load_state_dict(deepcopy(payload['generator_optimizer']))
         if self.replay_buffer is not None:
@@ -60,6 +66,8 @@ class ConditionalOLCO:
             self.fitness_scale.load_state_dict(payload['recent_fitness_scale'])
         if self.classifier is not None:
             self.classifier.load_state_dict(payload['classifier_teacher'])
+        if self.margin_schedule is not None:
+            self.margin_schedule.load_state_dict(payload['margin_schedule'])
         self.population,self.generator_updates = payload['population'],payload['generator_updates']
         self._rollout = self._behavior = None
         restore_rng_state(payload)
@@ -109,7 +117,13 @@ class ConditionalOLCO:
             elites = buffer.select_elites() if buffer else ()
             archive = buffer.pool_solutions() if elites and config.transfer_density_lambda>0 else None
             transfer = (ConditionalTransferContext.prepare(X,rewards,elites,config,self.rng(24),
-                                    prior_diagnostics=diagnostics,archive_solutions=archive) if elites else None)
+                        prior_diagnostics=diagnostics,archive_solutions=archive,
+                        margin_schedule=self.margin_schedule) if elites else None)
+            if self.margin_schedule is not None and not elites:
+                diagnostics.update(self.margin_schedule.advance(len(X)))
+            elif buffer is None and config.transfer_margin_schedule=='retained-mass':
+                diagnostics.update(dict.fromkeys(MARGIN_FIELDS))
+                diagnostics['transfer_margin_status'] = 'disabled'
             status_without_panel = ('disabled' if buffer is None else
                                     'no_eligible_anchors' if elites else 'empty_archive')
         if transfer is not None:

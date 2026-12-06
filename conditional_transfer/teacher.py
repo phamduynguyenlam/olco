@@ -83,7 +83,7 @@ class ConditionalTransferContext:
     @classmethod
     @torch.no_grad()
     def prepare(cls, fresh_x, fresh_rewards, elites, config, generator, *, prior_diagnostics=None,
-                archive_solutions=None):
+                archive_solutions=None, margin_schedule=None):
         """Build a frozen teacher panel and report prior ESS even without eligible anchors."""
         if not elites:
             return None
@@ -112,7 +112,14 @@ class ConditionalTransferContext:
         if prior_diagnostics is not None:
             prior_diagnostics['transfer_prior_ess'] = logits.softmax(0).square().sum().reciprocal().item()
         rewards = fresh_rewards.detach().to(device='cpu',dtype=torch.double)
-        eligible = fitness[None,:] > rewards[:,None]+config.transfer_delta
+        gaps = fitness[None,:]-rewards[:,None]
+        if margin_schedule is None:
+            eligible = fitness[None,:] > rewards[:,None]+config.transfer_delta
+        else:
+            margin_metrics = margin_schedule.advance(len(fresh_x),gaps,logits)
+            if prior_diagnostics is not None:
+                prior_diagnostics.update(margin_metrics)
+            eligible = (gaps>margin_schedule.margin)&logits.isfinite()
         rows = eligible.any(-1).nonzero(as_tuple=True)[0]
         if not len(rows):
             return None
@@ -126,8 +133,10 @@ class ConditionalTransferContext:
             row_ids = torch.arange(len(rows))[:,None].expand_as(columns)
         else:
             row_ids,columns = eligible.nonzero(as_tuple=True)
+        if margin_schedule is not None and prior_diagnostics is not None:
+            prior_diagnostics['transfer_unique_endpoints'] = columns.unique().numel()
         device = fresh_x.device
-        gaps = fitness[None,:]-rewards[rows,None]
+        gaps = gaps[rows]
         if config.transfer_samples:
             gaps = gaps.gather(1,columns)
         return cls(config,rows.to(device),solutions.to(device),weights.to(device),eligible.to(device),

@@ -51,6 +51,11 @@ class Config:
     teacher_min_mass: float = .001
     transfer_grad_ratio: float = .25
     transfer_delta: float = 0.
+    transfer_margin_schedule: str = 'fixed'
+    transfer_margin_retain: float = .8
+    transfer_margin_anchor_fraction: float = .8
+    transfer_margin_rise: float = .2
+    transfer_margin_warmup_fe: int = 200
     transfer_samples: int = 2
     transfer_loss: str = 'nll'
     transfer_eta: float = .1
@@ -124,6 +129,12 @@ class Config:
             raise ValueError('Disabling fresh PPO requires a positive replay-coef')
         if self.fresh_ppo_coef!=1 and self.transfer_weight!='fixed':
             raise ValueError('Changing fresh-ppo-coef requires --transfer-weight fixed')
+        if self.transfer_margin_schedule=='retained-mass':
+            if self.transfer_teacher!='empirical' or self.transfer_delta!=0:
+                raise ValueError('retained-mass requires --transfer-teacher empirical and --transfer-delta 0')
+            if self.transfer_margin_warmup_fe<0 or not all(0<value<=1 for value in (
+                    self.transfer_margin_retain,self.transfer_margin_anchor_fraction,self.transfer_margin_rise)):
+                raise ValueError('Margin warmup must be nonnegative and margin fractions must be in (0,1]')
         if self.transfer_teacher=='classifier':
             if self.transfer_density_lambda>0:
                 raise ValueError('Inverse-density weighting requires --transfer-teacher empirical')
@@ -173,6 +184,7 @@ CHOICES = {
     'replay_selection': ('top','diverse'),
     'transfer_weight': ('fixed','grad'),
     'transfer_teacher': ('empirical','classifier'),
+    'transfer_margin_schedule': ('fixed','retained-mass'),
     'transfer_teacher_normalization': ('rank','elite-zscore','raw'),
     'transfer_loss': ('nll','relative'),
     'transfer_scale_mode': ('recent-std','fixed'),
@@ -215,6 +227,11 @@ HELP = {
     'teacher_min_mass': 'Minimum estimated classifier teacher mass per anchor',
     'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
     'transfer_delta': 'Strict raw-fitness improvement margin',
+    'transfer_margin_schedule': 'Fixed margin or adaptive empirical retained prior mass',
+    'transfer_margin_retain': 'Required retained mass fraction per protected anchor',
+    'transfer_margin_anchor_fraction': 'Required fraction of protected anchors with positive base mass',
+    'transfer_margin_rise': 'Fraction of an upward margin change applied each round',
+    'transfer_margin_warmup_fe': 'Evaluations through which the adaptive margin stays zero',
     'transfer_samples': 'Teacher draws per eligible anchor (0 uses exact weights)',
     'transfer_loss': 'Teacher NLL (default) or relative raw MSE',
     'transfer_eta': 'Relative target multiplier',

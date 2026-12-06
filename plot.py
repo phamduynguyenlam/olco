@@ -84,6 +84,10 @@ def method(config):
                  f"/T={config.get('replay_temperature',1.):g}")
         if teacher=='empirical' and config.get('transfer_density_lambda',0)>0:
             prior += f"/lambda={config['transfer_density_lambda']:g}/h={config['transfer_density_bandwidth']:g}"
+        if config.get('transfer_margin_schedule')=='retained-mass':
+            prior += (f"/margin=retained-mass/{config['transfer_margin_retain']:g}"
+                      f"/{config['transfer_margin_anchor_fraction']:g}/{config['transfer_margin_rise']:g}"
+                      f"/warmup={config['transfer_margin_warmup_fe']}")
         label = (f"conditional-transfer/{loss}/width={config.get('hidden',64)}"
                  f"/pool={config.get('replay_pool_size',512)}/capacity={config['replay_capacity']}"
                  f"/selection={config.get('replay_selection','diverse')}"

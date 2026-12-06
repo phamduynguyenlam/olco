@@ -100,6 +100,12 @@ def load_checkpoint(path, device='cpu'):
 
     policy = make_policy(config,payload['benchmark'].alphabet_size,device)
     policy.load_state_dict(payload['policy'],strict=True)
+    if config.transfer_margin_schedule=='retained-mass' and config.replay_coef>0:
+        from conditional_transfer.margin import RetainedMassMargin
+        schedule = RetainedMassMargin(config)
+        schedule.load_state_dict(payload.get('margin_schedule'))
+        if 'counter' in payload and schedule.fe!=payload['counter'].queries:
+            raise ValueError('Margin checkpoint FE does not match evaluation counter')
     if config.transfer_teacher=='classifier':
         if 'classifier_teacher' not in payload:
             raise ValueError('Checkpoint is missing classifier teacher state')
