@@ -10,7 +10,7 @@ from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
 from .classifier import CLASSIFIER_FIELDS, ClassifierTeacher
 from .improvement_teacher import (TEACHER_NLL_FIELDS, TEACHER_SELECTION_FIELDS,
-                                  ImprovementTeacherContext, SampledTeacherContext)
+                                  ImprovementTeacherContext, SampledTeacherContext, VerifiedTeacherEndpoints)
 from .margin import MARGIN_FIELDS, RetainedMassMargin
 from .scale import RecentFitnessScale
 from .trainer import train_improvement_teacher, train_pairwise, train_same_generation
@@ -21,6 +21,9 @@ REPLAY_METRICS = ('fresh_policy_loss','replay_enabled','replay_pool_size','repla
                   'replay_batch_size','replay_nll_before','replay_nll_after','replay_loss_weighted','replay_seconds')
 CLASSIFIER_METRICS = (*CLASSIFIER_FIELDS,*TEACHER_SELECTION_FIELDS,*TEACHER_NLL_FIELDS,
                       'transfer_teacher_status','ppo_entropy_bonus')
+VERIFIED_TEACHER_METRICS = ('fresh_evaluations','fresh_mean_reward','teacher_evaluated_count',
+                            'teacher_fallback_evaluations','teacher_verified_count','teacher_verified_fraction',
+                            'teacher_evaluated_best','teacher_evaluated_mean')
 
 
 class ConditionalOLCO:
@@ -107,25 +110,37 @@ class ConditionalOLCO:
         thresholds,metrics = self.classifier.thresholds(rewards)
         return thresholds,{**self.classifier.fit(thresholds,self.rng(30),self.rng(34)),**metrics}
 
-    def updateDistribution(self, X, rewards):
+    def updateDistribution(self, X, rewards, *, teacher_count=0, evaluate_teacher=None):
         if self._rollout is None or X is not self._rollout[0]:
             raise ValueError('Update requires the freshly sampled population')
         _,latent,old,order = self._rollout
+        if self.config.teacher_evaluation=='verified':
+            if not 0<=teacher_count<=len(X) or evaluate_teacher is None:
+                raise ValueError('Verified teacher mode needs an evaluator and a valid endpoint budget')
+        elif teacher_count or evaluate_teacher is not None:
+            raise ValueError('Additional teacher evaluations require verified teacher mode')
+        evaluated_X,evaluated_rewards = X,rewards
         if self.config.training_objective=='pairwise':
             count,metrics = self._update_pairwise(X,rewards)
         elif self.config.uses_teacher_actor:
             count,metrics = self._update_teacher_actor(X,rewards,latent,old,order)
         elif self.config.uses_hybrid_classifier:
-            count,metrics = self._update_classifier_hybrid(X,rewards,latent,old)
+            count,metrics,extra = self._update_classifier_hybrid(X,rewards,latent,old,teacher_count,evaluate_teacher)
+            if extra is not None:
+                evaluated_X = torch.cat((X,extra[0]))
+                evaluated_rewards = torch.cat((rewards,extra[1]))
+                latent = latent.new_empty(len(evaluated_X),0)
+            if self.classifier is not None:
+                self.classifier.observe(evaluated_X,evaluated_rewards)
         else:
             count,metrics = self._update_conditional(X,rewards,latent,old)
         self.generator_updates += count
         if self.replay_buffer is not None:
-            self.replay_buffer.add(X,rewards,latent,self.population)
+            self.replay_buffer.add(evaluated_X,evaluated_rewards,latent,self.population)
         self.population += 1
         self._rollout = self._behavior = None
         return {**metrics,'generator_updates':self.generator_updates,
-                'population_unique_fraction':len(X.unique(dim=0))/len(X)}
+                'population_unique_fraction':len(evaluated_X.unique(dim=0))/len(evaluated_X)}
 
     def _update_pairwise(self, X, rewards):
         config,buffer = self.config,self.replay_buffer
@@ -173,41 +188,71 @@ class ConditionalOLCO:
         self.classifier.observe(X,rewards)
         return count,metrics
 
-    def _update_classifier_hybrid(self, X, rewards, latent, old):
+    def _verify_teacher_endpoints(self, context, thresholds, latent, teacher_count, evaluate):
+        if not teacher_count:
+            return None,None,dict(teacher_evaluated_count=0,teacher_fallback_evaluations=0,teacher_verified_count=0)
+        if context is None:
+            fallback = self._behavior.sample(latent[:teacher_count],generator=self.rng(42,latent.device))
+            return None,(fallback,evaluate(fallback)),dict(teacher_evaluated_count=0,
+                teacher_fallback_evaluations=teacher_count,teacher_verified_count=0)
+        indices = context.sample_indices(1,self.rng(33))[:teacher_count,0]
+        endpoints = context.pool[indices.to(context.pool.device)]
+        fitness = evaluate(endpoints)
+        passed = fitness>thresholds[:teacher_count].to(fitness.device)
+        verified = endpoints[passed]
+        count = len(verified)
+        metrics = dict(teacher_evaluated_count=teacher_count,teacher_fallback_evaluations=0,
+                       teacher_verified_count=count,teacher_verified_fraction=count/teacher_count,
+                       teacher_evaluated_best=fitness.max().item(),teacher_evaluated_mean=fitness.mean().item(),
+                       teacher_train_endpoints=count,teacher_train_endpoints_unique=len(verified.unique(dim=0)),
+                       teacher_selected_novel_count=context.novel[indices].sum().item(),
+                       teacher_selected_novel_fraction=context.novel[indices].double().mean().item())
+        return (VerifiedTeacherEndpoints(verified) if count else None),(endpoints,fitness),metrics
+
+    def _update_classifier_hybrid(self, X, rewards, latent, old, teacher_count, evaluate_teacher):
         config = self.config
         started = perf_counter()
         context = None
+        thresholds = None
         diagnostics = dict(transfer_classifier_status='disabled',transfer_classifier_ready=False)
         if self.classifier is not None:
             thresholds,diagnostics = self._fit_classifier(rewards)
-            if diagnostics['transfer_classifier_ready']:
+            if diagnostics['transfer_classifier_ready'] and (evaluate_teacher is None or teacher_count):
                 context = SampledTeacherContext.prepare(self.classifier,self._behavior,latent,thresholds,
                                                         self.rng(32,X.device))
                 diagnostics.update(context.metrics)
         status = 'active' if context is not None else diagnostics['transfer_classifier_status']
+        extra = None
+        if evaluate_teacher is not None:
+            context,extra,verified = self._verify_teacher_endpoints(
+                context,thresholds,latent,teacher_count,evaluate_teacher)
+            diagnostics.update(verified,fresh_evaluations=len(X),fresh_mean_reward=rewards.mean().item())
+            if context is None and status=='active':
+                status = 'no_verified_improvement'
         actor_started = perf_counter()
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
-        rng_args = {} if context is None else dict(endpoint_rng=self.rng(33),diagnostic_rng=self.rng(41))
+        rng_args = (dict(endpoint_rng=self.rng(33),diagnostic_rng=self.rng(41))
+                    if isinstance(context,SampledTeacherContext) else {})
         count,metrics = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,config,context,**rng_args)
         actor_seconds = perf_counter()-actor_started
-        if self.classifier is not None:
-            self.classifier.observe(X,rewards)
         fresh_loss = metrics['policy_loss']
         weighted = metrics.get('transfer_loss_weighted',0.)
         active = context is not None
+        endpoints = len(context.solutions) if isinstance(context,VerifiedTeacherEndpoints) else len(X)*config.transfer_samples
         return count,{**diagnostics,
             'teacher_status':status,'transfer_teacher_status':status,'teacher_prior':config.teacher_prior,
             'transfer_balance_status':status,'transfer_effective_coef':0.,'transfer_loss_weighted':0.,
-            'transfer_valid_anchors':len(X) if active else 0,'transfer_valid_anchor_fraction':float(active),
-            'transfer_teacher_samples':metrics.get('teacher_train_endpoints',0),
+            'transfer_valid_anchors':endpoints//config.transfer_samples if active else 0,
+            'transfer_valid_anchor_fraction':endpoints/(len(X)*config.transfer_samples) if active else 0.,
+            'transfer_teacher_samples':metrics.get('teacher_train_endpoints',diagnostics.get('teacher_train_endpoints',0)),
             **metrics,'policy_loss':config.fresh_ppo_coef*fresh_loss+weighted,
             'fresh_policy_loss':fresh_loss if config.fresh_ppo_coef else None,
             'ppo_entropy_bonus':config.ppo_entropy_coef*metrics['ppo_entropy'] if config.fresh_ppo_coef else None,
             'teacher_actor_seconds':actor_seconds,'teacher_update_seconds':actor_seconds,
             'replay_enabled':active,'replay_pool_size':len(self.replay_buffer) if self.replay_buffer is not None else 0,
-            'replay_buffer_size':0,'replay_batch_size':len(X)*config.transfer_samples if active else 0,
+            'replay_buffer_size':0,'replay_batch_size':endpoints if active else 0,
             'replay_nll_before':metrics.get('transfer_nll_before'),'replay_nll_after':metrics.get('transfer_nll_after'),
-            'replay_loss_weighted':weighted,'replay_seconds':perf_counter()-started-actor_seconds}
+            'replay_loss_weighted':weighted,'replay_seconds':perf_counter()-started-actor_seconds},extra
 
     def _update_conditional(self, X, rewards, latent, old):
         config,buffer = self.config,self.replay_buffer

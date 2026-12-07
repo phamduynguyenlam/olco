@@ -10,7 +10,8 @@ import conditional_transfer.strategy as strategy_module
 from benchmarks.nasbench101 import ACTION_SIZES
 from conditional_transfer.classifier import ClassifierTeacher, improvement_labels, validation_key
 from conditional_transfer.classifier_panel import _proposal
-from conditional_transfer.improvement_teacher import SampledTeacherContext, sampled_endpoint_nll_batches
+from conditional_transfer.improvement_teacher import (SampledTeacherContext, VerifiedTeacherEndpoints,
+                                                      sampled_endpoint_nll_batches)
 from conditional_transfer.strategy import ConditionalOLCO
 from conditional_transfer.trainer import train_same_generation
 from benchmarks.qubo import QUBO
@@ -100,6 +101,47 @@ def test_hybrid_adam_step_uses_both_actor_and_sampled_nll_gradients():
     train_same_generation(policy,optimizer,fresh,torch.tensor([0.,1.]),latent,old,cfg,context,
                           endpoint_rng=rng(),diagnostic_rng=rng(9))
     torch.testing.assert_close(policy.logits,reference.logits)
+
+
+def test_verified_teacher_strictly_filters_against_each_anchor():
+    cfg = config(teacher_evaluation='verified')
+    teacher = ConditionalOLCO(cfg,2,'cpu')
+    pool = torch.tensor([[1,0,0,0,0,0],[0,1,0,0,0,0]])
+    panel = SampledTeacherContext(pool,torch.eye(2),torch.tensor([True,False]),{})
+    result,evaluated,metrics = teacher._verify_teacher_endpoints(
+        panel,torch.tensor([5.,4.]),torch.empty(2,0),2,lambda X:torch.tensor([6.,4.]))
+    assert isinstance(result,VerifiedTeacherEndpoints)
+    torch.testing.assert_close(result.solutions,pool[:1])
+    torch.testing.assert_close(evaluated[0],pool)
+    assert metrics['teacher_verified_count']==1 and metrics['teacher_verified_fraction']==.5
+    assert metrics['teacher_selected_novel_fraction']==.5
+
+
+def test_verified_teacher_runner_counts_both_batches_and_partial_tail(tmp_path,monkeypatch):
+    cfg = config(n=8,batch_size=10,budget=43,teacher_evaluation='verified',classifier_warmup_fe=10,
+                 out=str(tmp_path/'verified'))
+    original = QUBO.evaluate
+    evaluated = []
+
+    def record(benchmark,X):
+        rewards = original(benchmark,X)
+        evaluated.append(rewards.clone())
+        return rewards
+
+    monkeypatch.setattr(QUBO,'evaluate',record)
+    summary = train(cfg)
+    assert [len(batch) for batch in evaluated]==[10,10,10,10,2,1]
+    assert summary['fe']==summary['objective_evaluations']==43
+    assert summary['best']==torch.cat(evaluated).max().item()
+    with (tmp_path/'verified'/'metrics.csv').open(newline='') as handle:
+        rows = list(csv.DictReader(handle))
+    assert [row['fe'] for row in rows]==['20','40','43']
+    assert [row['fresh_evaluations'] for row in rows]==['10','10','2']
+    assert [row['teacher_evaluated_count'] for row in rows]==['0','10','1']
+    assert [row['teacher_fallback_evaluations'] for row in rows]==['10','0','0']
+    _,payload = load_checkpoint(tmp_path/'verified'/'checkpoint.pt')
+    assert payload['resolved_config'].teacher_evaluation=='verified'
+    assert payload['restored_classifier'].past_fe==43
 
 
 def test_warmup_threshold_labels_and_frozen_stats():

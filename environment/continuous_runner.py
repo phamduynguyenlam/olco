@@ -4,7 +4,7 @@ from benchmarks import make_benchmark
 from benchmarks.bot import BOT_METRICS, OptimumCoverage
 from conditional_transfer.classifier import CLASSIFIER_FIELDS
 from conditional_transfer.improvement_teacher import TEACHER_FIELDS, TEACHER_NLL_FIELDS, TEACHER_PPO_FIELDS
-from conditional_transfer.strategy import CLASSIFIER_METRICS, ConditionalOLCO, REPLAY_METRICS
+from conditional_transfer.strategy import CLASSIFIER_METRICS, VERIFIED_TEACHER_METRICS, ConditionalOLCO, REPLAY_METRICS
 from conditional_transfer.margin import MARGIN_FIELDS
 from conditional_transfer.trainer import PAIRWISE_METRICS
 from main_olco import POLICY_ARCH
@@ -61,6 +61,8 @@ def train_continuous(config):
         teacher_fields = CLASSIFIER_METRICS if config.uses_hybrid_classifier else ()
         margin_fields = MARGIN_FIELDS if config.transfer_margin_schedule=='retained-mass' else ()
         objective_fields = (*REPLAY_METRICS,*TRANSFER_FIELDS,*PPO_METRICS,*teacher_fields,*margin_fields)
+    if config.teacher_evaluation=='verified':
+        objective_fields = (*objective_fields,*VERIFIED_TEACHER_METRICS)
     fields = [*counter.state(),*METRICS,*objective_fields,*nas_fields,
               *(BOT_METRICS if coverage is not None else ())]
     logger = CSVLogger(out/'metrics.csv',fields)
@@ -69,6 +71,20 @@ def train_continuous(config):
     best,best_solution,step = -float('inf'),None,0
     best_by_fe = {}
     start = perf_counter()
+
+    def evaluate(X):
+        nonlocal best,best_solution,invalid_evaluations
+        previous_fe = counter.queries
+        rewards = counter.evaluate(X)
+        if nasbench:
+            invalid_evaluations += benchmark.last_invalid
+        for milestone in REPORT_FES:
+            if previous_fe<milestone<=counter.queries:
+                best_by_fe[str(milestone)] = max(best,rewards[:milestone-previous_fe].max().item())
+        index = rewards.argmax().item()
+        if rewards[index].item()>best:
+            best,best_solution = rewards[index].item(),X[index].cpu().tolist()
+        return rewards
 
     def checkpoint():
         save_checkpoint(out/'checkpoint.pt',{'architecture':architecture,**metadata,'config':config.to_dict(),
@@ -80,23 +96,35 @@ def train_continuous(config):
     try:
         while counter.remaining:
             step += 1
-            X = strategy.sample_solutions(min(config.batch_size,counter.remaining))
-            rewards = counter.evaluate(X)
-            index = rewards.argmax().item()
-            if rewards[index].item()>best:
-                best,best_solution = rewards[index].item(),X[index].cpu().tolist()
-            update = strategy.updateDistribution(X,rewards)
+            invalid_before = invalid_evaluations
+            if config.teacher_evaluation=='verified':
+                total = min(2*config.batch_size,counter.remaining)
+                fresh_count = (total+1)//2
+                X = strategy.sample_solutions(fresh_count)
+                rewards = evaluate(X)
+                evaluated = [(X,rewards)]
+
+                def evaluate_teacher(endpoints):
+                    fitness = evaluate(endpoints)
+                    evaluated.append((endpoints,fitness))
+                    return fitness
+
+                update = strategy.updateDistribution(X,rewards,teacher_count=total-fresh_count,
+                                                     evaluate_teacher=evaluate_teacher)
+                X = torch.cat([xs for xs,_ in evaluated])
+                rewards = torch.cat([fs for _,fs in evaluated])
+            else:
+                X = strategy.sample_solutions(min(config.batch_size,counter.remaining))
+                rewards = evaluate(X)
+                update = strategy.updateDistribution(X,rewards)
             row = {**counter.state(),'policy_arch':POLICY_ARCH,'step':step,'best':best,
                    'mean_reward':rewards.mean().item(),**update,'elapsed':perf_counter()-start}
             if coverage is not None:
                 row.update(coverage.observe(X,rewards,counter.queries-len(X),best))
             if nasbench:
-                invalid_evaluations += benchmark.last_invalid
-                row.update(invalid_architectures=benchmark.last_invalid,invalid_evaluations=invalid_evaluations,
+                row.update(invalid_architectures=invalid_evaluations-invalid_before,invalid_evaluations=invalid_evaluations,
                            invalid_rate=invalid_evaluations/counter.queries)
             logger.write(row)
-            if counter.queries in REPORT_FES:
-                best_by_fe[str(counter.queries)] = best
             if step%config.log_every==0 or not counter.remaining:
                 line('TRAIN',train_log_values(row),path=terminal)
             if step%config.save_every==0:

@@ -53,6 +53,24 @@ The objective ID is `hybrid-classifier-sampled-nll-v1`. Older hybrid
 classifier checkpoints need their original revision. Current checkpoints
 persist the classifier state and round RNG and validate the selected prior.
 
+## Evaluate teacher endpoints
+
+Add `--teacher-evaluation verified` to spend a second evaluation on one
+teacher draw per fresh anchor. With `--batch-size 10` this gives 10 behavior
+evaluations followed by 10 teacher evaluations each full round. Smaller
+final rounds split the remaining budget between the two groups. During
+classifier warmup or when transfer is disabled, the second group is
+sampled from the frozen behavior policy.
+
+PPO uses the first group. NLL uses the fixed subset of evaluated teacher
+draws whose actual fitness strictly exceeds their own frozen anchor
+threshold. NLL averages log-probability over the passing draws and over
+variables, and contributes zero for an empty passing set. Failed draws
+still count toward FE and can contribute to best-so-far. Both evaluated
+groups enter history and the archive after the update. The second group
+consumes half the FE of a full round, so the same FE budget yields half
+as many Adam update rounds as synthetic teacher training.
+
 ```powershell
 $common = @('--actor-objective', 'hybrid', '--transfer-teacher', 'classifier', '--transfer-loss', 'nll',
     '--problem', 'qubo', '--n', '128', '--epistasis', '5', '--instance', '1',

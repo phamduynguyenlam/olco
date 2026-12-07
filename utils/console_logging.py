@@ -67,7 +67,8 @@ def config_log_values(config, out):
         values.pop('transfer_density_lambda',None)
         values.pop('transfer_density_bandwidth',None)
         classifier_fields = ('classifier_hidden','classifier_steps','classifier_batch_size','classifier_lr',
-                             'classifier_warmup_fe','teacher_candidates','teacher_prob_floor','actor_objective')
+                             'classifier_warmup_fe','teacher_candidates','teacher_prob_floor','actor_objective',
+                             'teacher_evaluation')
         values.update({key:config[key] for key in classifier_fields})
     if config.get('transfer_loss')=='relative':
         relative = ('transfer_eta','transfer_scale_mode','transfer_scale_window','transfer_scale_eps',
@@ -88,6 +89,7 @@ def train_log_values(row):
               'grad_norm','generator_updates','population_unique_fraction','duplicate_rate','elapsed',
               'invalid_architectures','invalid_evaluations','invalid_rate')
     values = {key:row[key] for key in fields if key in row}
+    values.update({key:row[key] for key in ('fresh_evaluations','fresh_mean_reward') if key in row})
     values.update({key:value for key,value in row.items() if key.startswith('ratio_')})
     if 'unique_solutions' in row:
         values['unique_solutions'] = row['unique_solutions']

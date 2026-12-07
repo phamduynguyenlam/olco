@@ -8,7 +8,8 @@ from utils.loss import (fresh_prefix_kl, joint_teacher_nll, joint_teacher_pg_ter
                         per_bit_surrogate_loss, relative_transfer_loss)
 from utils.optim import clip_joint_grad_norm
 from utils.rewards import rank_advantages
-from .improvement_teacher import SampledTeacherContext, joint_log_probs, sampled_endpoint_nll_batches
+from .improvement_teacher import (SampledTeacherContext, VerifiedTeacherEndpoints, joint_log_probs,
+                                  sampled_endpoint_nll_batches)
 from .teacher import calibrate_transfer
 
 
@@ -212,20 +213,24 @@ def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, conf
             return_actor=return_actor)
 
     sampled = isinstance(transfer,SampledTeacherContext)
-    if sampled:
-        if endpoint_rng is None or diagnostic_rng is None:
-            raise ValueError('Sampled classifier training requires endpoint and diagnostic generators')
-
-        def sampled_nll(indices):
-            endpoints = transfer.pool[indices.flatten().to(transfer.pool.device)]
+    verified = isinstance(transfer,VerifiedTeacherEndpoints)
+    if sampled or verified:
+        def nll(endpoints):
             return sum(sampled_endpoint_nll_batches(policy,endpoints,config.likelihood_chunk_size,dimension=config.n))
 
-        diagnostic_indices = transfer.sample_indices(min(2,config.transfer_samples),diagnostic_rng)
+        if verified:
+            diagnostic_endpoints = transfer.solutions
+            used_columns = None
+        else:
+            if endpoint_rng is None or diagnostic_rng is None:
+                raise ValueError('Sampled classifier training requires endpoint and diagnostic generators')
+            indices = transfer.sample_indices(min(2,config.transfer_samples),diagnostic_rng)
+            diagnostic_endpoints = transfer.pool[indices.flatten().to(transfer.pool.device)]
+            used_columns = torch.zeros(len(transfer.pool),dtype=torch.bool)
         with torch.no_grad():
-            nll_before = sampled_nll(diagnostic_indices).item()
+            nll_before = nll(diagnostic_endpoints).item()
         coefficient = config.replay_coef
         balance_metrics = dict(transfer_balance_status='fixed',transfer_balance_seconds=0.)
-        used_columns = torch.zeros(len(transfer.pool),dtype=torch.bool)
         draws = novel = 0
 
     for epoch in range(config.ppo_epochs):
@@ -236,12 +241,16 @@ def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, conf
             raw,_,*actor = fresh(return_actor=balance)
             loss = config.fresh_ppo_coef*raw
         if transfer is not None:
-            if sampled:
-                indices = transfer.sample_indices(config.transfer_samples,endpoint_rng)
-                aux = sampled_nll(indices)
-                used_columns[indices] = True
-                draws += indices.numel()
-                novel += transfer.novel[indices].sum().item()
+            if sampled or verified:
+                if sampled:
+                    indices = transfer.sample_indices(config.transfer_samples,endpoint_rng)
+                    endpoints = transfer.pool[indices.flatten().to(transfer.pool.device)]
+                    used_columns[indices] = True
+                    draws += indices.numel()
+                    novel += transfer.novel[indices].sum().item()
+                else:
+                    endpoints = transfer.solutions
+                aux = nll(endpoints)
                 if balance:
                     balance_metrics = calibrate_transfer(actor[0],aux,policy.parameters(),
                                                         config.replay_coef,config.transfer_grad_ratio)
@@ -255,17 +264,18 @@ def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, conf
             loss = aux if loss is None else loss+aux
         norm = adam_step(loss,policy,optimizer,config.grad_clip)
     metrics = {'policy_loss':0.,'grad_norm':norm.item()}
-    if sampled:
+    if sampled or verified:
         with torch.no_grad():
-            nll_after = sampled_nll(diagnostic_indices).item()
-            unique = len(transfer.pool[used_columns.to(transfer.pool.device)].unique(dim=0))
+            nll_after = nll(diagnostic_endpoints).item()
         metrics.update(balance_metrics)
         metrics.update(transfer_effective_coef=coefficient,transfer_loss_weighted=coefficient*nll_after,
                        transfer_nll_before=nll_before,transfer_nll_after=nll_after,
-                       transfer_loss_before=nll_before,transfer_loss_after=nll_after,
-                       teacher_endpoints_per_anchor=config.transfer_samples,teacher_train_endpoints=draws,
-                       teacher_train_endpoints_unique=unique,teacher_selected_novel_count=novel,
-                       teacher_selected_novel_fraction=novel/draws)
+                       transfer_loss_before=nll_before,transfer_loss_after=nll_after)
+        if sampled:
+            unique = len(transfer.pool[used_columns.to(transfer.pool.device)].unique(dim=0))
+            metrics.update(teacher_endpoints_per_anchor=config.transfer_samples,teacher_train_endpoints=draws,
+                           teacher_train_endpoints_unique=unique,teacher_selected_novel_count=novel,
+                           teacher_selected_novel_fraction=novel/draws)
     if use_fresh:
         with torch.no_grad():
             raw,stats = fresh()

@@ -62,7 +62,8 @@ def _config_from_checkpoint(payload, saved):
     saved.setdefault('ppo_uniform_mix',.02 if saved.get('transfer_loss')=='relative' else .005)
     objective_id = payload.get('objective_id')
     hybrid_classifier = not pairwise and not teacher_actor and saved.get('transfer_teacher')=='classifier'
-    if hybrid_classifier and objective_id!='hybrid-classifier-sampled-nll-v1':
+    if hybrid_classifier and objective_id not in (
+            'hybrid-classifier-sampled-nll-v1','hybrid-classifier-verified-nll-v1'):
         raise _historical_revision('Hybrid classifier checkpoint predates per-step endpoint sampling')
     if teacher_actor and objective_id in ('teacher-nll-v1','teacher-nll-random-order-v1','teacher-ppo-v1'):
         raise _historical_revision('Teacher checkpoint uses the previous joint KL regularizer')

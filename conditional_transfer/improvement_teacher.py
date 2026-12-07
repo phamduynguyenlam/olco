@@ -130,6 +130,11 @@ class SampledTeacherContext:
 
 
 @dataclass(frozen=True)
+class VerifiedTeacherEndpoints:
+    solutions: torch.Tensor
+
+
+@dataclass(frozen=True)
 class ImprovementTeacherContext:
     teacher_solutions: torch.Tensor
     teacher_mass: torch.Tensor

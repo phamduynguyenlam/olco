@@ -28,6 +28,7 @@ class Config:
     actor_objective: str = 'hybrid'
     teacher_order: str = 'natural'
     teacher_prior: str = 'behavior'
+    teacher_evaluation: str = 'synthetic'
     pairwise_source: str = 'fresh'
     latent_dim: int = 0
     fresh_ppo_coef: float = 1.
@@ -69,7 +70,7 @@ class Config:
     transfer_margin_anchor_fraction: float = .8
     transfer_margin_rise: float = .2
     transfer_margin_warmup_fe: int = 200
-    transfer_samples: int = 2
+    transfer_samples: int | None = None
     transfer_loss: str = 'nll'
     transfer_eta: float = .1
     transfer_scale_mode: str = 'recent-std'
@@ -95,6 +96,8 @@ class Config:
     threads: int = 1
 
     def __post_init__(self):
+        if self.transfer_samples is None:
+            self.transfer_samples = 1 if self.teacher_evaluation=='verified' else 2
         if self.teacher_candidates is None:
             self.teacher_candidates = 128 if self.uses_sampled_teacher else 64
         if self.instance is None:
@@ -113,7 +116,8 @@ class Config:
         if self.uses_teacher_actor:
             return f'{self.actor_objective}-v2'
         if self.uses_hybrid_classifier:
-            return 'hybrid-classifier-sampled-nll-v1'
+            return ('hybrid-classifier-verified-nll-v1' if self.teacher_evaluation=='verified'
+                    else 'hybrid-classifier-sampled-nll-v1')
         if self.training_objective=='pairwise':
             return f'{PAIRWISE_OBJECTIVE}-v1'
         return f'conditional-transfer-{self.transfer_loss}-v1'
@@ -197,6 +201,11 @@ class Config:
                 raise ValueError('Classifier rank rho and kappa must lie in [0,1]')
         if self.teacher_prior=='uniform' and not self.uses_sampled_teacher:
             raise ValueError('--teacher-prior uniform requires a sampled classifier teacher')
+        if self.teacher_evaluation=='verified':
+            if not self.uses_hybrid_classifier:
+                raise ValueError('--teacher-evaluation verified requires hybrid classifier NLL')
+            if self.transfer_samples!=1:
+                raise ValueError('Verified teacher evaluation requires exactly one endpoint per anchor')
         if self.uses_hybrid_classifier and self.latent_dim!=0:
             raise ValueError('Hybrid sampled classifier teacher requires --latent-dim 0')
         if (self.uses_hybrid_classifier or self.uses_teacher_actor) and not 0<self.teacher_prob_floor<=1:
@@ -278,10 +287,13 @@ class Config:
         if self.classifier_signal=='fitness':
             for key in ('classifier_signal','classifier_rank_window','classifier_rank_rho','classifier_rank_kappa'):
                 saved.pop(key)
+        if self.teacher_evaluation=='synthetic':
+            saved.pop('teacher_evaluation')
         return saved
 
 
 CHOICES = {
+    'teacher_evaluation': ('synthetic','verified'),
     'classifier_signal': ('fitness','rank'),
     'teacher_prior': ('behavior','uniform'),
     'teacher_order': ('natural','random'),
@@ -302,6 +314,7 @@ CHOICES = {
 }
 
 HELP = {
+    'teacher_evaluation': 'Hybrid only: evaluate one teacher endpoint per behavior sample and train NLL on confirmed improvements',
     'classifier_signal': 'Raw fitness margin or archive percentile margin for classifier thresholds',
     'classifier_rank_window': 'Number of prior evaluation attempts in the rank reference window',
     'classifier_rank_rho': 'Maximum classifier percentile increase on the [0,1] scale',
@@ -354,7 +367,7 @@ HELP = {
     'transfer_margin_anchor_fraction': 'Required fraction of protected anchors with positive base mass',
     'transfer_margin_rise': 'Fraction of an upward margin change applied each round',
     'transfer_margin_warmup_fe': 'Evaluations through which the adaptive margin stays zero',
-    'transfer_samples': 'Sampled teacher endpoints per anchor per Adam step (positive); 0 uses exact weights in other modes',
+    'transfer_samples': 'Sampled endpoints per anchor (default 2, or 1 for verified teacher evaluation)',
     'transfer_loss': 'Teacher NLL (default) or relative raw MSE',
     'transfer_eta': 'Relative target multiplier',
     'transfer_scale_mode': 'Recent raw-fitness dispersion or fixed scale for relative or pairwise regression',
@@ -386,7 +399,7 @@ def parser():
                                   formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     for field in fields(Config):
         default = field.default
-        value_type = (float if field.name=='transfer_scale' else int if field.name=='teacher_candidates' else
+        value_type = (float if field.name=='transfer_scale' else int if field.name in ('teacher_candidates','transfer_samples') else
                       type(default) if default is not None else str)
         cli.add_argument('--'+field.name.replace('_','-'), type=value_type, default=default,
                          choices=CHOICES.get(field.name), help=HELP.get(field.name))

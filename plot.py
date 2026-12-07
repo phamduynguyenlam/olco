@@ -99,7 +99,8 @@ def method(config):
         loss = config.get('transfer_loss','nll')
         teacher = config.get('transfer_teacher','empirical')
         proposal = (f"prior={config['teacher_prior']}/floor={config['teacher_prob_floor']:g}"
-                    if config.get('objective_id')=='hybrid-classifier-sampled-nll-v1'
+                    f"/evaluation={config.get('teacher_evaluation','synthetic')}"
+                    if config.get('objective_id') in ('hybrid-classifier-sampled-nll-v1','hybrid-classifier-verified-nll-v1')
                     else f"u={config.get('teacher_uniform_prob',.1):g}/mass={config.get('teacher_min_mass',.001):g}")
         prior = (f"/teacher=classifier/M={config['teacher_candidates']}/{proposal}"
                  f"/warmup={config['classifier_warmup_fe']}"

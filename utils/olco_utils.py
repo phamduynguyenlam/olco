@@ -91,6 +91,7 @@ def policy_metadata(policy, config):
                              if config.latent_dim else 'teacher endpoints scored unconditionally'),
         'transfer_teacher':config.transfer_teacher,'threshold_mode':'anchor',
         **({'classifier_signal':config.classifier_signal} if config.transfer_teacher=='classifier' else {}),
+        **({'teacher_evaluation':config.teacher_evaluation} if config.uses_hybrid_classifier else {}),
         'teacher_prior':(config.teacher_prior if config.uses_hybrid_classifier
                          else 'empirical-quality-inverse-density' if config.transfer_density_lambda>0
                          else 'empirical-softmax-elite-view'),

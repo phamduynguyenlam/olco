@@ -87,7 +87,8 @@ def run_directory_name(config, started_at=None):
     tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
     mode = 'ct-relative' if config.transfer_loss=='relative' else 'replay-conditional-transfer'
     if config.transfer_teacher=='classifier':
-        mode = f'ct-classifier-sampled-{config.teacher_prior}'
+        sampling = 'verified' if config.teacher_evaluation=='verified' else 'sampled'
+        mode = f'ct-classifier-{sampling}-{config.teacher_prior}'
     elif config.transfer_density_lambda>0:
         mode = f'{mode}-density' if config.transfer_loss=='relative' else 'ct-nll-density'
     if config.transfer_margin_schedule=='retained-mass':
