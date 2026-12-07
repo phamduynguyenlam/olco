@@ -19,7 +19,7 @@ _REMOVED_CONFIG_FIELDS = set('''
     prior_batch_size prior_capacity prior_coef prior_every prior_lr prior_samples
     prior_steps prior_warmup_fe ratio_reference replay_batch_size replay_latent_candidates
     replay_ot_eps replay_ot_iters residual_bound reward_temperature soft_coupling_chunk_size
-    sparse_bound sparse_hidden trajectory_refresh_every trajectory_training utility
+    sparse_bound sparse_hidden teacher_min_mass trajectory_refresh_every trajectory_training utility
 '''.split())
 
 
@@ -61,6 +61,9 @@ def _config_from_checkpoint(payload, saved):
     saved.setdefault('latent_dim',16)
     saved.setdefault('ppo_uniform_mix',.02 if saved.get('transfer_loss')=='relative' else .005)
     objective_id = payload.get('objective_id')
+    hybrid_classifier = not pairwise and not teacher_actor and saved.get('transfer_teacher')=='classifier'
+    if hybrid_classifier and objective_id!='hybrid-classifier-sampled-nll-v1':
+        raise _historical_revision('Hybrid classifier checkpoint predates per-step endpoint sampling')
     if teacher_actor and objective_id in ('teacher-nll-v1','teacher-nll-random-order-v1','teacher-ppo-v1'):
         raise _historical_revision('Teacher checkpoint uses the previous joint KL regularizer')
     if teacher_actor and objective_id in ('teacher-nll-v2','teacher-nll-random-order-v2'):
@@ -71,7 +74,7 @@ def _config_from_checkpoint(payload, saved):
     if teacher_actor and (payload.get('objective_id')!=config.trainer_objective_id
                           or payload.get('actor_objective')!=config.actor_objective):
         raise ValueError('Checkpoint actor objective does not match its config')
-    if config.actor_objective=='teacher-nll' and payload.get('teacher_prior')!=config.teacher_prior:
+    if config.uses_sampled_teacher and payload.get('teacher_prior')!=config.teacher_prior:
         raise ValueError('Checkpoint teacher prior does not match its config')
     if payload.get('transfer_teacher',config.transfer_teacher)!=config.transfer_teacher:
         raise ValueError('Checkpoint teacher mode does not match its config')

@@ -11,10 +11,13 @@ from .classifier import solution_keys
 from .classifier_panel import _proposal, _uniform_solutions
 
 
+TEACHER_SELECTION_FIELDS = (
+    'teacher_status','teacher_log_z_min','teacher_log_z_mean','teacher_log_z_max','teacher_weight_ess',
+    'teacher_candidate_novel_fraction','teacher_selected_novel_fraction','teacher_actor_seconds',
+)
 TEACHER_FIELDS = (
-    'actor_objective','teacher_status','teacher_warmup_actor','teacher_log_z_min','teacher_log_z_mean',
-    'teacher_log_z_max','teacher_weight_ess','teacher_importance_ess','teacher_candidate_novel_fraction',
-    'teacher_selected_novel_fraction','teacher_actor_seconds','teacher_nll_joint_before','teacher_nll_joint_after',
+    *TEACHER_SELECTION_FIELDS,'actor_objective','teacher_warmup_actor','teacher_importance_ess',
+    'teacher_nll_joint_before','teacher_nll_joint_after',
     'teacher_fresh_prefix_kl_before','teacher_fresh_prefix_kl_after','teacher_kl_penalty','teacher_actor_loss_total',
 )
 TEACHER_PPO_FIELDS = (
@@ -26,6 +29,8 @@ TEACHER_NLL_FIELDS = (
     'teacher_prior','teacher_pool_draws','teacher_pool_unique','teacher_endpoints_per_anchor',
     'teacher_train_endpoints','teacher_pool_seconds','teacher_pool_scoring_seconds','teacher_update_seconds',
     'teacher_archive_unique','teacher_selected_novel_count',
+    'teacher_train_endpoints_unique','teacher_floor_fraction_min','teacher_floor_fraction_mean',
+    'teacher_floor_fraction_max',
 )
 
 
@@ -55,6 +60,14 @@ def importance_teacher(log_behavior, log_event, action_sizes, uniform_prob):
 def joint_log_probs(policy, solutions, orders=None):
     order_args = {} if orders is None else {'order':orders}
     return policy.log_prob(solutions,next(policy.parameters()).new_empty(len(solutions),0),**order_args)
+
+
+def sampled_endpoint_nll_batches(policy, endpoints, chunk_size, *, orders=None, dimension=1):
+    """Each chunk contributes to the same mean over endpoint draws."""
+    denominator = len(endpoints)*dimension
+    for start in range(0,len(endpoints),chunk_size):
+        rows = slice(start,start+chunk_size)
+        yield -joint_log_probs(policy,endpoints[rows],None if orders is None else orders[rows]).sum()/denominator
 
 
 def _classifier_log_event(classifier, solutions, thresholds):
@@ -99,6 +112,7 @@ class SampledTeacherContext:
                                         thresholds.repeat_interleave(count)).reshape(batch,count)
         log_z = log_event.logsumexp(dim=1)-math.log(count)
         weights = log_event.softmax(dim=1).cpu()
+        floor_fraction = (math.log(config.teacher_prob_floor)-log_z).exp()
         scoring_seconds = perf_counter()-started
         keys = solution_keys(pool)
         novel = torch.tensor([key not in classifier.known_fitness for key in keys])
@@ -107,6 +121,9 @@ class SampledTeacherContext:
             teacher_pool_seconds=pool_seconds,teacher_pool_scoring_seconds=scoring_seconds,
             teacher_candidate_novel_fraction=novel.double().mean().item(),
             teacher_weight_ess=weights.square().sum(1).reciprocal().mean().item(),
+            teacher_floor_fraction_min=floor_fraction.min().item(),
+            teacher_floor_fraction_mean=floor_fraction.mean().item(),
+            teacher_floor_fraction_max=floor_fraction.max().item(),
             teacher_log_z_min=log_z.min().item(),teacher_log_z_mean=log_z.mean().item(),
             teacher_log_z_max=log_z.max().item())
         return cls(pool,weights,novel,metrics)

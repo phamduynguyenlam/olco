@@ -87,7 +87,7 @@ class ClassifierTeacher:
         for key, fitness in observations:
             if not self.stochastic and key in self.known_fitness:
                 continue
-            # For randomly sampled NAS repeats, use the first measured outcome for exact lookup.
+            # Preserve the first measurement for archive membership and deterministic consistency checks.
             self.known_fitness.setdefault(key,fitness)
             split = self.validation if validation_key(key) else self.training
             split.append((key,fitness))

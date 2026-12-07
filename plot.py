@@ -98,8 +98,11 @@ def method(config):
     if config.get('replay_variant')=='conditional-transfer':
         loss = config.get('transfer_loss','nll')
         teacher = config.get('transfer_teacher','empirical')
-        prior = (f"/teacher=classifier/M={config['teacher_candidates']}/u={config['teacher_uniform_prob']:g}"
-                 f"/warmup={config['classifier_warmup_fe']}/mass={config['teacher_min_mass']:g}"
+        proposal = (f"prior={config['teacher_prior']}/floor={config['teacher_prob_floor']:g}"
+                    if config.get('objective_id')=='hybrid-classifier-sampled-nll-v1'
+                    else f"u={config.get('teacher_uniform_prob',.1):g}/mass={config.get('teacher_min_mass',.001):g}")
+        prior = (f"/teacher=classifier/M={config['teacher_candidates']}/{proposal}"
+                 f"/warmup={config['classifier_warmup_fe']}"
                  f"/clf={config['classifier_hidden']}x2/{config['classifier_steps']}x{config['classifier_batch_size']}"
                  f"/clf-lr={config['classifier_lr']:g}"
                  if teacher=='classifier' else

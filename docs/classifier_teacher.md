@@ -1,72 +1,63 @@
-# Classifier-guided conditional teacher
+# Hybrid PPO with a sampled classifier teacher
 
-Enable this mode with `--transfer-teacher classifier --transfer-loss nll`.
-It fits the student with a classifier-guided forward-KL/NLL projection.
-The original VSD reverse-KL objective is different. Synthetic teacher
-endpoints have no measured improvement guarantee. The empirical teacher
-remains the default and supports both NLL and relative loss.
+Select `--actor-objective hybrid --transfer-teacher classifier --transfer-loss nll`
+with latent dimension zero. The generator uses fresh PPO and a sampled
+teacher NLL during the same update. During classifier warmup the fresh
+PPO coefficient controls updates.
 
-## Training and thresholds
+The supervised classifier fits past evaluated solutions and the current
+anchor thresholds before the actor update. Thresholds use raw fitness or
+the [rank window](teacher_actors.md#classifier-signal-and-diagnostics).
+Fresh evaluations enter classifier history and the elite archive after
+the update. The classifier has its own persistent optimizer and validation
+split by solution key.
 
-The classifier receives the full categorical solution as one-hot features
-and a single normalized threshold. For each evaluated fresh anchor the raw
-threshold is its fitness plus `--transfer-delta`. The positive class means
-strictly greater raw fitness. Each classifier minibatch draws solutions from
-past evaluated history, uses fresh anchor thresholds for half the pairs and
-independently sampled historical fitness for the rest. The generator and
-classifier have separate parameters and optimizers.
+## Teacher and actor update
 
-Supervised history is separate from the bounded elite replay pool. The
-warmup counts past objective evaluations, including repeated attempts.
-Deterministic repeats share one supervised entry and conflicting fitness is
-an error. For NAS-Bench-101, supervised history retains observed repeats
-and exact lookup uses the first measured repeat for each encoding. Solutions
-are assigned to a fixed training or validation split by key. Training starts
-when past data have useful fitness dispersion. The raw fitness mean and
-population standard deviation of the retained history at that point are then
-fixed for threshold normalization. There is no global annealed threshold.
+`--teacher-prior behavior` draws from the frozen behavior policy and
+`--teacher-prior uniform` draws uniformly over the allowed actions of each
+variable. In each round one pool of `--teacher-candidates` draws (default
+128) serves all anchors. Each anchor weights the original pool draws in
+proportion to its smoothed classifier probability. Previously evaluated
+solutions also receive a classifier score. Duplicate draws keep their
+multiplicity. Candidate and endpoint generation use zero oracle evaluations.
 
-## Proposal and panel
+Each Adam update samples `--transfer-samples` endpoints per anchor with
+replacement (default 2, positive integer). At each update the loss is
 
-Each anchor draws `--teacher-candidates` whole solutions. A draw is either
-from the frozen behavior policy at the anchor's generation latent or from
-the product uniform over allowed actions. `--teacher-uniform-prob` controls
-this choice per solution. `--ppo-uniform-mix` controls the mixture per action
-inside the policy. Uniform NAS encodings can include invalid architectures.
-The fresh evaluations still come directly from the behavior policy.
+\[
+L = \alpha L_{\mathrm{PPO,current}}
+    +\beta_r\left[-\frac{1}{BKn}\sum_{i,k}\log q_\theta(X^+_{ik})\right].
+\]
 
-A candidate in past history receives its exact `0/1` improvement indicator.
-Other candidates receive the classifier probability for the same threshold.
-Within an anchor, the weights are the resulting scores divided by their sum.
-The proposal draw already accounts for the prior. Repeated draws keep their
-multiplicity. An anchor is skipped when estimated mass is below
-`--teacher-min-mass` or all scores are zero. Empirical normalization and
-temperature have no role in this weighting.
-
-`--transfer-samples 2` draws two teacher endpoints with replacement per
-eligible anchor. With `--transfer-samples 0`, NLL uses the exact weighted
-sum on the finite proposal panel. The panel stays fixed while live likelihood
-is recomputed at each optimizer step. Synthetic endpoints neither consume
-FE nor enter evaluated history or the elite archive. The generator uses the
-same generation latent for all endpoints of an anchor, including `d=0`.
+The PPO surrogate uses the current per-variable ratio
+\(\pi_\theta(a_j\mid h_j)/\pi_b(a_j\mid h_j)\) and its existing KL and
+entropy terms. Clipping follows `--surrogate-clipping` and `--ppo-clip`.
+The NLL averages variables and the sampled endpoint draws. The fixed
+coefficient is `--replay-coef`. With `--transfer-weight grad`, the
+first update calibrates the coefficient using the PPO actor gradient and
+the sampled NLL gradient, caps it at `--replay-coef`, then freezes it
+for the round.
 
 ## Diagnostics and checkpoints
 
-Logs include raw threshold statistics, classifier readiness, training and
-held-out BCE/Brier by solution key, proposal component counts, novelty,
-predicted mass, conditional ESS and entropy, and NLL before and after the
-student update. Validation uses raw-fitness pair labels and classifier
-predictions directly. Predicted mass and held-out diagnostics do not establish
-calibration or a measured hit rate. `transfer_prior_ess` is left blank in
-classifier mode.
+The reported NLL before and after uses one fixed diagnostic batch sampled
+with an independent RNG. The log separates PPO actor loss, KL penalty,
+entropy bonus, NLL per variable, weighted NLL and the combined post-update
+loss. It also records total endpoint draws and distinct endpoint solutions,
+teacher ESS, novelty relative to prior evaluations, and the minimum, mean
+and maximum fraction of each anchor's mass contributed by the probability
+floor. That fraction is \(\varepsilon_c/\widehat Z_i\) for the shared pool.
 
-Checkpoints persist classifier and optimizer state, supervised history, fixed
-threshold normalization and round/RNG state. `load_checkpoint` validates the
-classifier state and `ConditionalOLCO.load_round_state` restores a strategy at
-a population boundary. Checkpoints recorded before this mode load as empirical.
-There is no CLI resume option. Runtime includes classifier fitting and scoring
-plus generation of up to `teacher_candidates × population` proposals per round.
+The objective ID is `hybrid-classifier-sampled-nll-v1`. Older hybrid
+classifier checkpoints need their original revision. Current checkpoints
+persist the classifier state and round RNG and validate the selected prior.
 
 ```powershell
-python -u run.py --transfer-teacher classifier --transfer-loss nll --budget 5000 --device cuda:0 --seed 0
+$common = @('--actor-objective', 'hybrid', '--transfer-teacher', 'classifier', '--transfer-loss', 'nll',
+    '--problem', 'qubo', '--n', '128', '--epistasis', '5', '--instance', '1',
+    '--classifier-signal', 'rank', '--teacher-candidates', '128', '--transfer-samples', '2',
+    '--latent-dim', '0', '--hidden', '20', '--layers', '1', '--budget', '5000', '--device', 'cuda:0')
+python -u run.py @common --teacher-prior behavior --seed 0
+python -u run.py @common --teacher-prior uniform --seed 0
 ```

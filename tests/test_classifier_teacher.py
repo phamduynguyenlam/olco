@@ -2,7 +2,6 @@ import csv
 from dataclasses import replace
 from itertools import product
 import math
-from types import SimpleNamespace
 
 import pytest
 import torch
@@ -10,8 +9,10 @@ import torch
 import conditional_transfer.strategy as strategy_module
 from benchmarks.nasbench101 import ACTION_SIZES
 from conditional_transfer.classifier import ClassifierTeacher, improvement_labels, validation_key
-from conditional_transfer.classifier_panel import _proposal, candidate_log_scores, weighted_panel
+from conditional_transfer.classifier_panel import _proposal
+from conditional_transfer.improvement_teacher import SampledTeacherContext, sampled_endpoint_nll_batches
 from conditional_transfer.strategy import ConditionalOLCO
+from conditional_transfer.trainer import train_same_generation
 from benchmarks.qubo import QUBO
 from environment.runner import train
 from main_olco import Config
@@ -24,7 +25,7 @@ def config(**overrides):
     defaults = dict(transfer_teacher='classifier',n=6,epistasis=1,hidden=5,layers=1,embedding_dim=3,
                     classifier_hidden=8,classifier_steps=2,classifier_batch_size=8,
                     classifier_warmup_fe=5,teacher_candidates=8,teacher_uniform_prob=.5,
-                    teacher_min_mass=.001,batch_size=5,budget=12,ppo_epochs=2,device='cpu')
+                    batch_size=5,budget=12,ppo_epochs=2,device='cpu')
     return Config(**(defaults | overrides)).validate()
 
 
@@ -37,64 +38,68 @@ def test_classifier_config_and_run_name():
     assert Config().transfer_teacher=='empirical'
     assert (classifier.classifier_hidden,classifier.classifier_steps,classifier.classifier_batch_size,
             classifier.classifier_lr,classifier.classifier_warmup_fe)==(128,50,128,.001,200)
-    assert (classifier.teacher_candidates,classifier.teacher_uniform_prob,classifier.teacher_min_mass)==(64,.1,.001)
+    assert classifier.teacher_candidates==128
     assert 'ct-classifier' in run_directory_name(classifier)
     assert 'ct-classifier' not in run_directory_name(Config())
     with pytest.raises(ValueError,match='no true fitness gap'):
         replace(classifier,transfer_loss='relative').validate()
-    with pytest.raises(ValueError,match='transfer-weight fixed'):
-        replace(classifier,transfer_weight='grad').validate()
+    replace(classifier,transfer_weight='grad').validate()
+    with pytest.raises(ValueError,match='latent-dim 0'):
+        replace(classifier,latent_dim=16).validate()
+    with pytest.raises(ValueError,match='positive integer'):
+        replace(classifier,transfer_samples=0).validate()
 
 
-@pytest.mark.parametrize('samples',[0,2])
-def test_panel_formula_exact_labels_and_multiplicity(samples):
-    cfg = config(n=2,teacher_candidates=3,transfer_samples=samples,transfer_delta=1.)
-    X = torch.tensor([[0,0],[0,1]])
-    candidates = torch.tensor([[0,0],[1,0],[1,0],[0,0],[0,1],[1,1]])
-    thresholds = torch.tensor([8.,12.],dtype=torch.double)+cfg.transfer_delta
+def test_sampled_endpoint_nll_preserves_multiplicity_and_scale():
+    class Policy(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.logits = torch.nn.Parameter(torch.tensor([.4,-.2],dtype=torch.double))
 
-    def predict(xs,b):
-        torch.testing.assert_close(xs,candidates[[1,2,5]])
-        torch.testing.assert_close(b,thresholds[[0,0,1]])
-        return torch.zeros(len(xs),requires_grad=True)
+        def log_prob(self, X, latent):
+            return self.logits.log_softmax(0)[X[:,0]]
 
-    classifier = SimpleNamespace(known_fitness={b'\x00\x00':10.,b'\x00\x01':13.},logits=predict)
-    scores,novel = candidate_log_scores(classifier,candidates,thresholds.repeat_interleave(3))
-    torch.testing.assert_close(scores.exp(),torch.tensor([1.,.5,.5,0.,0.,.5],dtype=torch.double))
-    diagnostics = {}
-    panel = weighted_panel(cfg,X,candidates,scores,novel,rng(),diagnostics)
-    expected = torch.tensor([[.5,.25,.25],[0.,0.,1.]],dtype=torch.double)
-    torch.testing.assert_close(panel.weights,expected)
-    assert diagnostics['transfer_predicted_mass_mean']==pytest.approx(5/12)
-    assert panel.metrics['transfer_teacher_ess']==pytest.approx((8/3+1)/2)
-    assert not panel.weights.requires_grad and panel.metrics['transfer_fitness_gap_mean'] is None
-
-    def log_prob(xs,z):
-        return -(1+xs[:,0]+2*xs[:,1]+z[:,0]).double()
-
-    policy = SimpleNamespace(log_prob=log_prob)
-    latents = torch.tensor([[1.],[5.]])
-    panel.bind_behavior(policy,latents)
-    if samples:
-        xs = candidates[panel.columns].reshape(-1,2)
-        expected_nll = -log_prob(xs,latents.repeat_interleave(samples,dim=0)).mean()/2
-        assert set(panel.columns[1].tolist())=={5}
-    else:
-        values = log_prob(candidates,latents.repeat_interleave(3,dim=0)).view(2,3)
-        expected_nll = -(expected*values).sum(1).mean()/2
-        assert panel.columns.tolist()==[0,1,2,5]
-        assert diagnostics['transfer_selected_novel_fraction']==.75
-    torch.testing.assert_close(panel.loss(policy),expected_nll)
+    policy = Policy()
+    endpoints = torch.tensor([[0,0,0],[1,1,1],[0,0,0],[0,0,0]])
+    log_probs = policy.logits.log_softmax(0)
+    weighted = -(.75*log_probs[0]+.25*log_probs[1])/3
+    actual = sum(sampled_endpoint_nll_batches(policy,endpoints,chunk_size=3,dimension=3))
+    torch.testing.assert_close(actual,weighted)
+    torch.testing.assert_close(torch.autograd.grad(actual,policy.logits)[0],
+                               torch.autograd.grad(weighted,policy.logits)[0])
 
 
-@pytest.mark.parametrize(('score','status'),[(-math.inf,'no_candidate_mass'),(math.log(.0001),'low_predicted_mass')])
-def test_panel_rejects_empty_and_low_predicted_mass(score,status):
-    cfg = config(n=2,teacher_candidates=3)
-    X = torch.zeros(1,2,dtype=torch.long)
-    diagnostics = {}
-    assert weighted_panel(cfg,X,X.expand(3,-1),torch.full((3,),score,dtype=torch.double),
-                          torch.ones(3,dtype=torch.bool),rng(),diagnostics) is None
-    assert diagnostics['transfer_teacher_status']==status
+def test_hybrid_adam_step_uses_both_actor_and_sampled_nll_gradients():
+    class Policy(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.logits = torch.nn.Parameter(torch.tensor([.4,-.2],dtype=torch.double))
+
+        def action_logits(self, X, latent):
+            return self.logits.expand(*X.shape,2)
+
+        def log_prob(self, X, latent):
+            return self.logits.log_softmax(0)[X].sum(dim=1)
+
+    policy = Policy()
+    cfg = config(n=3,ppo_epochs=1,fresh_ppo_coef=.6,replay_coef=.4,grad_clip=0.)
+    fresh = torch.tensor([[0,0,0],[1,1,1]])
+    latent = torch.empty(2,0)
+    old = policy.action_logits(fresh,latent).detach().log_softmax(-1)
+    context = SampledTeacherContext(fresh[1:],torch.ones(2,1),torch.ones(1,dtype=torch.bool),{})
+    live = policy.logits.log_softmax(0)
+    ppo = (live[0]-old[0,0,0]).exp()/2-(live[1]-old[1,0,1]).exp()/2
+    nll = -live[1]
+    actor_grad, = torch.autograd.grad(ppo,policy.logits,retain_graph=True)
+    teacher_grad, = torch.autograd.grad(nll,policy.logits)
+    assert actor_grad.norm()>0 and teacher_grad.norm()>0
+    reference = Policy()
+    reference.logits.grad = cfg.fresh_ppo_coef*actor_grad+cfg.replay_coef*teacher_grad
+    torch.optim.Adam(reference.parameters(),lr=cfg.lr).step()
+    optimizer = torch.optim.Adam(policy.parameters(),lr=cfg.lr)
+    train_same_generation(policy,optimizer,fresh,torch.tensor([0.,1.]),latent,old,cfg,context,
+                          endpoint_rng=rng(),diagnostic_rng=rng(9))
+    torch.testing.assert_close(policy.logits,reference.logits)
 
 
 def test_warmup_threshold_labels_and_frozen_stats():
@@ -176,7 +181,8 @@ def test_rank_signal_validation_and_naming():
     assert run_directory_name(rank) != run_directory_name(replace(rank,classifier_signal='fitness'))
     with pytest.raises(ValueError,match='transfer-delta'):
         replace(rank,transfer_delta=1.).validate()
-    with pytest.raises(ValueError,match='active classifier'):
+    replace(rank,replay_coef=0.).validate()
+    with pytest.raises(ValueError,match='requires a classifier'):
         replace(rank,transfer_teacher='empirical').validate()
 
 
@@ -193,55 +199,93 @@ def test_mixed_cardinalities_and_stochastic_repeats():
     assert (draws[:,21:]==2).any()
 
 
-@pytest.mark.parametrize(('latent_dim','samples'),[(0,0),(16,2)])
-def test_classifier_training_budget_and_archive(tmp_path,monkeypatch,latent_dim,samples):
-    cfg = config(latent_dim=latent_dim,transfer_samples=samples,transfer_delta=.15,out=str(tmp_path/'run'))
-    original_prepare = strategy_module.prepare_classifier_panel
+@pytest.mark.parametrize(('prior','weight'),[('behavior','fixed'),('uniform','grad')])
+def test_classifier_training_budget_and_archive(tmp_path,monkeypatch,prior,weight):
+    cfg = config(teacher_prior=prior,transfer_weight=weight,transfer_samples=2,transfer_delta=.15,out=str(tmp_path/'run'))
+    original_prepare = SampledTeacherContext.prepare
+    original_sample = SampledTeacherContext.sample_indices
+    original_train = strategy_module.train_same_generation
     evaluate_objective = QUBO.evaluate
     evaluated_rewards = []
     panel_records = []
+    samples = []
+    scored = []
 
     def evaluate(benchmark,X):
         rewards = evaluate_objective(benchmark,X)
         evaluated_rewards.append(rewards.detach().double().cpu())
         return rewards
 
-    def prepare(classifier,behavior,fresh_x,latents,thresholds,*args):
-        # Pending fresh population must not have incremented past FE.
-        panel_records.append((classifier.past_fe,len(fresh_x),latents.clone(),classifier))
+    def prepare(classifier,behavior,latents,thresholds,*args):
+        panel_records.append((classifier.past_fe,len(latents),classifier))
         torch.testing.assert_close(thresholds,evaluated_rewards[-1]+cfg.transfer_delta)
-        panel = original_prepare(classifier,behavior,fresh_x,latents,thresholds,*args)
-        if panel is not None:
-            original_bind = panel.bind_behavior
+        return original_prepare(classifier,behavior,latents,thresholds,*args)
 
-            def bind(policy,z,scale):
-                torch.testing.assert_close(z,latents)
-                original_bind(policy,z,scale)
-                torch.testing.assert_close(panel.anchor_latents,z[panel.anchor_rows])
+    def sample(context,k,generator):
+        if context is not None:
+            samples.append(generator)
+        return original_sample(context,k,generator)
 
-            panel.bind_behavior = bind
-        return panel
+    def train_actor(policy,optimizer,X,rewards,latents,old,settings,context,**kwargs):
+        before = len(scored)
+        original_logprob = policy.log_prob
 
-    monkeypatch.setattr(strategy_module,'prepare_classifier_panel',prepare)
+        def log_prob(xs,zs,**kwargs):
+            scored.append((xs.clone(),torch.is_grad_enabled()))
+            return original_logprob(xs,zs,**kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(policy,'log_prob',log_prob)
+            response = original_train(policy,optimizer,X,rewards,latents,old,settings,context,**kwargs)
+        if context is not None:
+            assert panel_records[-1][2].past_fe==panel_records[-1][0]
+            result = response[1]
+            assert result['ppo_actor_loss']!=0 and result['transfer_effective_coef']>0
+            assert result['transfer_nll_after']>0
+            calls = scored[before:]
+            assert len(calls)==cfg.ppo_epochs+2 and all(len(xs)==2*len(X) for xs,_ in calls)
+            assert [grad for _,grad in calls]==[False,True,True,False]
+            assert torch.equal(calls[0][0],calls[-1][0])
+            if weight=='grad':
+                assert result['transfer_actor_grad_norm']>0 and result['transfer_grad_norm']>0
+            else:
+                assert result['transfer_effective_coef']==cfg.replay_coef
+        return response
+
+    monkeypatch.setattr(SampledTeacherContext,'prepare',staticmethod(prepare))
+    monkeypatch.setattr(SampledTeacherContext,'sample_indices',sample)
+    monkeypatch.setattr(strategy_module,'train_same_generation',train_actor)
     monkeypatch.setattr(QUBO,'evaluate',evaluate)
     result = train(cfg)
     _,payload = load_checkpoint(tmp_path/'run'/'checkpoint.pt')
     assert result['fe']==result['objective_evaluations']==12 and result['generator_updates']==6
     assert [len(rewards) for rewards in evaluated_rewards]==[5,5,2]
-    assert [(fe,size) for fe,size,_,_ in panel_records]==[(5,5),(10,2)]
-    assert all(z.shape[-1]==latent_dim for _,_,z,_ in panel_records)
-    assert all(param.grad is None for param in panel_records[-1][3].model.parameters())
+    assert [(fe,size) for fe,size,_ in panel_records]==[(5,5),(10,2)]
+    assert len(samples)==6
+    assert samples[0] is not samples[1] and samples[1] is samples[2]
+    assert samples[3] is not samples[4] and samples[4] is samples[5]
+    assert all(param.grad is None for param in panel_records[-1][2].model.parameters())
     assert payload['restored_classifier'].past_fe==12
     assert set(payload['restored_classifier'].known_fitness)=={bytes(row) for row in payload['counter'].seen}
     assert all(tuple(entry['solution'].tolist()) in payload['counter'].seen
                for entry in payload['replay_buffer']['entries'])
-    assert result['transfer_prior_ess'] is None
+    assert result['teacher_weight_ess']>0
     assert result['transfer_nll_before'] is not None and result['transfer_nll_after'] is not None
     with (tmp_path/'run'/'metrics.csv').open(newline='') as file:
         rows = list(csv.DictReader(file))
     assert rows[0]['transfer_classifier_status']=='warmup'
-    assert float(rows[-1]['transfer_candidate_novel_fraction'])>0
-    assert int(rows[-1]['transfer_candidate_count'])==cfg.teacher_candidates*2
+    assert float(rows[-1]['teacher_candidate_novel_fraction'])>0
+    assert int(rows[-1]['teacher_pool_draws'])==cfg.teacher_candidates
+    assert int(rows[-1]['teacher_train_endpoints'])==2*cfg.transfer_samples*cfg.ppo_epochs
+    assert 0<int(rows[-1]['teacher_train_endpoints_unique'])<=int(rows[-1]['teacher_train_endpoints'])
+    assert 0<float(rows[-1]['teacher_floor_fraction_mean'])<=1
+    assert result['policy_loss']==pytest.approx(result['fresh_policy_loss']+result['transfer_loss_weighted'])
+    legacy = torch.load(tmp_path/'run'/'checkpoint.pt',weights_only=False)
+    legacy['objective_id'] = 'conditional-transfer-nll-v1'
+    legacy['config'].update(transfer_samples=0,teacher_min_mass=.001)
+    torch.save(legacy,tmp_path/'legacy.pt')
+    with pytest.raises(ValueError,match='Hybrid classifier checkpoint predates'):
+        load_checkpoint(tmp_path/'legacy.pt')
 
 
 def test_rng_isolation_disabled_and_resume(tmp_path):

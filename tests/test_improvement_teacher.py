@@ -18,7 +18,7 @@ from utils.loss import fresh_prefix_kl, joint_teacher_nll, joint_teacher_pg_term
 
 def config(**overrides):
     defaults = dict(n=8,epistasis=1,actor_objective='teacher-nll',transfer_teacher='classifier',
-                    teacher_candidates=8,teacher_actor_samples=12,teacher_min_mass=1.,
+                    teacher_candidates=8,teacher_actor_samples=12,
                     classifier_hidden=6,classifier_steps=2,classifier_batch_size=8,classifier_warmup_fe=5,
                     batch_size=5,ppo_epochs=2,hidden=5,embedding_dim=3,likelihood_chunk_size=3,
                     device='cpu',budget=12,transfer_samples=2)

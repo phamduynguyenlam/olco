@@ -58,7 +58,7 @@ def train_continuous(config):
         actor_fields = TEACHER_PPO_FIELDS if config.actor_objective=='teacher-ppo' else TEACHER_NLL_FIELDS
         objective_fields = (*CLASSIFIER_FIELDS,*TEACHER_FIELDS,*actor_fields,*PPO_METRICS)
     else:
-        teacher_fields = CLASSIFIER_METRICS if config.transfer_teacher=='classifier' else ()
+        teacher_fields = CLASSIFIER_METRICS if config.uses_hybrid_classifier else ()
         margin_fields = MARGIN_FIELDS if config.transfer_margin_schedule=='retained-mass' else ()
         objective_fields = (*REPLAY_METRICS,*TRANSFER_FIELDS,*PPO_METRICS,*teacher_fields,*margin_fields)
     fields = [*counter.state(),*METRICS,*objective_fields,*nas_fields,

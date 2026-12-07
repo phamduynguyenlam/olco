@@ -55,7 +55,7 @@ def run_directory_name(config, started_at=None):
                   'ppo_epochs','hidden','layers','lr','grad_clip','batch_size')
         settings = tuple((key,value) for key,value in config.to_dict().items()
                          if key in fields or key.startswith(('classifier_','teacher_')) and
-                         key not in ('teacher_min_mass','teacher_order'))
+                         key!='teacher_order')
         settings += (config.trainer_objective_id,)
         if config.actor_objective=='teacher-ppo' or config.teacher_warmup_actor=='fresh-ppo':
             settings += (config.resolved_surrogate_clipping,config.ppo_clip)
@@ -83,11 +83,11 @@ def run_directory_name(config, started_at=None):
     if config.transfer_teacher=='classifier':
         settings += tuple((key,value) for key,value in config.to_dict().items()
                           if key.startswith(('classifier_','teacher_')) and
-                          key not in ('teacher_actor_samples','teacher_prob_floor','teacher_warmup_actor','teacher_order'))
+                          key not in ('teacher_actor_samples','teacher_warmup_actor','teacher_order'))
     tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
     mode = 'ct-relative' if config.transfer_loss=='relative' else 'replay-conditional-transfer'
     if config.transfer_teacher=='classifier':
-        mode = 'ct-classifier'
+        mode = f'ct-classifier-sampled-{config.teacher_prior}'
     elif config.transfer_density_lambda>0:
         mode = f'{mode}-density' if config.transfer_loss=='relative' else 'ct-nll-density'
     if config.transfer_margin_schedule=='retained-mass':

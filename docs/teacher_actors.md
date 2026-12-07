@@ -76,7 +76,7 @@ The panel weights are proportional to \(q_b(x)c(x,y_i)/p_0(x)\).
 The normalizer \(\widehat Z_i\) is the arithmetic mean of those
 unnormalized weights. Both endpoints \(\varepsilon_u=0,1\) are supported.
 Repeated draws keep their multiplicity. A finite-panel \(\widehat Z_i\)
-can exceed one, and no anchor is filtered by `--teacher-min-mass`.
+can exceed one.
 
 The independent behavior draws \(u_j\) use frozen advantage
 \(A_j=B^{-1}\sum_i c(u_j,y_i)/\widehat Z_i-1\). The actor term is

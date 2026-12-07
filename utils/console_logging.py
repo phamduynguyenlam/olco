@@ -67,7 +67,7 @@ def config_log_values(config, out):
         values.pop('transfer_density_lambda',None)
         values.pop('transfer_density_bandwidth',None)
         classifier_fields = ('classifier_hidden','classifier_steps','classifier_batch_size','classifier_lr',
-                             'classifier_warmup_fe','teacher_uniform_prob','teacher_candidates','teacher_min_mass')
+                             'classifier_warmup_fe','teacher_candidates','teacher_prob_floor','actor_objective')
         values.update({key:config[key] for key in classifier_fields})
     if config.get('transfer_loss')=='relative':
         relative = ('transfer_eta','transfer_scale_mode','transfer_scale_window','transfer_scale_eps',

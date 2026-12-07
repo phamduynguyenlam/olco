@@ -59,7 +59,6 @@ class Config:
     classifier_rank_kappa: float = .5
     teacher_uniform_prob: float = .1
     teacher_candidates: int | None = None
-    teacher_min_mass: float = .001
     teacher_actor_samples: int = 256
     teacher_prob_floor: float = .0001
     teacher_warmup_actor: str = 'fresh-ppo'
@@ -97,7 +96,7 @@ class Config:
 
     def __post_init__(self):
         if self.teacher_candidates is None:
-            self.teacher_candidates = 128 if self.actor_objective=='teacher-nll' else 64
+            self.teacher_candidates = 128 if self.uses_sampled_teacher else 64
         if self.instance is None:
             self.instance = '1' if self.problem=='qubo' and self.instance_source!='generated' else '0'
 
@@ -113,6 +112,8 @@ class Config:
             return 'teacher-nll-v3'
         if self.uses_teacher_actor:
             return f'{self.actor_objective}-v2'
+        if self.uses_hybrid_classifier:
+            return 'hybrid-classifier-sampled-nll-v1'
         if self.training_objective=='pairwise':
             return f'{PAIRWISE_OBJECTIVE}-v1'
         return f'conditional-transfer-{self.transfer_loss}-v1'
@@ -140,6 +141,15 @@ class Config:
     @property
     def uses_teacher_actor(self):
         return self.actor_objective!='hybrid'
+
+    @property
+    def uses_hybrid_classifier(self):
+        return (self.training_objective=='conditional-transfer' and self.actor_objective=='hybrid'
+                and self.transfer_teacher=='classifier')
+
+    @property
+    def uses_sampled_teacher(self):
+        return self.uses_hybrid_classifier or self.actor_objective=='teacher-nll'
 
     @property
     def resolved_surrogate_clipping(self):
@@ -177,16 +187,20 @@ class Config:
             raise ValueError('Uniform mixture must be in (0,1)')
         pairwise = self.training_objective=='pairwise'
         if self.classifier_signal=='rank':
-            if pairwise or self.transfer_teacher!='classifier' or self.replay_coef==0:
-                raise ValueError('Rank classifier signal requires an active classifier teacher')
+            if pairwise or self.transfer_teacher!='classifier':
+                raise ValueError('Rank classifier signal requires a classifier teacher')
             if self.transfer_delta!=0:
                 raise ValueError('Rank classifier signal requires --transfer-delta 0')
             if type(self.classifier_rank_window) is not int or self.classifier_rank_window<1:
                 raise ValueError('classifier-rank-window must be a positive integer')
             if not all(0<=x<=1 for x in (self.classifier_rank_rho,self.classifier_rank_kappa)):
                 raise ValueError('Classifier rank rho and kappa must lie in [0,1]')
-        if self.teacher_prior=='uniform' and self.actor_objective!='teacher-nll':
-            raise ValueError('--teacher-prior uniform requires --actor-objective teacher-nll')
+        if self.teacher_prior=='uniform' and not self.uses_sampled_teacher:
+            raise ValueError('--teacher-prior uniform requires a sampled classifier teacher')
+        if self.uses_hybrid_classifier and self.latent_dim!=0:
+            raise ValueError('Hybrid sampled classifier teacher requires --latent-dim 0')
+        if (self.uses_hybrid_classifier or self.uses_teacher_actor) and not 0<self.teacher_prob_floor<=1:
+            raise ValueError('teacher-prob-floor must lie in (0,1]')
         if self.teacher_order=='random' and self.actor_objective!='teacher-nll':
             raise ValueError('--teacher-order random requires --actor-objective teacher-nll')
         if self.uses_teacher_actor:
@@ -199,8 +213,6 @@ class Config:
             if self.actor_objective=='teacher-ppo' and (
                     type(self.teacher_actor_samples) is not int or self.teacher_actor_samples<1):
                 raise ValueError('teacher-actor-samples must be a positive integer for teacher-PPO')
-            if not 0<self.teacher_prob_floor<=1:
-                raise ValueError('teacher-prob-floor must lie in (0,1]')
         if pairwise and self.latent_dim!=0:
             raise ValueError('Pairwise joint likelihood requires --latent-dim 0')
         if not pairwise and self.pairwise_source!='fresh':
@@ -223,20 +235,18 @@ class Config:
                 raise ValueError('Inverse-density weighting requires --transfer-teacher empirical')
             if self.transfer_loss!='nll':
                 raise ValueError('Classifier teacher requires --transfer-loss nll; synthetic endpoints have no true fitness gap')
-            if self.transfer_weight!='fixed':
-                raise ValueError('Classifier teacher requires --transfer-weight fixed')
             if min(self.classifier_hidden,self.classifier_steps,self.classifier_batch_size,self.teacher_candidates)<1:
                 raise ValueError('Classifier dimensions, steps, batch size and candidate count must be positive')
             if self.classifier_warmup_fe<0 or not math.isfinite(self.classifier_lr) or self.classifier_lr<=0:
                 raise ValueError('Classifier warmup must be nonnegative and learning rate finite and positive')
-            if not 0<=self.teacher_uniform_prob<=1 or not 0<=self.teacher_min_mass<=1:
-                raise ValueError('Teacher uniform probability and minimum mass must be in [0,1]')
+            if self.actor_objective=='teacher-ppo' and not 0<=self.teacher_uniform_prob<=1:
+                raise ValueError('Teacher-PPO uniform proposal probability must be in [0,1]')
         if not 0<self.transfer_grad_ratio<1:
             raise ValueError('transfer-grad-ratio must be finite and in (0,1)')
         if type(self.transfer_samples) is not int or self.transfer_samples<0:
             raise ValueError('transfer-samples must be nonnegative')
-        if self.actor_objective=='teacher-nll' and self.transfer_samples==0:
-            raise ValueError('Teacher-NLL requires --transfer-samples to be a positive integer')
+        if self.uses_sampled_teacher and self.transfer_samples==0:
+            raise ValueError('Sampled classifier teacher requires --transfer-samples to be a positive integer')
         if not self.replay_pool_size>=self.replay_capacity>=1:
             raise ValueError('Replay requires pool size >= capacity >= 1')
         if self.replay_selection=='diverse' and not self.replay_capacity>=self.replay_topk>=1:
@@ -260,7 +270,7 @@ class Config:
     def to_dict(self):
         saved = {**asdict(self),'reward':self.resolved_reward,
                  'surrogate_clipping':self.resolved_surrogate_clipping}
-        if self.actor_objective=='teacher-nll':
+        if self.uses_sampled_teacher:
             saved.pop('teacher_actor_samples')
             saved.pop('teacher_uniform_prob')
         else:
@@ -296,7 +306,7 @@ HELP = {
     'classifier_rank_window': 'Number of prior evaluation attempts in the rank reference window',
     'classifier_rank_rho': 'Maximum classifier percentile increase on the [0,1] scale',
     'classifier_rank_kappa': 'Fraction of remaining percentile headroom allowed as margin',
-    'teacher_prior': 'Shared candidate pool prior for teacher-NLL',
+    'teacher_prior': 'Shared candidate pool prior for sampled classifier teachers',
     'teacher_order': 'Natural order or independent uniform generation and teacher-NLL orders',
     'training_objective': 'Conditional transfer or joint pairwise policy improvement',
     'actor_objective': 'Hybrid transfer, teacher joint NLL, or teacher joint PPO',
@@ -335,9 +345,8 @@ HELP = {
     'classifier_batch_size': 'Classifier training pairs per update and held-out pairs per round',
     'classifier_lr': 'Persistent classifier Adam learning rate',
     'classifier_warmup_fe': 'Past evaluated attempts required before fitting the classifier',
-    'teacher_uniform_prob': 'Whole-solution uniform proposal probability for the classifier teacher',
-    'teacher_candidates': 'Shared pool size for teacher-NLL (128), candidates per anchor otherwise (64)',
-    'teacher_min_mass': 'Minimum estimated classifier teacher mass per anchor',
+    'teacher_uniform_prob': 'Whole-solution uniform mixture proposal probability for teacher-PPO only',
+    'teacher_candidates': 'Shared pool size for sampled teachers (128), candidates per anchor for teacher-PPO (64)',
     'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
     'transfer_delta': 'Strict raw-fitness improvement margin',
     'transfer_margin_schedule': 'Fixed margin or adaptive empirical retained prior mass',
@@ -345,7 +354,7 @@ HELP = {
     'transfer_margin_anchor_fraction': 'Required fraction of protected anchors with positive base mass',
     'transfer_margin_rise': 'Fraction of an upward margin change applied each round',
     'transfer_margin_warmup_fe': 'Evaluations through which the adaptive margin stays zero',
-    'transfer_samples': 'Teacher-NLL endpoints per anchor per Adam step (positive); 0 uses exact weights in other modes',
+    'transfer_samples': 'Sampled teacher endpoints per anchor per Adam step (positive); 0 uses exact weights in other modes',
     'transfer_loss': 'Teacher NLL (default) or relative raw MSE',
     'transfer_eta': 'Relative target multiplier',
     'transfer_scale_mode': 'Recent raw-fitness dispersion or fixed scale for relative or pairwise regression',
