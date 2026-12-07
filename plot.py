@@ -72,6 +72,10 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('training_objective')=='grouped-ppo':
+        return (f"grouped-ppo/{config['group_ppo_mode']}/K={config['ppo_groups']}"
+                f"/clip={config['surrogate_clipping']}/kl={config['ppo_kl_coef']:g}"
+                f"/width={config['hidden']}/layers={config['layers']}")
     rank = ''
     if config.get('classifier_signal')=='rank':
         rank = (f"/classifier-rank={config['classifier_rank_window']}"

@@ -10,6 +10,13 @@ def config_log_values(config, out):
     values = {'problem':config['problem'],'instance':config.get('instance_id',config.get('instance'))}
     if config['problem']=='bot':
         values.update({key:config[key] for key in ('n','bot_k','bot_modes','raw_optimum','instance_sha256')})
+    if config.get('training_objective')=='grouped-ppo':
+        fields = ('optimizer','optimizer_state','objective_id','group_ppo_mode','ppo_groups','group_refresh',
+                  'ratio_scope','reward','policy_arch','latent_dim','hidden','layers','surrogate_clipping',
+                  'ppo_clip','ppo_kl_coef','ppo_entropy_coef','ppo_uniform_mix','ppo_epochs','lr','grad_clip',
+                  'batch_size','budget')
+        values.update({key:config[key] for key in fields})
+        return dict(values,device=config['resolved_device'],parameters=config['parameter_count'],out=str(out))
     if config.get('transfer_teacher')=='classifier':
         values['classifier_signal'] = config.get('classifier_signal','fitness')
         if values['classifier_signal']=='rank':
@@ -96,7 +103,7 @@ def train_log_values(row):
     values.update({key:value for key,value in row.items() if key.startswith(('ppo_','advantage_'))})
     values.update({key:row[key] for key in ('fresh_policy_loss',) if key in row})
     values.update({key:value for key,value in row.items()
-                   if key.startswith(('replay_','transfer_','relative_','pairwise_','teacher_'))})
+                   if key.startswith(('replay_','transfer_','relative_','pairwise_','teacher_','grouped_'))})
     if 'actor_objective' in row:
         values['actor_objective'] = row['actor_objective']
     bot_fields = ('best_normalized','optimal_modes_seen','optimal_mode_coverage','first_optimum_fe','all_optima_fe')
@@ -106,5 +113,5 @@ def train_log_values(row):
 
 def done_log_values(summary):
     fields = ('fe','best','mean_reward','grad_norm','elapsed','out','transfer_effective_coef','transfer_balance_status',
-              'actor_objective','teacher_status','teacher_actor_loss_total')
+              'actor_objective','teacher_status','teacher_actor_loss_total','grouped_updates_per_variable')
     return {key:summary[key] for key in fields if key in summary}

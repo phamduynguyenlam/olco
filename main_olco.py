@@ -9,6 +9,7 @@ from benchmarks.catalog import resolve_instance_source
 # Retain the recorded objective name for historical conditional-transfer artifacts.
 OBJECTIVE = 'continuous-posterior-ppo-replay'
 PAIRWISE_OBJECTIVE = 'pairwise-policy-improvement'
+GROUPED_OBJECTIVE = 'grouped-ppo'
 TEACHER_OBJECTIVE = 'teacher-improvement'
 REPLAY_VARIANT = 'conditional-transfer'
 POLICY_ARCH = 'continuous-ar'
@@ -30,11 +31,13 @@ class Config:
     teacher_prior: str = 'behavior'
     teacher_evaluation: str = 'synthetic'
     pairwise_source: str = 'fresh'
+    ppo_groups: int = 4
+    group_ppo_mode: str = 'corrected'
     latent_dim: int = 0
     fresh_ppo_coef: float = 1.
     surrogate_clipping: str = 'auto'
     utility_scale: float = 200.
-    ppo_kl_coef: float = 1.
+    ppo_kl_coef: float | None = None
     ppo_clip: float = .2
     ppo_entropy_coef: float = 0.
     ppo_uniform_mix: float = .01
@@ -96,6 +99,8 @@ class Config:
     threads: int = 1
 
     def __post_init__(self):
+        if self.ppo_kl_coef is None:
+            self.ppo_kl_coef = 0. if self.training_objective==GROUPED_OBJECTIVE else 1.
         if self.transfer_samples is None:
             self.transfer_samples = 1 if self.teacher_evaluation=='verified' else 2
         if self.teacher_candidates is None:
@@ -120,15 +125,18 @@ class Config:
                     else 'hybrid-classifier-sampled-nll-v1')
         if self.training_objective=='pairwise':
             return f'{PAIRWISE_OBJECTIVE}-v1'
+        if self.training_objective==GROUPED_OBJECTIVE:
+            return f'{GROUPED_OBJECTIVE}-{self.group_ppo_mode}-v1'
         return f'conditional-transfer-{self.transfer_loss}-v1'
 
     @property
     def uses_fitness_scale(self):
-        return self.training_objective=='pairwise' or self.transfer_loss=='relative'
+        return (self.training_objective=='pairwise' or
+                (self.training_objective=='conditional-transfer' and self.transfer_loss=='relative'))
 
     @property
     def uses_replay_buffer(self):
-        if self.uses_teacher_actor:
+        if self.uses_teacher_actor or self.training_objective==GROUPED_OBJECTIVE:
             return False
         if self.training_objective=='pairwise':
             return self.pairwise_source=='fresh-replay'
@@ -136,7 +144,7 @@ class Config:
 
     @property
     def replay_variant(self):
-        if self.uses_teacher_actor:
+        if self.uses_teacher_actor or self.training_objective==GROUPED_OBJECTIVE:
             return 'none'
         if self.training_objective=='pairwise':
             return 'evaluated-elite-pairs' if self.uses_replay_buffer else 'none'
@@ -190,6 +198,14 @@ class Config:
         if not 0<self.ppo_uniform_mix<1:
             raise ValueError('Uniform mixture must be in (0,1)')
         pairwise = self.training_objective=='pairwise'
+        grouped = self.training_objective==GROUPED_OBJECTIVE
+        if grouped:
+            if (self.uses_teacher_actor or self.transfer_teacher!='empirical' or self.fresh_ppo_coef!=1
+                    or self.transfer_loss!='nll' or self.transfer_margin_schedule!='fixed'
+                    or self.reward not in ('auto','rank')):
+                raise ValueError('Grouped PPO uses fresh signed-rank PPO and requires the default teacher settings')
+            if type(self.ppo_groups) is not int or not 1<=self.ppo_groups<=self.n:
+                raise ValueError('ppo-groups must be an integer between 1 and n')
         if self.classifier_signal=='rank':
             if pairwise or self.transfer_teacher!='classifier':
                 raise ValueError('Rank classifier signal requires a classifier teacher')
@@ -289,6 +305,9 @@ class Config:
                 saved.pop(key)
         if self.teacher_evaluation=='synthetic':
             saved.pop('teacher_evaluation')
+        if self.training_objective!=GROUPED_OBJECTIVE:
+            saved.pop('ppo_groups')
+            saved.pop('group_ppo_mode')
         return saved
 
 
@@ -297,7 +316,8 @@ CHOICES = {
     'classifier_signal': ('fitness','rank'),
     'teacher_prior': ('behavior','uniform'),
     'teacher_order': ('natural','random'),
-    'training_objective': ('conditional-transfer','pairwise'),
+    'training_objective': ('conditional-transfer','pairwise',GROUPED_OBJECTIVE),
+    'group_ppo_mode': ('per-bit','group-ratio','corrected'),
     'actor_objective': ('hybrid','teacher-nll','teacher-ppo'),
     'teacher_warmup_actor': ('fresh-ppo','skip'),
     'pairwise_source': ('fresh','fresh-replay'),
@@ -321,7 +341,9 @@ HELP = {
     'classifier_rank_kappa': 'Fraction of remaining percentile headroom allowed as margin',
     'teacher_prior': 'Shared candidate pool prior for sampled classifier teachers',
     'teacher_order': 'Natural order or independent uniform generation and teacher-NLL orders',
-    'training_objective': 'Conditional transfer or joint pairwise policy improvement',
+    'training_objective': 'Conditional transfer, joint pairwise policy improvement, or sequential grouped PPO',
+    'ppo_groups': 'Number of disjoint random variable groups in grouped PPO',
+    'group_ppo_mode': 'Per-variable ratios, group ratios, or group ratios with previous-group correction',
     'actor_objective': 'Hybrid transfer, teacher joint NLL, or teacher joint PPO',
     'teacher_actor_samples': 'Independent behavior draws for the teacher-PPO actor only',
     'teacher_prob_floor': 'Positive additive smoothing mass for classifier event probabilities',
@@ -338,7 +360,7 @@ HELP = {
     'fresh_ppo_coef': 'Fresh PPO weight (0 trains only on eligible transfers)',
     'surrogate_clipping': 'PPO clipping (auto enables it)',
     'utility_scale': 'Raw-fitness leave-one-out advantage scale',
-    'ppo_kl_coef': 'Old-to-live KL coefficient',
+    'ppo_kl_coef': 'Old-to-live KL coefficient (defaults to 0 for grouped PPO and 1 otherwise)',
     'ppo_clip': 'PPO ratio clipping epsilon',
     'ppo_entropy_coef': 'Entropy bonus coefficient',
     'ppo_uniform_mix': 'Uniform action mass (default 0.01)',
@@ -399,7 +421,8 @@ def parser():
                                   formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     for field in fields(Config):
         default = field.default
-        value_type = (float if field.name=='transfer_scale' else int if field.name in ('teacher_candidates','transfer_samples') else
+        value_type = (float if field.name in ('transfer_scale','ppo_kl_coef') else
+                      int if field.name in ('teacher_candidates','transfer_samples') else
                       type(default) if default is not None else str)
         cli.add_argument('--'+field.name.replace('_','-'), type=value_type, default=default,
                          choices=CHOICES.get(field.name), help=HELP.get(field.name))

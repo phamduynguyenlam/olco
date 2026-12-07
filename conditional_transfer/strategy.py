@@ -4,11 +4,13 @@ from time import perf_counter
 
 import torch
 
+from main_olco import GROUPED_OBJECTIVE
 from utils.continuous_policy import sample_orders
 from utils.elite_replay import EliteReplayBuffer
 from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
 from .classifier import CLASSIFIER_FIELDS, ClassifierTeacher
+from .grouped_ppo import GroupedAdam, train_grouped_ppo
 from .improvement_teacher import (TEACHER_NLL_FIELDS, TEACHER_SELECTION_FIELDS,
                                   ImprovementTeacherContext, SampledTeacherContext, VerifiedTeacherEndpoints)
 from .margin import MARGIN_FIELDS, RetainedMassMargin
@@ -30,7 +32,8 @@ class ConditionalOLCO:
     def __init__(self, config, alphabet_size, device):
         self.config,self.device = config,device
         self.policy = make_policy(config,alphabet_size,device)
-        self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
+        self.optimizer = (GroupedAdam(self.policy,config.lr) if config.training_objective==GROUPED_OBJECTIVE
+                          else torch.optim.Adam(self.policy.parameters(),lr=config.lr))
         conditional = config.training_objective=='conditional-transfer'
         self.fitness_scale = RecentFitnessScale(config) if config.uses_fitness_scale else None
         self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk,
@@ -69,6 +72,9 @@ class ConditionalOLCO:
             raise ValueError('Checkpoint objective or pairwise source does not match strategy')
         if self.config.uses_sampled_teacher and saved.teacher_prior!=self.config.teacher_prior:
             raise ValueError('Checkpoint teacher prior does not match strategy')
+        if self.config.training_objective==GROUPED_OBJECTIVE and (
+                saved.ppo_groups,saved.ppo_epochs)!=(self.config.ppo_groups,self.config.ppo_epochs):
+            raise ValueError('Checkpoint grouped PPO update schedule does not match strategy')
         if saved.classifier_signal!=self.config.classifier_signal:
             raise ValueError('Checkpoint classifier signal does not match strategy')
         if (saved.transfer_teacher,saved.transfer_margin_schedule)!=(self.config.transfer_teacher,self.config.transfer_margin_schedule):
@@ -100,7 +106,7 @@ class ConditionalOLCO:
         else:
             X = self._behavior.sample(latent)
         old = None
-        if self.config.training_objective=='conditional-transfer':
+        if self.config.training_objective!='pairwise':
             with torch.no_grad():
                 old = self._behavior.action_logits(X,latent,order=order).log_softmax(-1).detach()
         self._rollout = X,latent,old,order
@@ -122,6 +128,10 @@ class ConditionalOLCO:
         evaluated_X,evaluated_rewards = X,rewards
         if self.config.training_objective=='pairwise':
             count,metrics = self._update_pairwise(X,rewards)
+        elif self.config.training_objective==GROUPED_OBJECTIVE:
+            count,metrics = train_grouped_ppo(self.policy,self.optimizer,X,rewards,latent,old,order,
+                                            self.config,self.rng(45))
+            metrics['grouped_updates_per_variable'] = (self.generator_updates+count)//self.config.ppo_groups
         elif self.config.uses_teacher_actor:
             count,metrics = self._update_teacher_actor(X,rewards,latent,old,order)
         elif self.config.uses_hybrid_classifier:

@@ -36,6 +36,9 @@ from a shared behavior or uniform pool. Teacher PPO uses an
 importance-corrected proposal. Both use categorical KL on fresh rollout
 prefixes. See the [teacher objective and benchmark commands](docs/teacher_actors.md).
 
+Use `--training-objective grouped-ppo` for
+[sequential random-group PPO](docs/grouped_ppo.md).
+
 For NLL, `--transfer-teacher classifier` adds a threshold classifier and
 proposes teacher endpoints beyond the elite archive. The default remains
 `empirical`. See [the classifier-guided teacher](docs/classifier_teacher.md).

@@ -15,9 +15,11 @@ class PerVariableLinear(nn.Module):
 
     def forward(self, values, variable_index=None):
         if values.ndim==3:
-            # Teacher forcing scores all targets in natural column order.
-            projected = torch.bmm(values.transpose(0,1),self.weight.transpose(1,2))
-            return projected.transpose(0,1)+self.bias
+            weight,bias = self.weight,self.bias
+            if variable_index is not None:
+                weight,bias = weight[variable_index],bias[variable_index]
+            projected = torch.bmm(values.transpose(0,1),weight.transpose(1,2))
+            return projected.transpose(0,1)+bias
         if isinstance(variable_index,torch.Tensor):
             weight = self.weight[variable_index]
             return torch.bmm(weight,values.unsqueeze(-1)).squeeze(-1)+self.bias[variable_index]

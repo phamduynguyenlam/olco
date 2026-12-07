@@ -1,5 +1,6 @@
 """Construct the conditional-transfer policy and describe its training context."""
-from main_olco import OBJECTIVE, PAIRWISE_OBJECTIVE, POLICY_ARCH, REPLAY_VARIANT, TEACHER_OBJECTIVE
+from main_olco import (GROUPED_OBJECTIVE, OBJECTIVE, PAIRWISE_OBJECTIVE,
+                       POLICY_ARCH, REPLAY_VARIANT, TEACHER_OBJECTIVE)
 from .continuous_policy import ContinuousARPolicy
 
 
@@ -22,6 +23,22 @@ def make_policy(config, alphabet_size, device='cpu'):
 
 def policy_metadata(policy, config):
     counts = policy.parameter_counts()
+    if config.training_objective==GROUPED_OBJECTIVE:
+        return {
+            'architecture_id':ARCHITECTURE,'policy_arch':POLICY_ARCH,'objective':GROUPED_OBJECTIVE,
+            'objective_id':config.trainer_objective_id,'optimizer':'adam',
+            'parameter_counts':counts,'parameter_count':counts['total'],
+            'alphabet_size':policy.alphabet_size,
+            **({'action_sizes':list(policy.action_sizes)} if policy.action_sizes is not None else {}),
+            'effective_reward':'rank','effective_baseline':'none',
+            'surrogate':'sequential grouped PPO','surrogate_clipping':config.resolved_surrogate_clipping,
+            'ratio_scope':'per-variable' if config.group_ppo_mode=='per-bit' else 'group-factor-product',
+            'kl_direction':'old||live','ppo_groups':config.ppo_groups,'group_ppo_mode':config.group_ppo_mode,
+            'optimizer_state':'persistent-per-variable','group_refresh':'every-population',
+            'order':'fixed-natural','input_encoding':policy.input_encoding,
+            'combiner_type':policy.combiner_type,'replay_variant':'none',
+            'effective_latent_dim':config.latent_dim,
+        }
     if config.uses_teacher_actor:
         is_ppo = config.actor_objective=='teacher-ppo'
         return {

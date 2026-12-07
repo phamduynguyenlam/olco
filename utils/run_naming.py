@@ -50,6 +50,11 @@ def run_directory_name(config, started_at=None):
     bot = dict(bot_k=config.bot_k,bot_modes=config.bot_modes) if config.problem=='bot' else {}
     problem = problem_label(config.problem,config.n,config.epistasis,
                             config.instance_source,config.instance,config.seed,**bot)
+    if config.training_objective=='grouped-ppo':
+        fields = (config.ppo_kl_coef,config.ppo_clip,config.resolved_surrogate_clipping,config.ppo_entropy_coef,
+                  config.ppo_epochs,config.ppo_uniform_mix,config.lr,config.hidden,config.layers,config.latent_dim)
+        tag = hashlib.sha256(repr(fields).encode()).hexdigest()[:6]
+        return experiment_name(f'olco-group-ppo-{config.group_ppo_mode}-k{config.ppo_groups}-{tag}',problem,started_at)
     if config.uses_teacher_actor:
         fields = ('transfer_samples','transfer_delta','ppo_kl_coef','ppo_uniform_mix',
                   'ppo_epochs','hidden','layers','lr','grad_clip','batch_size')

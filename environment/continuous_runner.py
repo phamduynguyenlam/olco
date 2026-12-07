@@ -3,11 +3,12 @@ import torch
 from benchmarks import make_benchmark
 from benchmarks.bot import BOT_METRICS, OptimumCoverage
 from conditional_transfer.classifier import CLASSIFIER_FIELDS
+from conditional_transfer.grouped_ppo import GROUPED_PPO_FIELDS
 from conditional_transfer.improvement_teacher import TEACHER_FIELDS, TEACHER_NLL_FIELDS, TEACHER_PPO_FIELDS
 from conditional_transfer.strategy import CLASSIFIER_METRICS, VERIFIED_TEACHER_METRICS, ConditionalOLCO, REPLAY_METRICS
 from conditional_transfer.margin import MARGIN_FIELDS
 from conditional_transfer.trainer import PAIRWISE_METRICS
-from main_olco import POLICY_ARCH
+from main_olco import GROUPED_OBJECTIVE, POLICY_ARCH
 from utils.olco_utils import policy_metadata
 from conditional_transfer.teacher import TRANSFER_FIELDS
 from utils.run_naming import run_start_time
@@ -48,12 +49,15 @@ def train_continuous(config):
         'parameters':policy.parameter_counts(),'resolved_device':str(device),'out':str(out),
         'instance_id':benchmark.instance_id,'instance_source':config.instance_source,
         'instance_metadata':benchmark.instance_metadata,
-        'full_batch_updates':True,'adam_reset':'once per population',
+        'full_batch_updates':True,
+        'adam_reset':'never' if config.training_objective==GROUPED_OBJECTIVE else 'once per population',
         'budget_convention':'one evaluation per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
     nas_fields = ('invalid_architectures','invalid_evaluations','invalid_rate') if nasbench else ()
     if config.training_objective=='pairwise':
         objective_fields = (*PAIRWISE_METRICS,'replay_enabled','replay_pool_size','replay_buffer_size')
+    elif config.training_objective==GROUPED_OBJECTIVE:
+        objective_fields = GROUPED_PPO_FIELDS
     elif config.uses_teacher_actor:
         actor_fields = TEACHER_PPO_FIELDS if config.actor_objective=='teacher-ppo' else TEACHER_NLL_FIELDS
         objective_fields = (*CLASSIFIER_FIELDS,*TEACHER_FIELDS,*actor_fields,*PPO_METRICS)

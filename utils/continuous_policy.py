@@ -56,7 +56,7 @@ class ContinuousARPolicy(nn.Module):
             logs = torch.logaddexp(logs.masked_fill(~valid,0.)+math.log1p(-self.uniform_mix),uniform_mass)
         return logs.masked_fill(~valid,-torch.inf)
 
-    def action_logits(self, X, U, *, order=None):
+    def action_logits(self, X, U, *, order=None, targets=None):
         """Score target variables in their original columns under each row's order."""
         if X.shape != (len(U),self.dimension) or U.shape != (len(X),self.latent_dim):
             raise ValueError('Incompatible continuous solution/latent shapes')
@@ -65,15 +65,17 @@ class ContinuousARPolicy(nn.Module):
                 raise ValueError('Solution includes an invalid categorical action')
         elif not ((X==0)|(X==1)).all():
             raise ValueError('continuous-ar requires binary solutions')
-        variables = torch.arange(self.dimension,device=X.device).expand(len(X),-1)
+        natural = torch.arange(self.dimension,device=X.device)
+        selected = natural if targets is None else targets
+        variables = selected.expand(len(X),-1)
         if order is None:
-            prefix = torch.ones(self.dimension,self.dimension,device=X.device,dtype=torch.bool).tril(-1)
-            prefix = prefix.expand(len(X),-1,-1)
+            prefix = (natural[None,:]<selected[:,None]).expand(len(X),-1,-1)
         else:
             self._check_order(order,len(X),X.device)
             ranks = order.argsort(dim=1)
-            prefix = ranks[:,None,:]<ranks[:,:,None]
-        return self._logits(X,U[:,None,:],prefix,variables)
+            target_ranks = ranks if targets is None else ranks[:,targets]
+            prefix = ranks[:,None,:]<target_ranks[:,:,None]
+        return self._logits(X,U[:,None,:],prefix,variables,variable_index=targets)
 
     def _check_order(self, order, count, device):
         if order.shape!=(count,self.dimension) or order.device!=device or order.dtype!=torch.long:
