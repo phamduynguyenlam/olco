@@ -1,0 +1,235 @@
+import csv
+from dataclasses import replace
+
+import pytest
+import torch
+
+from conditional_transfer import improvement_teacher, strategy as strategy_module
+from conditional_transfer.improvement_teacher import ImprovementTeacherContext, importance_teacher, smoothed_log_event
+from conditional_transfer.strategy import ConditionalOLCO
+from environment.qubo import QUBO
+from environment.runner import train
+from main_olco import Config
+from utils.checkpoints import load_checkpoint
+from utils.logging_utils import seed_all
+from utils.loss import forward_kl_terms, joint_teacher_nll, joint_teacher_pg_terms
+
+
+def config(**overrides):
+    defaults = dict(n=8,epistasis=1,actor_objective='teacher-nll',transfer_teacher='classifier',
+                    teacher_candidates=8,teacher_actor_samples=12,teacher_min_mass=1.,
+                    classifier_hidden=6,classifier_steps=2,classifier_batch_size=8,classifier_warmup_fe=5,
+                    batch_size=5,ppo_epochs=2,hidden=5,embedding_dim=3,likelihood_chunk_size=3,
+                    device='cpu',budget=12,transfer_samples=0)
+    return Config(**(defaults | overrides)).validate()
+
+
+def generator(seed=0):
+    return torch.Generator().manual_seed(seed)
+
+
+@pytest.mark.parametrize('uniform', [0.,.5,1.])
+def test_importance_teacher_matches_exact_binary_distribution(uniform):
+    # Enumerate two-bit solutions with their multiplicity under the proposal.
+    q = torch.tensor([.125,.125,.25,.5],dtype=torch.double)
+    event = torch.tensor([[.2,.4,.6,.8],[.7,.5,.3,.1]],dtype=torch.double)
+    proposal = (1-uniform)*q+uniform*.25
+    draws = torch.arange(4).repeat_interleave((16*proposal).long())
+    old = q[draws].log().expand(2,-1)
+    weights,log_z,log_importance = importance_teacher(old,event[:,draws].log(),(2,2),uniform)
+    expected_z = (event*q).sum(1)
+    aggregated = torch.zeros_like(event).scatter_add_(1,draws.expand(2,-1),weights)
+    torch.testing.assert_close(log_z.exp(),expected_z)
+    torch.testing.assert_close(aggregated,event*q/expected_z[:,None])
+    torch.testing.assert_close(log_importance.exp(),(q/proposal)[draws].expand_as(old))
+    # Finite-sample normalizers can exceed one when importance weights do.
+    _,above_one,_ = importance_teacher(q[-1:].log()[None,:],torch.zeros(1,1),(2,2),1.)
+    assert above_one.exp().item()==2.
+
+
+def test_both_actor_gradients_match_exact_objective_at_behavior():
+    logits = torch.tensor([-.8,.4,-.3,.6],dtype=torch.double,requires_grad=True)
+    live = logits.log_softmax(0)
+    old = live.detach().requires_grad_()
+    q = old.detach().exp()
+    event = torch.tensor([[.2,.4,.6,.8],[.7,.5,.3,.1]],dtype=torch.double,requires_grad=True)
+    weights,log_z,_ = importance_teacher(old.expand_as(event),event.log(),(2,2),0.)
+    # Supply the exact normalizer for the PPO gradient check.
+    z = (event.detach()*q).sum(1)
+    teacher = (event.detach()*q/z[:,None]).mean(0)
+    advantages = (event.detach()/z[:,None]).mean(0)-1
+    advantages.requires_grad_()
+    teacher.requires_grad_()
+    exact = -(event.detach()*live.exp()).sum(1).log().mean()
+    nll = joint_teacher_nll(live,teacher)
+    pg = (q*joint_teacher_pg_terms((live-old.detach()).exp(),advantages)).sum()
+    expected, = torch.autograd.grad(exact,logits,retain_graph=True)
+    for loss in (nll,pg):
+        actual = torch.autograd.grad(loss,(logits,old,advantages,teacher,event),retain_graph=True,allow_unused=True)
+        torch.testing.assert_close(actual[0],expected)
+        assert all(grad is None for grad in actual[1:])
+    assert not weights.requires_grad and not log_z.requires_grad
+
+
+def test_forward_kl_exact_value_zero_gradient_and_near_zero_stability():
+    old = torch.tensor([.125,.125,.25,.5],dtype=torch.double)
+    live = torch.tensor([.1,.2,.3,.4],dtype=torch.double)
+    d = live.log()-old.log()
+    torch.testing.assert_close((old*forward_kl_terms(d)).sum(),(live*d).sum())
+    at_zero = torch.zeros_like(d,requires_grad=True)
+    loss = (old*forward_kl_terms(at_zero)).sum()
+    loss.backward()
+    assert loss.item()==0 and not at_zero.grad.any()
+    near = torch.tensor([-1e-12,1e-12],dtype=torch.double)
+    torch.testing.assert_close(forward_kl_terms(near),near.square()/2,rtol=1e-11,atol=0)
+
+
+def test_joint_ppo_clips_only_in_the_unfavorable_direction():
+    ratio = torch.tensor([1.5,.5,1.5,.5],dtype=torch.double)
+    advantage = torch.tensor([1.,1.,-1.,-1.],dtype=torch.double)
+    torch.testing.assert_close(joint_teacher_pg_terms(ratio,advantage,.2),
+                               ratio.new_tensor([-1.2,-.5,1.5,.8]))
+
+
+def test_classifier_smoothing_and_sampled_endpoint_mass(monkeypatch):
+    cfg = config(transfer_samples=7,teacher_candidates=4,teacher_actor_samples=2,teacher_uniform_prob=0.)
+    draws = torch.tensor([[0,0],[0,0],[0,1],[1,1]])
+    event_logits = torch.tensor([-1.,-1.,0.,1.],dtype=torch.double,requires_grad=True)
+
+    class Behavior(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.parameter = torch.nn.Parameter(torch.zeros(()))
+
+        def sample(self, latents, *, generator):
+            return draws[:len(latents)]
+
+        def log_prob(self, solutions, latents):
+            return self.parameter.double()+solutions.sum(1).double()
+
+    class Classifier:
+        config = cfg
+        action_sizes = (2,2)
+        known_fitness = {bytes([0,0]):100.}
+
+        def logits(self, solutions, thresholds):
+            index = solutions.sum(1)
+            return event_logits[torch.where(index==0,0,index+1)]
+
+    monkeypatch.setattr(improvement_teacher,'_proposal',lambda *args:(draws,0))
+    behavior = Behavior()
+    context = ImprovementTeacherContext.prepare(Classifier(),behavior,torch.zeros(1,0),torch.tensor([0.]),
+                                                generator(),generator(),generator(4),generator())
+    probs = cfg.teacher_prob_floor+(1-cfg.teacher_prob_floor)*event_logits.sigmoid()
+    torch.testing.assert_close(smoothed_log_event(event_logits,cfg.teacher_prob_floor).exp(),probs)
+    expected_draws = torch.multinomial(probs[None,:]/probs.sum(),7,replacement=True,generator=generator(4))[0]
+    expected_nll = -behavior.log_prob(draws[expected_draws],None).mean()
+    actual = joint_teacher_nll(behavior.log_prob(context.teacher_solutions,None),context.teacher_mass)
+    torch.testing.assert_close(actual,expected_nll)
+    assert context.metrics['teacher_log_z_mean']==pytest.approx(probs.mean().log().item())
+    assert not any(t.requires_grad for t in (context.advantages,context.behavior_log_probs,context.teacher_mass))
+    actual.backward()
+    assert event_logits.grad is None
+
+
+@pytest.mark.parametrize('warmup', ['fresh-ppo','skip'])
+def test_actor_modes_share_warmup_and_frozen_panels(monkeypatch,warmup):
+    original = strategy_module.train_improvement_teacher
+    records = []
+
+    def train_actor(policy,optimizer,context,cfg):
+        records.append(context)
+        return original(policy,optimizer,context,cfg)
+
+    monkeypatch.setattr(strategy_module,'train_improvement_teacher',train_actor)
+    states = []
+    for mode in ('teacher-nll','teacher-ppo'):
+        cfg = config(actor_objective=mode,teacher_warmup_actor=warmup)
+        seed_all(cfg.seed)
+        strategy = ConditionalOLCO(cfg,2,'cpu')
+        X = strategy.sample_solutions()
+        updates = strategy.updateDistribution(X,X.double() @ torch.arange(cfg.n,dtype=torch.double))
+        assert updates['teacher_status']=='warmup'
+        assert updates['generator_updates']==(cfg.ppo_epochs if warmup=='fresh-ppo' else 0)
+        states.append({key:t.clone() for key,t in strategy.policy.state_dict().items()})
+        X = strategy.sample_solutions()
+        rng = torch.get_rng_state()
+        strategy.updateDistribution(X,X.double() @ torch.arange(cfg.n,dtype=torch.double))
+        assert torch.equal(rng,torch.get_rng_state())
+    for key in states[0]:
+        torch.testing.assert_close(states[0][key],states[1][key],rtol=0,atol=0)
+    assert len(records)==2
+    for key in ('teacher_solutions','teacher_mass','behavior_samples','behavior_log_probs','advantages'):
+        torch.testing.assert_close(getattr(records[0],key),getattr(records[1],key),rtol=0,atol=0)
+
+
+@pytest.mark.parametrize('mode', ['teacher-nll','teacher-ppo'])
+def test_teacher_actor_run_and_resume(tmp_path,monkeypatch,mode):
+    cfg = config(actor_objective=mode,out=str(tmp_path/'run'))
+    evaluate = QUBO.evaluate
+    calls = []
+    original = strategy_module.train_improvement_teacher
+    seen_history = []
+
+    def count(benchmark,X):
+        calls.append(len(X))
+        return evaluate(benchmark,X)
+
+    def train_actor(policy,optimizer,context,settings):
+        past,classifier,_ = seen_history[-1]
+        result = original(policy,optimizer,context,settings)
+        assert classifier.past_fe==past
+        assert all(p.grad is None for p in classifier.model.parameters())
+        return result
+
+    prepare = ImprovementTeacherContext.prepare
+
+    def record_context(classifier,behavior,*args):
+        seen_history.append((classifier.past_fe,classifier,behavior))
+        return prepare(classifier,behavior,*args)
+
+    monkeypatch.setattr(QUBO,'evaluate',count)
+    monkeypatch.setattr(strategy_module,'train_improvement_teacher',train_actor)
+    monkeypatch.setattr(ImprovementTeacherContext,'prepare',staticmethod(record_context))
+    summary = train(cfg)
+    assert calls==[5,5,2] and summary['fe']==summary['objective_evaluations']==12
+    assert [past for past,_,_ in seen_history]==[5,10]
+    for _,classifier,behavior in seen_history:
+        assert all(p.grad is None for p in (*classifier.model.parameters(),*behavior.parameters()))
+    assert summary['teacher_status']=='active' and summary['kl_direction']=='live||behavior'
+    expected = summary['teacher_pg_loss_after' if mode=='teacher-ppo' else 'teacher_nll_joint_after']
+    assert summary['policy_loss']==pytest.approx(expected+summary['teacher_kl_penalty'])
+    with (tmp_path/'run'/'metrics.csv').open(newline='') as handle:
+        rows = list(csv.DictReader(handle))
+    assert [row['teacher_status'] for row in rows]==['warmup','active','active']
+    assert rows[-1]['teacher_forward_kl_before']=='0.0'
+    _,payload = load_checkpoint(tmp_path/'run'/'checkpoint.pt')
+    assert payload['resolved_config'].actor_objective==mode
+    assert payload['restored_classifier'].past_fe==12
+    assert payload['restored_classifier'].optimizer.state
+    assert 'replay_buffer' not in payload
+
+    def next_round():
+        strategy = ConditionalOLCO(cfg,2,'cpu')
+        strategy.load_round_state(payload)
+        X = strategy.sample_solutions(2)
+        metrics = strategy.updateDistribution(X,evaluate(payload['benchmark'],X))
+        return X,metrics['policy_loss'],strategy.policy.state_dict()
+
+    fresh,loss,params = next_round()
+    replayed,restored_loss,restored = next_round()
+    assert torch.equal(fresh,replayed) and loss==restored_loss
+    assert all(torch.equal(params[key],restored[key]) for key in params)
+    other = 'teacher-ppo' if mode=='teacher-nll' else 'teacher-nll'
+    with pytest.raises(ValueError,match='objective'):
+        ConditionalOLCO(replace(cfg,actor_objective=other),2,'cpu').load_round_state(payload)
+
+
+@pytest.mark.parametrize('overrides', [
+    {'latent_dim':1},{'transfer_teacher':'empirical'},{'transfer_loss':'relative'},{'transfer_weight':'grad'},
+    {'fresh_ppo_coef':0.},{'replay_coef':.5},{'ppo_entropy_coef':.1},{'teacher_actor_samples':0},
+    {'teacher_prob_floor':0.},{'training_objective':'pairwise'},
+])
+def test_teacher_actor_validation(overrides):
+    with pytest.raises(ValueError):
+        config(**overrides)

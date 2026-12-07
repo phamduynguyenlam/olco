@@ -4,14 +4,16 @@ from time import perf_counter
 
 import torch
 
+from utils.continuous_policy import sample_orders
 from utils.elite_replay import EliteReplayBuffer
 from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
 from .classifier import CLASSIFIER_FIELDS, ClassifierTeacher
 from .classifier_panel import PANEL_FIELDS, prepare_classifier_panel
+from .improvement_teacher import ImprovementTeacherContext
 from .margin import MARGIN_FIELDS, RetainedMassMargin
 from .scale import RecentFitnessScale
-from .trainer import train_pairwise, train_same_generation
+from .trainer import train_improvement_teacher, train_pairwise, train_same_generation
 from conditional_transfer.teacher import TRANSFER_FIELDS, ConditionalTransferContext
 
 
@@ -83,12 +85,17 @@ class ConditionalOLCO:
         latent = (torch.randn(count,d,generator=self.rng(25)).to(self.device) if d
                   else next(self.policy.parameters()).new_empty(count,0))
         self._behavior = deepcopy(self.policy).eval().requires_grad_(False)
-        X = self._behavior.sample(latent)
+        order = None
+        if self.config.teacher_order=='random':
+            order = sample_orders(count,self.config.n,self.rng(38),latent.device)
+            X = self._behavior.sample(latent,order=order)
+        else:
+            X = self._behavior.sample(latent)
         old = None
-        if self.config.training_objective=='conditional-transfer':
+        if self.config.training_objective=='conditional-transfer' and not self.config.uses_teacher_actor:
             with torch.no_grad():
                 old = self._behavior.action_logits(X,latent).log_softmax(-1)
-        self._rollout = X,latent,old
+        self._rollout = X,latent,old,order
         return X
 
     def _classifier_panel(self, X, rewards, latents, diagnostics):
@@ -111,9 +118,11 @@ class ConditionalOLCO:
     def updateDistribution(self, X, rewards):
         if self._rollout is None or X is not self._rollout[0]:
             raise ValueError('Update requires the freshly sampled population')
-        _,latent,old = self._rollout
+        _,latent,old,order = self._rollout
         if self.config.training_objective=='pairwise':
             count,metrics = self._update_pairwise(X,rewards)
+        elif self.config.uses_teacher_actor:
+            count,metrics = self._update_teacher_actor(X,rewards,latent,order)
         else:
             count,metrics = self._update_conditional(X,rewards,latent,old)
         self.generator_updates += count
@@ -133,6 +142,33 @@ class ConditionalOLCO:
                                       elites,self.rng(36),config)
         return count,{**metrics,'replay_enabled':bool(elites),'replay_pool_size':len(buffer) if buffer else 0,
                       'replay_buffer_size':len(elites)}
+
+    def _update_teacher_actor(self, X, rewards, latent, order):
+        config = self.config
+        thresholds = rewards.detach().double().cpu()+config.transfer_delta
+        metrics = self.classifier.fit(thresholds,self.rng(30),self.rng(34))
+        metrics.update(actor_objective=config.actor_objective,teacher_warmup_actor=config.teacher_warmup_actor)
+        self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
+        started = perf_counter()
+        if metrics['transfer_classifier_ready']:
+            panel_args = {} if order is None else {'order_rng':self.rng(39)}
+            context = ImprovementTeacherContext.prepare(self.classifier,self._behavior,latent,thresholds,
+                self.rng(31),self.rng(32,X.device),self.rng(33),self.rng(37,X.device),**panel_args)
+            training_args = {} if order is None else {'order_rng':self.rng(40)}
+            count,actor = train_improvement_teacher(self.policy,self.optimizer,context,config,**training_args)
+            metrics.update(context.metrics,teacher_status='active')
+        else:
+            status = metrics['transfer_classifier_status']
+            metrics.update(teacher_status=status,teacher_actor_samples=0)
+            if config.teacher_warmup_actor=='fresh-ppo':
+                with torch.no_grad():
+                    old = self._behavior.action_logits(X,latent,order=order).log_softmax(-1)
+                count,actor = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,config,None,order=order)
+            else:
+                count,actor = 0,{'policy_loss':0.,'grad_norm':0.}
+        metrics.update(actor,teacher_actor_seconds=perf_counter()-started)
+        self.classifier.observe(X,rewards)
+        return count,metrics
 
     def _update_conditional(self, X, rewards, latent, old):
         config,buffer = self.config,self.replay_buffer

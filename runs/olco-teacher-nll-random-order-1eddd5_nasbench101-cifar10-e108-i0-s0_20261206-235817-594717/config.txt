@@ -1,0 +1,125 @@
+problem: "nasbench101"
+n: 26
+epistasis: 5
+bot_k: 5
+bot_modes: 4
+instance: "0"
+instance_path: null
+instance_seed: 123
+training_objective: "conditional-transfer"
+actor_objective: "teacher-nll"
+teacher_order: "random"
+pairwise_source: "fresh"
+latent_dim: 0
+fresh_ppo_coef: 1.0
+surrogate_clipping: "on"
+utility_scale: 200.0
+ppo_kl_coef: 1.0
+ppo_clip: 0.2
+ppo_entropy_coef: 0.0
+ppo_uniform_mix: 0.01
+replay_pool_size: 512
+replay_capacity: 128
+replay_topk: 64
+replay_selection: "top"
+replay_temperature: 0.5
+replay_coef: 1.0
+transfer_weight: "fixed"
+transfer_teacher: "classifier"
+transfer_teacher_normalization: "rank"
+transfer_density_lambda: 0.0
+transfer_density_bandwidth: 4.0
+classifier_hidden: 128
+classifier_steps: 50
+classifier_batch_size: 128
+classifier_lr: 0.001
+classifier_warmup_fe: 200
+teacher_uniform_prob: 0.0
+teacher_candidates: 64
+teacher_min_mass: 0.001
+teacher_actor_samples: 256
+teacher_prob_floor: 0.0001
+teacher_warmup_actor: "fresh-ppo"
+transfer_grad_ratio: 0.25
+transfer_delta: 0.0
+transfer_margin_schedule: "fixed"
+transfer_margin_retain: 0.8
+transfer_margin_anchor_fraction: 0.8
+transfer_margin_rise: 0.2
+transfer_margin_warmup_fe: 200
+transfer_samples: 0
+transfer_loss: "nll"
+transfer_eta: 0.1
+transfer_scale_mode: "recent-std"
+transfer_scale_window: 512
+transfer_scale_eps: 1e-08
+transfer_scale_fallback: 1.0
+transfer_scale: null
+ppo_epochs: 50
+hidden: 20
+layers: 1
+embedding_dim: 16
+likelihood_chunk_size: 128
+budget: 5000
+batch_size: 10
+lr: 0.001
+reward: "rank"
+grad_clip: 10.0
+seed: 0
+device: "cuda:0"
+log_every: 1
+save_every: 10
+out: "runs\\olco-teacher-nll-random-order-1eddd5_nasbench101-cifar10-e108-i0-s0_20261206-235817-594717"
+threads: 1
+architecture_id: "continuous-ar-v1"
+policy_arch: "continuous-ar"
+objective: "teacher-improvement"
+objective_id: "teacher-nll-random-order-v1"
+optimizer: "adam"
+parameter_counts:
+  backbone: 64974
+  latent: 0
+  total: 64974
+parameter_count: 64974
+alphabet_size: 3
+action_sizes: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3]
+effective_reward: "smoothed-classifier-event"
+effective_baseline: "none"
+surrogate: "joint teacher NLL"
+actor_surrogate_clipping: "off"
+ratio_scope: "joint"
+kl_direction: "live||behavior"
+kl_scope: "order-and-solution"
+kl_estimator: "behavior-panel-monte-carlo"
+warmup_kl_direction: "old||live"
+probability_convention: "softmax plus uniform mixture"
+order: "uniform-per-solution"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "per-variable-prefix-mlp+variable-linear-latent"
+effective_latent_dim: 0
+replay_variant: "none"
+teacher_prior: "importance-corrected whole-solution mixture"
+started_at: "2026-12-06T23:58:17.594717+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+parameters:
+  backbone: 64974
+  latent: 0
+  total: 64974
+resolved_device: "cuda:0"
+instance_id: "nasbench101-cifar10-108"
+instance_source: "file"
+instance_metadata:
+  dataset_url: "https://storage.googleapis.com/nasbench/nasbench_only108.tfrecord"
+  format: "olco-nasbench101-v2"
+  sha256: "4c39c3936e36a85269881d659e44e61a245babcb72cb374eacacf75d0e5f4fd1"
+  source: "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\problems\\NASBench101\\nasbench_only108_repeats.sqlite3"
+  epochs: 108
+  action_sizes: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3]
+  operation_order: ["conv1x1-bn-relu", "conv3x3-bn-relu", "maxpool3x3"]
+  fitness: "random single-repeat validation accuracy"
+  repeat_seed: 0
+  invalid_fitness: 0.0
+full_batch_updates: true
+adam_reset: "once per population"
+budget_convention: "one evaluation per attempted solution"

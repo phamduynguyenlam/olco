@@ -1,9 +1,14 @@
 """Generator updates at the original generation context."""
+import math
+
 import torch
 
-from utils.loss import per_bit_surrogate_loss, relative_transfer_loss
+from utils.continuous_policy import sample_orders
+from utils.loss import (forward_kl_terms, joint_teacher_nll, joint_teacher_pg_terms,
+                        per_bit_surrogate_loss, relative_transfer_loss)
 from utils.optim import clip_joint_grad_norm
 from utils.rewards import rank_advantages
+from .improvement_teacher import joint_log_probs
 
 
 PAIRWISE_METRICS = ('pairwise_fresh_pairs','pairwise_replay_pairs','pairwise_fitness_scale',
@@ -18,6 +23,85 @@ def adam_step(loss, policy, optimizer, grad_clip):
     norm = clip_joint_grad_norm(policy.parameters(),grad_clip)
     optimizer.step()
     return norm
+
+
+def train_improvement_teacher(policy, optimizer, context, config, *, order_rng=None):
+    """Accumulate the full-panel gradient in likelihood chunks before each Adam step."""
+    is_ppo = config.actor_objective=='teacher-ppo'
+    epsilon = config.ppo_clip if is_ppo and config.resolved_surrogate_clipping=='on' else None
+    chunk = config.likelihood_chunk_size
+    sample_count = len(context.behavior_samples)
+
+    def training_orders():
+        solutions = context.teacher_solutions
+        return sample_orders(len(solutions),solutions.shape[1],order_rng,solutions.device) if order_rng is not None else None
+
+    diagnostic_orders = training_orders()
+
+    def nll_batches(orders):
+        for i in range(0,len(context.teacher_solutions),chunk):
+            xs = context.teacher_solutions[i:i+chunk]
+            mass = context.teacher_mass[i:i+chunk]
+            yield joint_teacher_nll(joint_log_probs(policy,xs,None if orders is None else orders[i:i+chunk]),mass)
+
+    def behavior_batches():
+        for i in range(0,sample_count,chunk):
+            rows = slice(i,i+chunk)
+            orders = None if context.behavior_orders is None else context.behavior_orders[rows]
+            live = joint_log_probs(policy,context.behavior_samples[rows],orders)
+            yield live-context.behavior_log_probs[rows].detach(),context.advantages[rows]
+
+    @torch.no_grad()
+    def evaluate():
+        nll = sum(nll_batches(diagnostic_orders)).item()
+        d,advantage = (torch.cat(parts) for parts in zip(*behavior_batches(),strict=True))
+        ratio = d.exp()
+        pg = joint_teacher_pg_terms(ratio,advantage,epsilon).mean().item()
+        kl = forward_kl_terms(d).mean().item()
+        ratio_mean,ratio_max = ratio.mean().item(),ratio.max().item()
+        if not torch.isfinite(d).all() or not all(map(math.isfinite,(nll,pg,kl,ratio_mean,ratio_max))):
+            raise FloatingPointError(f'Nonfinite {config.actor_objective} diagnostics; '
+                                     f'joint log-ratio range [{d.min().item():g}, {d.max().item():g}]')
+        clipped = ((ratio<1-epsilon)|(ratio>1+epsilon)).double().mean().item() if epsilon is not None else 0.
+        return nll,pg,kl,ratio_mean,ratio_max,clipped
+
+    def backward(loss, epoch, log_ratio=None):
+        if not torch.isfinite(loss):
+            details = '' if log_ratio is None else (
+                f'; joint log-ratio range [{log_ratio.min().item():g}, {log_ratio.max().item():g}]')
+            raise FloatingPointError(f'Nonfinite {config.actor_objective} loss at Adam step {epoch}{details}')
+        loss.backward()
+
+    nll_before,pg_before,kl_before,*_ = evaluate()
+    for epoch in range(1,config.ppo_epochs+1):
+        optimizer.zero_grad(set_to_none=True)
+        if not is_ppo:
+            for nll in nll_batches(training_orders()):
+                backward(nll,epoch)
+        if is_ppo or config.ppo_kl_coef:
+            for d,advantage in behavior_batches():
+                loss = (config.ppo_kl_coef*forward_kl_terms(d).sum()) if config.ppo_kl_coef else 0.
+                if is_ppo:
+                    loss = loss+joint_teacher_pg_terms(d.exp(),advantage,epsilon).sum()
+                backward(loss/sample_count,epoch,d.detach())
+        try:
+            norm = clip_joint_grad_norm(policy.parameters(),config.grad_clip)
+        except FloatingPointError as error:
+            raise FloatingPointError(f'{config.actor_objective} Adam step {epoch}: {error}') from error
+        optimizer.step()
+    nll,pg,kl,ratio_mean,ratio_max,clipped = evaluate()
+    penalty = config.ppo_kl_coef*kl
+    total = (pg if is_ppo else nll)+penalty
+    if not math.isfinite(total):
+        raise FloatingPointError(f'Nonfinite {config.actor_objective} total loss after Adam; '
+                                 f'KL={kl:g}, KL coefficient={config.ppo_kl_coef:g}')
+    return config.ppo_epochs,dict(
+        policy_loss=total,kl=kl,kl_penalty=penalty,grad_norm=norm.item(),
+        teacher_nll_joint_before=nll_before,teacher_nll_joint_after=nll,
+        teacher_pg_loss_before=pg_before,teacher_pg_loss_after=pg,
+        teacher_forward_kl_before=kl_before,teacher_forward_kl_after=kl,
+        teacher_joint_ratio_mean=ratio_mean,teacher_joint_ratio_max=ratio_max,teacher_joint_clip_fraction=clipped,
+        teacher_kl_penalty=penalty,teacher_actor_loss_total=total)
 
 
 def train_pairwise(policy, behavior, optimizer, X, rewards, scale, scale_status, elites, rng, config):
@@ -71,7 +155,7 @@ def train_pairwise(policy, behavior, optimizer, X, rewards, scale, scale_status,
     return config.ppo_epochs,metrics
 
 
-def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, config, transfer):
+def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, config, transfer, *, order=None):
     use_fresh = config.fresh_ppo_coef>0
     if not use_fresh and transfer is None:
         return 0,{'policy_loss':0.,'grad_norm':0.}
@@ -85,7 +169,8 @@ def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, conf
             advantages = torch.zeros_like(rewards)
 
     def fresh(return_actor=False):
-        live = policy.action_logits(X,latents).log_softmax(-1)
+        order_args = {} if order is None else {'order':order}
+        live = policy.action_logits(X,latents,**order_args).log_softmax(-1)
         return per_bit_surrogate_loss(live,old_logs,X,advantages,
             kl_coef=config.ppo_kl_coef,entropy_coef=config.ppo_entropy_coef,
             clipping=config.resolved_surrogate_clipping=='on',clip_epsilon=config.ppo_clip,

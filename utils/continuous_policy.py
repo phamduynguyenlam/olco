@@ -1,10 +1,15 @@
-"""Fixed-order autoregressive policy with Gaussian latent conditioning."""
+"""Autoregressive policy with Gaussian latent conditioning."""
 import math
 import torch
 from torch import nn
 
 from .categorical import mix_categorical_logits
 from .masked_network import MaskedConditionalNetwork
+
+
+def sample_orders(count, dimension, generator, device):
+    """Draw independent uniform permutations, one per solution row."""
+    return torch.stack([torch.randperm(dimension,generator=generator) for _ in range(count)]).to(device)
 
 
 class ContinuousARPolicy(nn.Module):
@@ -51,7 +56,8 @@ class ContinuousARPolicy(nn.Module):
             logs = torch.logaddexp(logs.masked_fill(~valid,0.)+math.log1p(-self.uniform_mix),uniform_mass)
         return logs.masked_fill(~valid,-torch.inf)
 
-    def action_logits(self, X, U):
+    def action_logits(self, X, U, *, order=None):
+        """Score target variables in their original columns under each row's order."""
         if X.shape != (len(U),self.dimension) or U.shape != (len(X),self.latent_dim):
             raise ValueError('Incompatible continuous solution/latent shapes')
         if self.action_sizes is not None:
@@ -60,30 +66,51 @@ class ContinuousARPolicy(nn.Module):
         elif not ((X==0)|(X==1)).all():
             raise ValueError('continuous-ar requires binary solutions')
         variables = torch.arange(self.dimension,device=X.device).expand(len(X),-1)
-        prefix = torch.ones(self.dimension,self.dimension,device=X.device,dtype=torch.bool).tril(-1)
-        return self._logits(X,U[:,None,:],prefix.expand(len(X),-1,-1),variables)
+        if order is None:
+            prefix = torch.ones(self.dimension,self.dimension,device=X.device,dtype=torch.bool).tril(-1)
+            prefix = prefix.expand(len(X),-1,-1)
+        else:
+            self._check_order(order,len(X),X.device)
+            ranks = order.argsort(dim=1)
+            prefix = ranks[:,None,:]<ranks[:,:,None]
+        return self._logits(X,U[:,None,:],prefix,variables)
+
+    def _check_order(self, order, count, device):
+        if order.shape!=(count,self.dimension) or order.device!=device or order.dtype!=torch.long:
+            raise ValueError('Expected one permutation per solution on the policy device')
 
     @torch.no_grad()
-    def sample(self, U, return_action_log_probs=False, *, generator=None):
+    def sample(self, U, return_action_log_probs=False, *, generator=None, order=None):
         if U.ndim != 2 or U.shape[1] != self.latent_dim:
             raise ValueError('Expected Gaussian latents [B,latent_dim]')
         X = torch.zeros(len(U),self.dimension,dtype=torch.long,device=U.device)
         logs = []
         prefix = torch.zeros_like(X,dtype=torch.bool)
+        if order is not None:
+            self._check_order(order,len(U),U.device)
+            rows = torch.arange(len(U),device=U.device)
         for j in range(self.dimension):
-            variables = torch.full((len(U),),j,device=U.device,dtype=torch.long)
-            logits = self._logits(X,U,prefix,variables,variable_index=j)
+            if order is None:
+                variables = torch.full((len(U),),j,device=U.device,dtype=torch.long)
+                index = (slice(None),j)
+            else:
+                variables = order[:,j]
+                index = (rows,variables)
+            logits = self._logits(X,U,prefix,variables,variable_index=j if order is None else variables)
             bits = (torch.distributions.Categorical(logits=logits).sample() if generator is None
                     else torch.multinomial(logits.softmax(-1),1,generator=generator).squeeze(-1))
-            X[:,j] = bits
+            X[index] = bits
             if return_action_log_probs:
                 logs.append(logits.log_softmax(-1).gather(1,bits[:,None]).squeeze(1))
-            prefix[:,j] = True
-        return (X,torch.stack(logs,1)) if return_action_log_probs else X
+            prefix[index] = True
+        if not return_action_log_probs:
+            return X
+        observed = torch.stack(logs,1)
+        return X,observed if order is None else observed.gather(1,order.argsort(dim=1))
 
-    def log_prob(self, X, Z):
+    def log_prob(self, X, Z, *, order=None):
         """Paired joint log-likelihoods, indexed by solution row."""
-        logs = self.action_logits(X,Z).log_softmax(-1)
+        logs = self.action_logits(X,Z,order=order).log_softmax(-1)
         return logs.gather(-1,X.long().unsqueeze(-1)).squeeze(-1).sum(-1,dtype=torch.float64)
 
     def parameter_counts(self):

@@ -3,6 +3,32 @@ import torch
 from torch.nn import functional as F
 
 
+def joint_teacher_nll(log_probs, mass):
+    """Joint NLL contribution with frozen mass normalized over the whole panel."""
+    return -(log_probs.double()*mass.detach().double()).sum()
+
+
+def joint_teacher_pg_terms(ratio, advantages, clip_epsilon=None):
+    """Per-draw negative PPO surrogate using a joint likelihood ratio."""
+    advantage = advantages.detach().to(ratio)
+    weighted = ratio*advantage
+    if clip_epsilon is not None:
+        clipped = ratio.clamp(1-clip_epsilon,1+clip_epsilon)
+        weighted = torch.minimum(weighted,clipped*advantage)
+    return -weighted
+
+
+def forward_kl_terms(log_ratio):
+    """Per-draw terms whose expectation under behavior is KL(live || behavior)."""
+    d = log_ratio.double()
+    # Evaluate the Taylor expansion at zero to avoid cancellation of O(d) terms.
+    small = d.abs()<1e-4
+    near = d.masked_fill(~small,0.)
+    series = near.square()*(.5+near*(1/3+near/8))
+    regular = d.masked_fill(small,0.)
+    return torch.where(small,series,regular.exp()*regular-regular.expm1())
+
+
 def per_bit_surrogate_loss(live, old, actions, advantages, *, kl_coef,
                            entropy_coef, clipping, clip_epsilon, return_actor=False):
     """Categorical surrogate with a frozen policy at the same generation context."""

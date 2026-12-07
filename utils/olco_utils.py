@@ -1,5 +1,5 @@
 """Construct the conditional-transfer policy and describe its training context."""
-from main_olco import OBJECTIVE, PAIRWISE_OBJECTIVE, POLICY_ARCH, REPLAY_VARIANT
+from main_olco import OBJECTIVE, PAIRWISE_OBJECTIVE, POLICY_ARCH, REPLAY_VARIANT, TEACHER_OBJECTIVE
 from .continuous_policy import ContinuousARPolicy
 
 
@@ -22,6 +22,27 @@ def make_policy(config, alphabet_size, device='cpu'):
 
 def policy_metadata(policy, config):
     counts = policy.parameter_counts()
+    if config.uses_teacher_actor:
+        is_ppo = config.actor_objective=='teacher-ppo'
+        return {
+            'architecture_id':ARCHITECTURE,'policy_arch':POLICY_ARCH,'objective':TEACHER_OBJECTIVE,
+            'objective_id':config.trainer_objective_id,'actor_objective':config.actor_objective,
+            'optimizer':'adam','parameter_counts':counts,'parameter_count':counts['total'],
+            'alphabet_size':policy.alphabet_size,
+            **({'action_sizes':list(policy.action_sizes)} if policy.action_sizes is not None else {}),
+            'effective_reward':'smoothed-classifier-event','effective_baseline':'unit' if is_ppo else 'none',
+            'surrogate':'joint teacher PPO' if is_ppo else 'joint teacher NLL',
+            'actor_surrogate_clipping':config.resolved_surrogate_clipping if is_ppo else 'off',
+            'ratio_scope':'joint','kl_direction':'live||behavior','teacher_order':config.teacher_order,
+            'kl_scope':'order-and-solution' if config.teacher_order=='random' else 'solution',
+            'kl_estimator':'behavior-panel-monte-carlo',
+            'warmup_kl_direction':'old||live' if config.teacher_warmup_actor=='fresh-ppo' else 'none',
+            'probability_convention':'softmax plus uniform mixture',
+            'order':'uniform-per-solution' if config.teacher_order=='random' else 'fixed-natural',
+            'input_encoding':policy.input_encoding,'combiner_type':policy.combiner_type,
+            'effective_latent_dim':0,'replay_variant':config.replay_variant,
+            'transfer_teacher':config.transfer_teacher,'teacher_prior':'importance-corrected whole-solution mixture',
+        }
     if config.training_objective=='pairwise':
         return {
             'architecture_id':ARCHITECTURE,'policy_arch':POLICY_ARCH,'objective':PAIRWISE_OBJECTIVE,

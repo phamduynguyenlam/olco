@@ -1,0 +1,78 @@
+import pytest
+import torch
+
+from conditional_transfer import strategy as strategy_module, trainer
+from conditional_transfer.strategy import ConditionalOLCO
+from environment.runner import train
+from main_olco import Config
+from utils.checkpoints import load_checkpoint
+from utils.continuous_policy import ContinuousARPolicy
+
+
+@pytest.mark.parametrize('sizes',[None,(2,3,2,3)])
+def test_permuted_rollout_and_teacher_forcing_agree(sizes):
+    policy = ContinuousARPolicy(4,latent_dim=0,hidden=5,layers=1,action_sizes=sizes,uniform_mix=.01)
+    orders = torch.tensor([[3,1,0,2],[2,0,3,1],[0,1,2,3]])
+    latent = torch.empty(3,0)
+    X,observed = policy.sample(latent,True,order=orders,generator=torch.Generator().manual_seed(8))
+    log_actions = policy.action_logits(X,latent,order=orders).log_softmax(-1)
+    torch.testing.assert_close(observed,log_actions.gather(-1,X.unsqueeze(-1)).squeeze(-1))
+    torch.testing.assert_close(policy.log_prob(X,latent,order=orders),observed.sum(1,dtype=torch.double))
+    changed = X.clone()
+    rows = torch.arange(len(X))[:,None]
+    suffix = orders[:,2:]
+    cardinality = torch.tensor(sizes or (2,)*4)
+    changed[rows,suffix] = (changed[rows,suffix]+1)%cardinality[suffix]
+    altered = policy.action_logits(changed,latent,order=orders).log_softmax(-1)
+    torch.testing.assert_close(altered[rows,orders[:,:3]],log_actions[rows,orders[:,:3]])
+
+
+def test_random_order_nll_resamples_training_orders_and_preserves_kl_reference(tmp_path,monkeypatch):
+    config = Config(actor_objective='teacher-nll',teacher_order='random',transfer_teacher='classifier',
+                    n=8,epistasis=1,teacher_candidates=8,teacher_actor_samples=12,transfer_samples=0,
+                    classifier_hidden=6,classifier_steps=2,classifier_batch_size=8,classifier_warmup_fe=5,
+                    batch_size=5,ppo_epochs=3,hidden=5,layers=1,device='cpu',budget=10,
+                    out=str(tmp_path/'random')).validate()
+    captured = []
+    train_orders = []
+    rollout_orders = []
+    original_actor = strategy_module.train_improvement_teacher
+    original_orders = trainer.sample_orders
+    original_update = ConditionalOLCO._update_teacher_actor
+
+    def record_actor(policy,optimizer,context,cfg,**kwargs):
+        captured.append(context)
+        return original_actor(policy,optimizer,context,cfg,**kwargs)
+
+    def record_order(*args):
+        orders = original_orders(*args)
+        train_orders.append(orders)
+        return orders
+
+    def record_rollout(self,X,rewards,latent,order):
+        rollout_orders.append(order)
+        return original_update(self,X,rewards,latent,order)
+
+    monkeypatch.setattr(strategy_module,'train_improvement_teacher',record_actor)
+    monkeypatch.setattr(trainer,'sample_orders',record_order)
+    monkeypatch.setattr(ConditionalOLCO,'_update_teacher_actor',record_rollout)
+    summary = train(config)
+    assert summary['fe']==summary['objective_evaluations']==10
+    assert summary['generator_updates']==6 and summary['teacher_status']=='active'
+    assert summary['teacher_forward_kl_before']==0.
+    assert len(rollout_orders)==2 and len(captured)==1
+    assert len(train_orders)==config.ppo_epochs+1  # Includes one fixed diagnostic draw.
+    assert all(torch.equal(orders.sort(1).values,torch.arange(config.n).expand_as(orders))
+               for orders in (*train_orders,*rollout_orders,captured[0].behavior_orders))
+    assert not torch.equal(train_orders[1],train_orders[2])
+    assert not torch.equal(train_orders[1][0],rollout_orders[1][0])
+    assert not torch.equal(train_orders[1][0],captured[0].behavior_orders[0])
+    _,payload = load_checkpoint(tmp_path/'random'/'checkpoint.pt')
+    assert payload['resolved_config'].teacher_order=='random'
+    assert payload['objective_id']=='teacher-nll-random-order-v1'
+    assert payload['kl_scope']=='order-and-solution'
+
+
+def test_teacher_ppo_rejects_random_order():
+    with pytest.raises(ValueError,match='requires --actor-objective teacher-nll'):
+        Config(actor_objective='teacher-ppo',teacher_order='random',transfer_teacher='classifier').validate()

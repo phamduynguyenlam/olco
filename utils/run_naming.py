@@ -50,6 +50,17 @@ def run_directory_name(config, started_at=None):
     bot = dict(bot_k=config.bot_k,bot_modes=config.bot_modes) if config.problem=='bot' else {}
     problem = problem_label(config.problem,config.n,config.epistasis,
                             config.instance_source,config.instance,config.seed,**bot)
+    if config.uses_teacher_actor:
+        fields = ('transfer_samples','transfer_delta','ppo_kl_coef','ppo_uniform_mix',
+                  'ppo_epochs','hidden','layers','lr','grad_clip','batch_size')
+        settings = tuple((key,value) for key,value in config.to_dict().items()
+                         if key in fields or key.startswith(('classifier_','teacher_')) and
+                         key not in ('teacher_min_mass','teacher_order'))
+        if config.actor_objective=='teacher-ppo' or config.teacher_warmup_actor=='fresh-ppo':
+            settings += (config.resolved_surrogate_clipping,config.ppo_clip)
+        tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
+        order = '-random-order' if config.teacher_order=='random' else ''
+        return experiment_name(f'olco-{config.actor_objective}{order}-{tag}',problem,started_at)
     if config.training_objective=='pairwise':
         fields = ('transfer_eta','transfer_scale_mode','transfer_scale_window','transfer_scale_eps',
                   'transfer_scale_fallback','transfer_scale','hidden','layers','ppo_uniform_mix')
@@ -69,7 +80,8 @@ def run_directory_name(config, started_at=None):
                      if key.startswith(('replay_','transfer_')) and key not in ignored)
     if config.transfer_teacher=='classifier':
         settings += tuple((key,value) for key,value in config.to_dict().items()
-                          if key.startswith(('classifier_','teacher_')))
+                          if key.startswith(('classifier_','teacher_')) and
+                          key not in ('teacher_actor_samples','teacher_prob_floor','teacher_warmup_actor','teacher_order'))
     tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
     mode = 'ct-relative' if config.transfer_loss=='relative' else 'replay-conditional-transfer'
     if config.transfer_teacher=='classifier':

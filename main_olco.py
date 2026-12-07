@@ -9,6 +9,7 @@ from benchmark_functions.catalog import resolve_instance_source
 # Retain the recorded objective name for historical conditional-transfer artifacts.
 OBJECTIVE = 'continuous-posterior-ppo-replay'
 PAIRWISE_OBJECTIVE = 'pairwise-policy-improvement'
+TEACHER_OBJECTIVE = 'teacher-improvement'
 REPLAY_VARIANT = 'conditional-transfer'
 POLICY_ARCH = 'continuous-ar'
 
@@ -24,6 +25,8 @@ class Config:
     instance_path: str | None = None
     instance_seed: int = 123
     training_objective: str = 'conditional-transfer'
+    actor_objective: str = 'hybrid'
+    teacher_order: str = 'natural'
     pairwise_source: str = 'fresh'
     latent_dim: int = 0
     fresh_ppo_coef: float = 1.
@@ -52,6 +55,9 @@ class Config:
     teacher_uniform_prob: float = .1
     teacher_candidates: int = 64
     teacher_min_mass: float = .001
+    teacher_actor_samples: int = 256
+    teacher_prob_floor: float = .0001
+    teacher_warmup_actor: str = 'fresh-ppo'
     transfer_grad_ratio: float = .25
     transfer_delta: float = 0.
     transfer_margin_schedule: str = 'fixed'
@@ -94,6 +100,10 @@ class Config:
 
     @property
     def trainer_objective_id(self):
+        if self.teacher_order=='random':
+            return 'teacher-nll-random-order-v1'
+        if self.uses_teacher_actor:
+            return f'{self.actor_objective}-v1'
         if self.training_objective=='pairwise':
             return f'{PAIRWISE_OBJECTIVE}-v1'
         return f'conditional-transfer-{self.transfer_loss}-v1'
@@ -104,15 +114,23 @@ class Config:
 
     @property
     def uses_replay_buffer(self):
+        if self.uses_teacher_actor:
+            return False
         if self.training_objective=='pairwise':
             return self.pairwise_source=='fresh-replay'
         return self.replay_coef>0
 
     @property
     def replay_variant(self):
+        if self.uses_teacher_actor:
+            return 'none'
         if self.training_objective=='pairwise':
             return 'evaluated-elite-pairs' if self.uses_replay_buffer else 'none'
         return REPLAY_VARIANT
+
+    @property
+    def uses_teacher_actor(self):
+        return self.actor_objective!='hybrid'
 
     @property
     def resolved_surrogate_clipping(self):
@@ -149,11 +167,25 @@ class Config:
         if not 0<self.ppo_uniform_mix<1:
             raise ValueError('Uniform mixture must be in (0,1)')
         pairwise = self.training_objective=='pairwise'
+        if self.teacher_order=='random' and self.actor_objective!='teacher-nll':
+            raise ValueError('--teacher-order random requires --actor-objective teacher-nll')
+        if self.uses_teacher_actor:
+            if pairwise or self.latent_dim!=0:
+                raise ValueError('Teacher actors require --training-objective conditional-transfer and --latent-dim 0')
+            if (self.transfer_teacher,self.transfer_loss,self.transfer_weight)!=('classifier','nll','fixed'):
+                raise ValueError('Teacher actors require classifier teacher, NLL transfer and fixed weighting')
+            if (self.fresh_ppo_coef,self.replay_coef,self.ppo_entropy_coef)!=(1.,1.,0.):
+                raise ValueError('Teacher actors require fresh-ppo-coef=1, replay-coef=1 and ppo-entropy-coef=0')
+            if type(self.teacher_actor_samples) is not int or self.teacher_actor_samples<1:
+                raise ValueError('teacher-actor-samples must be a positive integer')
+            if not 0<self.teacher_prob_floor<=1:
+                raise ValueError('teacher-prob-floor must lie in (0,1]')
         if pairwise and self.latent_dim!=0:
             raise ValueError('Pairwise joint likelihood requires --latent-dim 0')
         if not pairwise and self.pairwise_source!='fresh':
             raise ValueError('--pairwise-source fresh-replay requires --training-objective pairwise')
-        if not pairwise and self.resolved_surrogate_clipping=='on' and not 0<self.ppo_clip<1:
+        uses_ppo = not pairwise and (self.actor_objective!='teacher-nll' or self.teacher_warmup_actor=='fresh-ppo')
+        if uses_ppo and self.resolved_surrogate_clipping=='on' and not 0<self.ppo_clip<1:
             raise ValueError('Enabled PPO clipping epsilon must be in (0,1)')
         if not pairwise and self.fresh_ppo_coef==0 and self.replay_coef==0:
             raise ValueError('Disabling fresh PPO requires a positive replay-coef')
@@ -208,7 +240,10 @@ class Config:
 
 
 CHOICES = {
+    'teacher_order': ('natural','random'),
     'training_objective': ('conditional-transfer','pairwise'),
+    'actor_objective': ('hybrid','teacher-nll','teacher-ppo'),
+    'teacher_warmup_actor': ('fresh-ppo','skip'),
     'pairwise_source': ('fresh','fresh-replay'),
     'problem': ('qubo','nk','nk3','bot','nasbench101'),
     'reward': ('auto','rank','raw'),
@@ -223,7 +258,12 @@ CHOICES = {
 }
 
 HELP = {
+    'teacher_order': 'Natural order or independent uniform generation and teacher-NLL orders',
     'training_objective': 'Conditional transfer or joint pairwise policy improvement',
+    'actor_objective': 'Hybrid transfer, teacher joint NLL, or teacher joint PPO',
+    'teacher_actor_samples': 'Independent behavior draws for teacher actor and reverse-reference KL',
+    'teacher_prob_floor': 'Positive additive smoothing mass for classifier event probabilities',
+    'teacher_warmup_actor': 'Update rule before the classifier is ready',
     'pairwise_source': 'All fresh pairs, optionally with one past elite draw per fresh solution',
     'n': 'Problem dimension',
     'epistasis': 'PUBOi type or NK neighborhood size K',

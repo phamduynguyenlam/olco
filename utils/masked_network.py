@@ -18,6 +18,9 @@ class PerVariableLinear(nn.Module):
             # Teacher forcing scores all targets in natural column order.
             projected = torch.bmm(values.transpose(0,1),self.weight.transpose(1,2))
             return projected.transpose(0,1)+self.bias
+        if isinstance(variable_index,torch.Tensor):
+            weight = self.weight[variable_index]
+            return torch.bmm(weight,values.unsqueeze(-1)).squeeze(-1)+self.bias[variable_index]
         return F.linear(values,self.weight[variable_index],self.bias[variable_index])
 
 

@@ -1,0 +1,96 @@
+fe: 5000
+queries: 5000
+objective_evaluations: 5000
+unique_solutions: 2405
+duplicates: 2595
+duplicate_rate: 0.519
+policy_arch: "continuous-ar"
+step: 500
+best: 0.7325093746185303
+mean_reward: 0.7252126932144165
+transfer_classifier_ready: true
+transfer_classifier_status: "ready"
+transfer_classifier_past_fe: 4990
+transfer_classifier_train_size: 1913
+transfer_classifier_validation_size: 489
+transfer_classifier_steps: 50
+transfer_classifier_train_bce: 0.028949277326464653
+transfer_classifier_train_brier: 0.008801663057529368
+transfer_classifier_validation_bce: 0.014737030491232872
+transfer_classifier_validation_brier: 0.0037622812669724226
+transfer_classifier_threshold_mean: 0.506069525629282
+transfer_classifier_threshold_std: 0.02817979134995601
+transfer_classifier_fit_seconds: 0.22398080000129994
+actor_objective: "teacher-nll"
+teacher_warmup_actor: "fresh-ppo"
+teacher_log_z_min: -1.3578483447243137
+teacher_log_z_mean: -0.7879575805847647
+teacher_log_z_max: -0.032739934678730265
+teacher_weight_ess: 43.59439476611732
+teacher_importance_ess: 64.0
+teacher_candidate_novel_fraction: 0.22187500000000002
+teacher_selected_novel_fraction: 0.06901063970885382
+teacher_advantage_mean: -0.01200558463906634
+teacher_advantage_std: 0.6215533692832818
+teacher_advantage_min: -0.9997537700189251
+teacher_advantage_max: 1.3985741012553012
+teacher_actor_samples: 256
+teacher_status: "active"
+policy_loss: 1.8415462585747115
+kl: 0.0
+kl_penalty: 0.0
+grad_norm: 4.5225473337170355e-09
+teacher_nll_joint_before: 1.8415462585747115
+teacher_nll_joint_after: 1.8415462585747115
+teacher_pg_loss_before: 0.01200558463906634
+teacher_pg_loss_after: 0.01200558463906634
+teacher_forward_kl_before: 0.0
+teacher_forward_kl_after: 0.0
+teacher_joint_ratio_mean: 1.0
+teacher_joint_ratio_max: 1.0
+teacher_joint_clip_fraction: 0.0
+teacher_kl_penalty: 0.0
+teacher_actor_loss_total: 1.8415462585747115
+teacher_actor_seconds: 2.5823171000010916
+generator_updates: 25000
+population_unique_fraction: 0.5
+elapsed: 1750.353855199999
+architecture_id: "continuous-ar-v1"
+objective: "teacher-improvement"
+objective_id: "teacher-nll-random-order-v1"
+optimizer: "adam"
+parameter_counts:
+  backbone: 1033984
+  latent: 0
+  total: 1033984
+parameter_count: 1033984
+alphabet_size: 2
+effective_reward: "smoothed-classifier-event"
+effective_baseline: "none"
+surrogate: "joint teacher NLL"
+actor_surrogate_clipping: "off"
+ratio_scope: "joint"
+kl_direction: "live||behavior"
+teacher_order: "random"
+kl_scope: "order-and-solution"
+kl_estimator: "behavior-panel-monte-carlo"
+warmup_kl_direction: "old||live"
+probability_convention: "softmax plus uniform mixture"
+order: "uniform-per-solution"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "per-variable-prefix-mlp+variable-linear-latent"
+effective_latent_dim: 0
+replay_variant: "none"
+transfer_teacher: "classifier"
+teacher_prior: "importance-corrected whole-solution mixture"
+started_at: "2026-12-06T23:28:59.792447+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+out: "runs\\olco-teacher-nll-random-order-1eddd5_nk128-k4-catalog-i1-s0_20261206-232859-792447"
+best_solution: [1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1]
+best_by_fe:
+  1000: 0.6862785220146179
+  2000: 0.716590940952301
+  5000: 0.7325093746185303
+native_objective_score: 0.7325093746185303
+instance_id: "nk_128_4_1"
