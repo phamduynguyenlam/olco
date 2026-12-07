@@ -25,6 +25,7 @@ TEACHER_PPO_FIELDS = (
 TEACHER_NLL_FIELDS = (
     'teacher_prior','teacher_pool_draws','teacher_pool_unique','teacher_endpoints_per_anchor',
     'teacher_train_endpoints','teacher_pool_seconds','teacher_pool_scoring_seconds','teacher_update_seconds',
+    'teacher_archive_unique','teacher_selected_novel_count',
 )
 
 
@@ -102,6 +103,7 @@ class SampledTeacherContext:
         keys = solution_keys(pool)
         novel = torch.tensor([key not in classifier.known_fitness for key in keys])
         metrics = dict(teacher_prior=config.teacher_prior,teacher_pool_draws=count,teacher_pool_unique=len(set(keys)),
+            teacher_archive_unique=len(classifier.known_fitness),
             teacher_pool_seconds=pool_seconds,teacher_pool_scoring_seconds=scoring_seconds,
             teacher_candidate_novel_fraction=novel.double().mean().item(),
             teacher_weight_ess=weights.square().sum(1).reciprocal().mean().item(),

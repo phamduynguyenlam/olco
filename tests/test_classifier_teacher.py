@@ -113,7 +113,7 @@ def test_warmup_threshold_labels_and_frozen_stats():
     metrics = classifier.fit(anchors,rng(),rng(8))
     assert metrics['transfer_classifier_ready'] and metrics['transfer_classifier_steps']==2
     assert all(math.isfinite(metrics[f'transfer_classifier_{split}_{stat}'])
-               for split in ('train','validation') for stat in ('bce','brier'))
+               for split in ('train','validation') for stat in ('bce','brier','accuracy'))
     assert classifier.mu0==pytest.approx(torch.cat((low,higher)).mean().item())
     assert classifier.s0==pytest.approx(torch.cat((low,higher)).std(unbiased=False).item())
     assert classifier.s0<1.
@@ -130,6 +130,54 @@ def test_warmup_threshold_labels_and_frozen_stats():
     other.load_state_dict(classifier.state_dict())
     torch.testing.assert_close(other.logits(X[:3],anchors),classifier.logits(X[:3],anchors))
     assert other.training==classifier.training and other.validation==classifier.validation
+
+
+def test_classifier_accuracy_uses_half_probability_cutoff(monkeypatch):
+    classifier = ClassifierTeacher(config(),(2,)*6,'cpu')
+    logits = torch.tensor([0.,1.,-2.,-3.],requires_grad=True)
+    labels = torch.tensor([1.,0.,1.,0.])
+    monkeypatch.setattr(classifier,'_sample_pairs',lambda *args:(None,None,labels))
+    monkeypatch.setattr(classifier,'logits',lambda *args:logits)
+    bce,brier,accuracy = classifier._pair_metrics(None,None,None,None)
+    torch.testing.assert_close(bce,torch.nn.functional.binary_cross_entropy_with_logits(logits,labels))
+    torch.testing.assert_close(brier,(logits.detach().sigmoid()-labels).square().mean())
+    assert accuracy.item()==.5 and not accuracy.requires_grad
+
+
+def test_rank_quantile_thresholds_use_recent_attempts_and_midrank_ties():
+    cfg = config(n=4,classifier_signal='rank',classifier_rank_window=4,classifier_rank_rho=.25)
+    clf = ClassifierTeacher(cfg,(2,)*4,'cpu')
+    X = torch.tensor(list(product((0,1),repeat=4)))
+    anchors = torch.arange(6,dtype=torch.double)
+    empty,metrics = clf.thresholds(anchors)
+    torch.testing.assert_close(empty,anchors)
+    assert metrics['transfer_classifier_rank_reference_size']==0
+    clf.observe(X[[0,1,2,2,3]],torch.tensor([10.,1.,2.,2.,4.]))
+    thresholds,metrics = clf.thresholds(anchors)
+    torch.testing.assert_close(thresholds,torch.tensor([1.,2.,2.,4.,4.,5.],dtype=torch.double))
+    assert metrics['transfer_classifier_rank_percentile_mean']==pytest.approx((0+.125+.5+.75+.875+1)/6)
+    assert metrics['transfer_classifier_rank_reference_size']==4
+    assert len(clf.known_fitness)==4 and clf.past_fe==5
+    assert not improvement_labels(thresholds,thresholds).any()
+    _,sampled,_ = clf._sample_pairs(clf.training,thresholds,rng(),torch.tensor([99.]))
+    assert torch.isin(sampled,thresholds).all()
+    restored = ClassifierTeacher(cfg,(2,)*4,'cpu')
+    restored.load_state_dict(clf.state_dict())
+    torch.testing.assert_close(restored.thresholds(anchors)[0],thresholds)
+    clf.observe(X[4:5],torch.tensor([9.]))
+    assert list(clf.rank_history)==[2.,2.,4.,9.]
+    assert list(restored.rank_history)==[1.,2.,2.,4.]
+    with pytest.raises(ValueError,match='rank settings mismatch'):
+        ClassifierTeacher(replace(cfg,classifier_rank_window=5),(2,)*4,'cpu').load_state_dict(restored.state_dict())
+
+
+def test_rank_signal_validation_and_naming():
+    rank = config(classifier_signal='rank')
+    assert run_directory_name(rank) != run_directory_name(replace(rank,classifier_signal='fitness'))
+    with pytest.raises(ValueError,match='transfer-delta'):
+        replace(rank,transfer_delta=1.).validate()
+    with pytest.raises(ValueError,match='active classifier'):
+        replace(rank,transfer_teacher='empirical').validate()
 
 
 def test_mixed_cardinalities_and_stochastic_repeats():

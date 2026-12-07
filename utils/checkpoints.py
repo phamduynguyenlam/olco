@@ -75,6 +75,8 @@ def _config_from_checkpoint(payload, saved):
         raise ValueError('Checkpoint teacher prior does not match its config')
     if payload.get('transfer_teacher',config.transfer_teacher)!=config.transfer_teacher:
         raise ValueError('Checkpoint teacher mode does not match its config')
+    if payload.get('classifier_signal',config.classifier_signal)!=config.classifier_signal:
+        raise ValueError('Checkpoint classifier signal does not match its config')
     if payload.get('objective_id') not in (None,config.trainer_objective_id) and not historical:
         raise _historical_revision('Checkpoint objective ID does not match conditional transfer')
     return config

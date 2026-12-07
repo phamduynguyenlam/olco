@@ -1,4 +1,5 @@
 """Threshold classifier trained on past evaluated solutions only."""
+from collections import deque
 from copy import deepcopy
 from hashlib import blake2b
 import math
@@ -12,9 +13,12 @@ from torch.nn import functional as F
 CLASSIFIER_FIELDS = (
     'transfer_classifier_ready','transfer_classifier_status','transfer_classifier_past_fe',
     'transfer_classifier_train_size','transfer_classifier_validation_size','transfer_classifier_steps',
-    'transfer_classifier_train_bce','transfer_classifier_train_brier',
-    'transfer_classifier_validation_bce','transfer_classifier_validation_brier',
+    'transfer_classifier_train_bce','transfer_classifier_train_brier','transfer_classifier_train_accuracy',
+    'transfer_classifier_validation_bce','transfer_classifier_validation_brier','transfer_classifier_validation_accuracy',
     'transfer_classifier_threshold_mean','transfer_classifier_threshold_std','transfer_classifier_fit_seconds',
+    'transfer_threshold_min','transfer_threshold_mean','transfer_threshold_max',
+    'transfer_classifier_rank_reference_size','transfer_classifier_rank_percentile_mean',
+    'transfer_classifier_rank_margin_mean',
 )
 
 
@@ -63,6 +67,11 @@ class ClassifierTeacher:
         self.training, self.validation = [],[]
         self.past_fe = 0
         self.mu0 = self.s0 = None
+        self.rank_config = None
+        self.rank_history = None
+        if config.classifier_signal=='rank':
+            self.rank_config = (config.classifier_rank_window,config.classifier_rank_rho,config.classifier_rank_kappa)
+            self.rank_history = deque(maxlen=config.classifier_rank_window)
 
     def _record(self, observations):
         incoming = {}
@@ -87,6 +96,32 @@ class ClassifierTeacher:
         observations = list(zip(solution_keys(solutions),rewards.detach().double().cpu().tolist(),strict=True))
         self._record(observations)
         self.past_fe += len(observations)
+        if self.rank_history is not None:
+            self.rank_history.extend(fitness for _,fitness in observations)
+
+    def thresholds(self, rewards):
+        fitness = rewards.detach().double().cpu()
+        thresholds = fitness+self.config.transfer_delta
+        metrics = {}
+        if self.rank_history is not None:
+            count = len(self.rank_history)
+            metrics['transfer_classifier_rank_reference_size'] = count
+            if count:
+                reference = torch.tensor(list(self.rank_history),dtype=torch.double).sort().values
+                left = torch.searchsorted(reference,fitness)
+                right = torch.searchsorted(reference,fitness,right=True)
+                percentile = (left+right).double()/(2*count)
+                margin = (self.config.classifier_rank_kappa*(1-percentile)).clamp(max=self.config.classifier_rank_rho)
+                # Inverse empirical CDF, with Q(0) defined as the minimum.
+                cdf = torch.arange(1,count+1,dtype=torch.double)/count
+                index = torch.searchsorted(cdf,percentile+margin).clamp(max=count-1)
+                thresholds = torch.maximum(fitness,reference[index])
+                metrics.update(transfer_classifier_rank_percentile_mean=percentile.mean().item(),
+                               transfer_classifier_rank_margin_mean=margin.mean().item())
+        metrics.update(transfer_threshold_min=thresholds.min().item(),
+                       transfer_threshold_mean=thresholds.mean().item(),
+                       transfer_threshold_max=thresholds.max().item())
+        return thresholds,metrics
 
     def _start(self):
         if self.mu0 is not None:
@@ -112,16 +147,22 @@ class ClassifierTeacher:
         rows = torch.randint(len(split),(count,),generator=generator).tolist()
         keys, fitness = zip(*(split[row] for row in rows),strict=True)
         xs = torch.frombuffer(bytearray(b''.join(keys)),dtype=torch.uint8).reshape(count,-1).to(self.device)
-        threshold_rows = torch.randint(len(anchors),(count//2,),generator=generator)
-        history_rows = torch.randint(len(training_fitness),(count-count//2,),generator=generator)
-        thresholds = torch.cat((anchors[threshold_rows],training_fitness[history_rows]))
+        anchor_count = count if self.rank_history is not None else count//2
+        threshold_rows = torch.randint(len(anchors),(anchor_count,),generator=generator)
+        thresholds = anchors[threshold_rows]
+        if anchor_count<count:
+            history_rows = torch.randint(len(training_fitness),(count-anchor_count,),generator=generator)
+            thresholds = torch.cat((thresholds,training_fitness[history_rows]))
         labels = improvement_labels(torch.tensor(fitness,dtype=torch.double),thresholds).to(self.device)
         return xs,thresholds,labels
 
     def _pair_metrics(self, split, anchors, generator, training_fitness):
         X, thresholds, labels = self._sample_pairs(split,anchors,generator,training_fitness)
         logits = self.logits(X,thresholds)
-        return self.bce(logits,labels),(logits.detach().sigmoid()-labels).square().mean()
+        detached = logits.detach()
+        brier = (detached.sigmoid()-labels).square().mean()
+        accuracy = ((detached>=0)==labels.bool()).float().mean()
+        return self.bce(logits,labels),brier,accuracy
 
     def fit(self, anchor_thresholds, generator, validation_generator):
         started = perf_counter()
@@ -135,32 +176,38 @@ class ClassifierTeacher:
         if status=='ready':
             training_fitness = torch.tensor([value for _,value in self.training],dtype=torch.double)
             self.model.train()
-            train_metrics = torch.zeros(2,device=self.device,dtype=torch.double)
+            train_metrics = torch.zeros(3,device=self.device,dtype=torch.double)
             for _ in range(self.config.classifier_steps):
                 self.optimizer.zero_grad(set_to_none=True)
-                bce,brier = self._pair_metrics(self.training,anchor_thresholds,generator,training_fitness)
+                bce,brier,accuracy = self._pair_metrics(self.training,anchor_thresholds,generator,training_fitness)
                 bce.backward()
                 self.optimizer.step()
-                train_metrics += torch.stack((bce.detach(),brier))
+                train_metrics += torch.stack((bce.detach(),brier,accuracy))
             self.optimizer.zero_grad(set_to_none=True)
             self.model.eval()
-            bce,brier = (train_metrics/self.config.classifier_steps).tolist()
+            bce,brier,accuracy = (train_metrics/self.config.classifier_steps).tolist()
             if not all(map(math.isfinite,(bce,brier))):
                 raise FloatingPointError('Nonfinite threshold classifier training metrics')
             metrics.update(transfer_classifier_steps=self.config.classifier_steps,
-                           transfer_classifier_train_bce=bce,transfer_classifier_train_brier=brier)
+                           transfer_classifier_train_bce=bce,transfer_classifier_train_brier=brier,
+                           transfer_classifier_train_accuracy=accuracy)
             if self.validation:
                 with torch.no_grad():
-                    bce,brier = self._pair_metrics(self.validation,anchor_thresholds,validation_generator,training_fitness)
+                    bce,brier,accuracy = self._pair_metrics(
+                        self.validation,anchor_thresholds,validation_generator,training_fitness)
                 metrics.update(transfer_classifier_validation_bce=bce.item(),
-                               transfer_classifier_validation_brier=brier.item())
+                               transfer_classifier_validation_brier=brier.item(),
+                               transfer_classifier_validation_accuracy=accuracy.item())
         metrics['transfer_classifier_fit_seconds'] = perf_counter()-started
         return metrics
 
     def state_dict(self):
-        return dict(version=1,action_sizes=self.action_sizes,model=self.model.state_dict(),
+        state = dict(version=1,action_sizes=self.action_sizes,model=self.model.state_dict(),
                     optimizer=self.optimizer.state_dict(),past_fe=self.past_fe,mu0=self.mu0,s0=self.s0,
                     training=list(self.training),validation=list(self.validation))
+        if self.rank_history is not None:
+            state.update(rank_config=self.rank_config,rank_history=list(self.rank_history))
+        return state
 
     def load_state_dict(self, state):
         required = {'version','action_sizes','model','optimizer','past_fe','mu0','s0','training','validation'}
@@ -176,6 +223,15 @@ class ClassifierTeacher:
         if (type(state['past_fe']) is not int or state['past_fe']<len(data)
                 or (self.stochastic and state['past_fe']!=len(data))):
             raise ValueError('Invalid classifier checkpoint history length')
+        if state.get('rank_config')!=self.rank_config:
+            raise ValueError('Classifier checkpoint signal or rank settings mismatch')
+        if self.rank_history is not None:
+            history = state.get('rank_history')
+            if (not isinstance(history,list) or len(history)!=min(self.rank_history.maxlen,state['past_fe'])
+                    or not all(isinstance(x,(int,float)) and math.isfinite(x) for x in history)):
+                raise ValueError('Invalid classifier rank reference history')
+            self.rank_history.clear()
+            self.rank_history.extend(history)
         self.model.load_state_dict(state['model'])
         self.optimizer.load_state_dict(deepcopy(state['optimizer']))
         self.training,self.validation,self.known_fitness = [],[],{}

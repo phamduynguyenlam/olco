@@ -15,6 +15,32 @@ this probability for every solution, including solutions in the history.
 Only the evaluated fresh batch is added to the classifier history, after
 the actor update.
 
+### Classifier signal and diagnostics
+
+`--classifier-signal fitness` is the default and uses the raw fitness
+margin. Select `--classifier-signal rank` to use midrank percentiles in
+the last `--classifier-rank-window` evaluated attempts (default 512),
+including repeated evaluations. The current batch enters this reference
+after the actor update. With anchor percentile \(p\), the threshold is
+the larger of the anchor fitness and the inverse empirical CDF at
+\(p+\min(\rho_0,\kappa(1-p))\). The defaults are
+`--classifier-rank-rho 0.05 --classifier-rank-kappa 0.5`. The inverse
+CDF returns the smallest observed fitness whose cumulative fraction meets
+the requested percentile, with the sample minimum at percentile zero.
+The label uses strict fitness exceedance. With an empty reference or an
+anchor above the reference maximum, the threshold is the anchor fitness.
+Rank mode samples classifier pairs using the same frozen fresh-anchor
+thresholds as the teacher and requires `--transfer-delta 0`.
+
+The logs include train and validation accuracy using classifier
+probability \(\ge 0.5\) as the positive prediction. Training statistics
+average the minibatches used for updates. Validation uses held-out
+solution keys. For teacher-NLL, `teacher_selected_novel_fraction` is
+`teacher_selected_novel_count / teacher_train_endpoints` over Adam draws,
+counting repeated draws with multiplicity. A draw is novel when its
+solution key is absent from the archive of all evaluations before the
+round. `teacher_archive_unique` is the size of that archive.
+
 ## Sampled teacher NLL
 
 Choose `--teacher-prior behavior` (default) or `--teacher-prior uniform`.

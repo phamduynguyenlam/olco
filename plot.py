@@ -72,6 +72,10 @@ def read_runs(inputs):
 
 
 def method(config):
+    rank = ''
+    if config.get('classifier_signal')=='rank':
+        rank = (f"/classifier-rank={config['classifier_rank_window']}"
+                f"/rho={config['classifier_rank_rho']:g}/kappa={config['classifier_rank_kappa']:g}")
     if config.get('actor_objective','hybrid')!='hybrid':
         actor_samples = f"/S={config['teacher_actor_samples']}" if config['actor_objective']=='teacher-ppo' else ''
         prior = (f"prior={config['teacher_prior']}" if config.get('objective_id','').startswith('teacher-nll')
@@ -81,7 +85,7 @@ def method(config):
                 f"/floor={config['teacher_prob_floor']:g}/draws={config['transfer_samples']}"
                 f"/warmup={config['teacher_warmup_actor']}/kl={config['ppo_kl_coef']:g}"
                 f"/clip={config['actor_surrogate_clipping']}/lr={config['lr']:g}"
-                f"/order={config.get('teacher_order','natural')}/kl-dir={config.get('kl_direction','live||behavior')}")
+                f"/order={config.get('teacher_order','natural')}/kl-dir={config.get('kl_direction','live||behavior')}{rank}")
     if config.get('training_objective')=='pairwise':
         mode = config['transfer_scale_mode']
         scale = config['transfer_scale'] if mode=='fixed' else config['transfer_scale_window']
@@ -118,7 +122,7 @@ def method(config):
         if loss=='relative':
             scale = config['transfer_scale'] if config['transfer_scale_mode']=='fixed' else config['transfer_scale_window']
             label += f"/eta={config['transfer_eta']:g}/{config['transfer_scale_mode']}={scale:g}"
-        return label
+        return label+rank
     if config.get('objective')=='prior-ppo':
         return f"prior-ppo/{config['prior_mode']}/coef={config['prior_coef']:g}"
     local = ''

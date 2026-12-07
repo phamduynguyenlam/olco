@@ -42,6 +42,7 @@ def policy_metadata(policy, config):
             'input_encoding':policy.input_encoding,'combiner_type':policy.combiner_type,
             'effective_latent_dim':0,'replay_variant':config.replay_variant,
             'transfer_teacher':config.transfer_teacher,
+            'classifier_signal':config.classifier_signal,
             'teacher_prior':'importance-corrected whole-solution mixture' if is_ppo else config.teacher_prior,
         }
     if config.training_objective=='pairwise':
@@ -89,6 +90,7 @@ def policy_metadata(policy, config):
         'replay_assignment':('teacher endpoints use the training latent of their fresh anchor'
                              if config.latent_dim else 'teacher endpoints scored unconditionally'),
         'transfer_teacher':config.transfer_teacher,'threshold_mode':'anchor',
+        **({'classifier_signal':config.classifier_signal} if config.transfer_teacher=='classifier' else {}),
         'teacher_prior':('behavior-uniform-solution-mixture' if config.transfer_teacher=='classifier'
                          else 'empirical-quality-inverse-density' if config.transfer_density_lambda>0
                          else 'empirical-softmax-elite-view'),

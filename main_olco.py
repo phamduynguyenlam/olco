@@ -53,6 +53,10 @@ class Config:
     classifier_batch_size: int = 128
     classifier_lr: float = .001
     classifier_warmup_fe: int = 200
+    classifier_signal: str = 'fitness'
+    classifier_rank_window: int = 512
+    classifier_rank_rho: float = .05
+    classifier_rank_kappa: float = .5
     teacher_uniform_prob: float = .1
     teacher_candidates: int | None = None
     teacher_min_mass: float = .001
@@ -172,6 +176,15 @@ class Config:
         if not 0<self.ppo_uniform_mix<1:
             raise ValueError('Uniform mixture must be in (0,1)')
         pairwise = self.training_objective=='pairwise'
+        if self.classifier_signal=='rank':
+            if pairwise or self.transfer_teacher!='classifier' or self.replay_coef==0:
+                raise ValueError('Rank classifier signal requires an active classifier teacher')
+            if self.transfer_delta!=0:
+                raise ValueError('Rank classifier signal requires --transfer-delta 0')
+            if type(self.classifier_rank_window) is not int or self.classifier_rank_window<1:
+                raise ValueError('classifier-rank-window must be a positive integer')
+            if not all(0<=x<=1 for x in (self.classifier_rank_rho,self.classifier_rank_kappa)):
+                raise ValueError('Classifier rank rho and kappa must lie in [0,1]')
         if self.teacher_prior=='uniform' and self.actor_objective!='teacher-nll':
             raise ValueError('--teacher-prior uniform requires --actor-objective teacher-nll')
         if self.teacher_order=='random' and self.actor_objective!='teacher-nll':
@@ -252,10 +265,14 @@ class Config:
             saved.pop('teacher_uniform_prob')
         else:
             saved.pop('teacher_prior')
+        if self.classifier_signal=='fitness':
+            for key in ('classifier_signal','classifier_rank_window','classifier_rank_rho','classifier_rank_kappa'):
+                saved.pop(key)
         return saved
 
 
 CHOICES = {
+    'classifier_signal': ('fitness','rank'),
     'teacher_prior': ('behavior','uniform'),
     'teacher_order': ('natural','random'),
     'training_objective': ('conditional-transfer','pairwise'),
@@ -275,6 +292,10 @@ CHOICES = {
 }
 
 HELP = {
+    'classifier_signal': 'Raw fitness margin or archive percentile margin for classifier thresholds',
+    'classifier_rank_window': 'Number of prior evaluation attempts in the rank reference window',
+    'classifier_rank_rho': 'Maximum classifier percentile increase on the [0,1] scale',
+    'classifier_rank_kappa': 'Fraction of remaining percentile headroom allowed as margin',
     'teacher_prior': 'Shared candidate pool prior for teacher-NLL',
     'teacher_order': 'Natural order or independent uniform generation and teacher-NLL orders',
     'training_objective': 'Conditional transfer or joint pairwise policy improvement',

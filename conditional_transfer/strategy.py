@@ -65,6 +65,8 @@ class ConditionalOLCO:
             raise ValueError('Checkpoint objective or pairwise source does not match strategy')
         if self.config.actor_objective=='teacher-nll' and saved.teacher_prior!=self.config.teacher_prior:
             raise ValueError('Checkpoint teacher prior does not match strategy')
+        if saved.classifier_signal!=self.config.classifier_signal:
+            raise ValueError('Checkpoint classifier signal does not match strategy')
         if (saved.transfer_teacher,saved.transfer_margin_schedule)!=(self.config.transfer_teacher,self.config.transfer_margin_schedule):
             raise ValueError('Checkpoint teacher mode or margin schedule does not match strategy')
         self.policy.load_state_dict(payload['policy'])
@@ -100,17 +102,18 @@ class ConditionalOLCO:
         self._rollout = X,latent,old,order
         return X
 
+    def _fit_classifier(self, rewards):
+        thresholds,metrics = self.classifier.thresholds(rewards)
+        return thresholds,{**self.classifier.fit(thresholds,self.rng(30),self.rng(34)),**metrics}
+
     def _classifier_panel(self, X, rewards, latents, diagnostics):
         diagnostics.update(dict.fromkeys(CLASSIFIER_METRICS))
         if self.classifier is None:
             diagnostics.update(transfer_teacher_status='disabled',transfer_classifier_ready=False,
                                transfer_classifier_status='disabled')
             return None
-        thresholds = rewards.detach().double().cpu()+self.config.transfer_delta
-        diagnostics.update(transfer_threshold_min=thresholds.min().item(),
-                           transfer_threshold_mean=thresholds.mean().item(),
-                           transfer_threshold_max=thresholds.max().item())
-        diagnostics.update(self.classifier.fit(thresholds,self.rng(30),self.rng(34)))
+        thresholds,metrics = self._fit_classifier(rewards)
+        diagnostics.update(metrics)
         if not diagnostics['transfer_classifier_ready']:
             diagnostics['transfer_teacher_status'] = diagnostics['transfer_classifier_status']
             return None
@@ -147,8 +150,7 @@ class ConditionalOLCO:
 
     def _update_teacher_actor(self, X, rewards, latent, old, order):
         config = self.config
-        thresholds = rewards.detach().double().cpu()+config.transfer_delta
-        metrics = self.classifier.fit(thresholds,self.rng(30),self.rng(34))
+        thresholds,metrics = self._fit_classifier(rewards)
         metrics.update(actor_objective=config.actor_objective,teacher_warmup_actor=config.teacher_warmup_actor)
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         started = perf_counter()

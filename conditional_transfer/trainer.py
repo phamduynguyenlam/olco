@@ -122,6 +122,7 @@ def train_improvement_teacher(policy, optimizer, context, config, *, X, latents,
         after.update(teacher_pg_loss_before=before['pg'],teacher_pg_loss_after=after.pop('pg'))
     else:
         after.update(teacher_endpoints_per_anchor=config.transfer_samples,teacher_train_endpoints=endpoint_count,
+                     teacher_selected_novel_count=novel_count,
                      teacher_selected_novel_fraction=novel_count/endpoint_count)
     return config.ppo_epochs,dict(after,
         policy_loss=total,kl=kl,kl_penalty=penalty,grad_norm=norm.item(),

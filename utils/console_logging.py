@@ -10,6 +10,11 @@ def config_log_values(config, out):
     values = {'problem':config['problem'],'instance':config.get('instance_id',config.get('instance'))}
     if config['problem']=='bot':
         values.update({key:config[key] for key in ('n','bot_k','bot_modes','raw_optimum','instance_sha256')})
+    if config.get('transfer_teacher')=='classifier':
+        values['classifier_signal'] = config.get('classifier_signal','fitness')
+        if values['classifier_signal']=='rank':
+            values.update({key:config[key] for key in
+                           ('classifier_rank_window','classifier_rank_rho','classifier_rank_kappa')})
     if config.get('actor_objective','hybrid')!='hybrid':
         fields = ('optimizer','objective_id','actor_objective','teacher_order','ratio_scope','kl_direction','kl_scope',
                   'kl_estimator','kl_reduction',

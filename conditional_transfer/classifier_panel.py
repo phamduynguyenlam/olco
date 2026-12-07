@@ -10,7 +10,7 @@ from .teacher import ConditionalTransferContext
 
 
 PANEL_FIELDS = (
-    'transfer_teacher_status','transfer_threshold_min','transfer_threshold_mean','transfer_threshold_max',
+    'transfer_teacher_status',
     'transfer_candidate_count','transfer_behavior_candidates','transfer_uniform_candidates',
     'transfer_candidate_novel_fraction','transfer_selected_novel_fraction',
     'transfer_predicted_mass_min','transfer_predicted_mass_mean','transfer_predicted_mass_max',

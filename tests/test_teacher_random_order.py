@@ -39,6 +39,7 @@ def test_random_order_nll_resamples_training_orders_and_preserves_kl_reference(t
     rollout_orders = []
     kl_orders = []
     sampled = []
+    sampled_novel = []
     scored = []
     original_actor = strategy_module.train_improvement_teacher
     original_orders = trainer.sample_orders
@@ -47,7 +48,9 @@ def test_random_order_nll_resamples_training_orders_and_preserves_kl_reference(t
 
     def record_sample(context,count,rng):
         sampled.append(rng)
-        return original_sample(context,count,rng)
+        indices = original_sample(context,count,rng)
+        sampled_novel.append(context.novel[indices].sum().item())
+        return indices
 
     def record_actor(policy,optimizer,context,cfg,**kwargs):
         captured.append(context)
@@ -94,6 +97,9 @@ def test_random_order_nll_resamples_training_orders_and_preserves_kl_reference(t
     assert isinstance(captured[0],SampledTeacherContext)
     assert len(sampled)==config.ppo_epochs+1 and sampled[0] is not sampled[1]
     assert all(rng is sampled[1] for rng in sampled[1:])
+    assert summary['teacher_selected_novel_count']==sum(sampled_novel[1:])
+    assert summary['teacher_selected_novel_fraction']==sum(sampled_novel[1:])/summary['teacher_train_endpoints']
+    assert 0<summary['teacher_archive_unique']<=config.batch_size
     assert len(scored)==config.ppo_epochs+2 and all(len(xs)==10 for xs,_ in scored)
     torch.testing.assert_close(scored[0][0],scored[-1][0])
     torch.testing.assert_close(scored[0][1],scored[-1][1])

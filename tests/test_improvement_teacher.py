@@ -207,9 +207,13 @@ def test_actor_modes_share_warmup_and_frozen_panels(monkeypatch,warmup):
     assert not records[1].behavior_log_probs.requires_grad and not records[1].advantages.requires_grad
 
 
-@pytest.mark.parametrize(('mode','prior'), [('teacher-nll','behavior'),('teacher-nll','uniform'),('teacher-ppo','behavior')])
-def test_teacher_actor_run_and_resume(tmp_path,monkeypatch,mode,prior):
-    cfg = config(actor_objective=mode,teacher_prior=prior,out=str(tmp_path/'run'))
+@pytest.mark.parametrize(('mode','prior','signal'), [
+    ('teacher-nll','behavior','fitness'),('teacher-nll','uniform','fitness'),
+    ('teacher-ppo','behavior','fitness'),('teacher-nll','uniform','rank'),
+])
+def test_teacher_actor_run_and_resume(tmp_path,monkeypatch,mode,prior,signal):
+    cfg = config(actor_objective=mode,teacher_prior=prior,classifier_signal=signal,
+                 classifier_rank_window=7,out=str(tmp_path/'run'))
     evaluate = QUBO.evaluate
     calls = []
     original = strategy_module.train_improvement_teacher
@@ -250,6 +254,11 @@ def test_teacher_actor_run_and_resume(tmp_path,monkeypatch,mode,prior):
     with (tmp_path/'run'/'metrics.csv').open(newline='') as handle:
         rows = list(csv.DictReader(handle))
     assert [row['teacher_status'] for row in rows]==['warmup','active','active']
+    assert [row['transfer_classifier_rank_reference_size'] for row in rows]==(
+        ['0','5','7'] if signal=='rank' else ['','',''])
+    assert 0<=float(rows[-1]['transfer_classifier_train_accuracy'])<=1
+    text = (tmp_path/'run'/'metrics.txt').read_text()
+    assert f'classifier_signal={signal}' in text and 'transfer_classifier_train_accuracy=' in text
     assert rows[-1]['teacher_fresh_prefix_kl_before']=='0.0'
     assert ('teacher_joint_ratio_max' in rows[-1])==(mode=='teacher-ppo')
     if mode=='teacher-nll':
@@ -257,6 +266,10 @@ def test_teacher_actor_run_and_resume(tmp_path,monkeypatch,mode,prior):
     _,payload = load_checkpoint(tmp_path/'run'/'checkpoint.pt')
     assert payload['resolved_config'].actor_objective==mode
     assert payload['restored_classifier'].past_fe==12
+    if signal=='rank':
+        assert len(payload['restored_classifier'].rank_history)==7
+        with pytest.raises(ValueError,match='classifier signal'):
+            ConditionalOLCO(replace(cfg,classifier_signal='fitness'),2,'cpu').load_round_state(payload)
     assert payload['restored_classifier'].optimizer.state
     assert 'replay_buffer' not in payload
 
