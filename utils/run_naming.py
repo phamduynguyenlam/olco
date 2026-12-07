@@ -56,6 +56,7 @@ def run_directory_name(config, started_at=None):
         settings = tuple((key,value) for key,value in config.to_dict().items()
                          if key in fields or key.startswith(('classifier_','teacher_')) and
                          key not in ('teacher_min_mass','teacher_order'))
+        settings += (config.trainer_objective_id,)
         if config.actor_objective=='teacher-ppo' or config.teacher_warmup_actor=='fresh-ppo':
             settings += (config.resolved_surrogate_clipping,config.ppo_clip)
         tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]

@@ -4,7 +4,7 @@ import math
 import torch
 
 from utils.continuous_policy import sample_orders
-from utils.loss import (forward_kl_terms, joint_teacher_nll, joint_teacher_pg_terms,
+from utils.loss import (fresh_prefix_kl, joint_teacher_nll, joint_teacher_pg_terms,
                         per_bit_surrogate_loss, relative_transfer_loss)
 from utils.optim import clip_joint_grad_norm
 from utils.rewards import rank_advantages
@@ -25,12 +25,11 @@ def adam_step(loss, policy, optimizer, grad_clip):
     return norm
 
 
-def train_improvement_teacher(policy, optimizer, context, config, *, order_rng=None):
+def train_improvement_teacher(policy, optimizer, context, config, *, X, latents, old, order, order_rng=None):
     """Accumulate the full-panel gradient in likelihood chunks before each Adam step."""
     is_ppo = config.actor_objective=='teacher-ppo'
     epsilon = config.ppo_clip if is_ppo and config.resolved_surrogate_clipping=='on' else None
     chunk = config.likelihood_chunk_size
-    sample_count = len(context.behavior_samples)
 
     def training_orders():
         solutions = context.teacher_solutions
@@ -44,26 +43,35 @@ def train_improvement_teacher(policy, optimizer, context, config, *, order_rng=N
             mass = context.teacher_mass[i:i+chunk]
             yield joint_teacher_nll(joint_log_probs(policy,xs,None if orders is None else orders[i:i+chunk]),mass)
 
-    def behavior_batches():
-        for i in range(0,sample_count,chunk):
-            rows = slice(i,i+chunk)
-            orders = None if context.behavior_orders is None else context.behavior_orders[rows]
-            live = joint_log_probs(policy,context.behavior_samples[rows],orders)
-            yield live-context.behavior_log_probs[rows].detach(),context.advantages[rows]
+    def pg_batches():
+        for xs,reference,advantage in zip(context.behavior_samples.split(chunk),context.behavior_log_probs.split(chunk),
+                                          context.advantages.split(chunk),strict=True):
+            yield joint_log_probs(policy,xs)-reference.detach(),advantage
+
+    def kl_on_fresh():
+        live = policy.action_logits(X,latents,order=order).log_softmax(-1)
+        return fresh_prefix_kl(live,old)
 
     @torch.no_grad()
     def evaluate():
         nll = sum(nll_batches(diagnostic_orders)).item()
-        d,advantage = (torch.cat(parts) for parts in zip(*behavior_batches(),strict=True))
+        kl = kl_on_fresh().item()
+        if not all(map(math.isfinite,(nll,kl))):
+            raise FloatingPointError(f'Nonfinite {config.actor_objective} diagnostics; NLL={nll:g}, fresh KL={kl:g}')
+        metrics = dict(nll=nll,kl=kl)
+        if not is_ppo:
+            return metrics
+        d,advantage = (torch.cat(parts) for parts in zip(*pg_batches(),strict=True))
         ratio = d.exp()
         pg = joint_teacher_pg_terms(ratio,advantage,epsilon).mean().item()
-        kl = forward_kl_terms(d).mean().item()
         ratio_mean,ratio_max = ratio.mean().item(),ratio.max().item()
-        if not torch.isfinite(d).all() or not all(map(math.isfinite,(nll,pg,kl,ratio_mean,ratio_max))):
+        if not torch.isfinite(d).all() or not all(map(math.isfinite,(pg,ratio_mean,ratio_max))):
             raise FloatingPointError(f'Nonfinite {config.actor_objective} diagnostics; '
                                      f'joint log-ratio range [{d.min().item():g}, {d.max().item():g}]')
         clipped = ((ratio<1-epsilon)|(ratio>1+epsilon)).double().mean().item() if epsilon is not None else 0.
-        return nll,pg,kl,ratio_mean,ratio_max,clipped
+        metrics.update(pg=pg,teacher_joint_ratio_mean=ratio_mean,teacher_joint_ratio_max=ratio_max,
+                       teacher_joint_clip_fraction=clipped)
+        return metrics
 
     def backward(loss, epoch, log_ratio=None):
         if not torch.isfinite(loss):
@@ -72,35 +80,37 @@ def train_improvement_teacher(policy, optimizer, context, config, *, order_rng=N
             raise FloatingPointError(f'Nonfinite {config.actor_objective} loss at Adam step {epoch}{details}')
         loss.backward()
 
-    nll_before,pg_before,kl_before,*_ = evaluate()
+    before = evaluate()
     for epoch in range(1,config.ppo_epochs+1):
         optimizer.zero_grad(set_to_none=True)
-        if not is_ppo:
+        if is_ppo:
+            for d,advantage in pg_batches():
+                loss = joint_teacher_pg_terms(d.exp(),advantage,epsilon).sum()/len(context.behavior_samples)
+                backward(loss,epoch,d.detach())
+        else:
             for nll in nll_batches(training_orders()):
                 backward(nll,epoch)
-        if is_ppo or config.ppo_kl_coef:
-            for d,advantage in behavior_batches():
-                loss = (config.ppo_kl_coef*forward_kl_terms(d).sum()) if config.ppo_kl_coef else 0.
-                if is_ppo:
-                    loss = loss+joint_teacher_pg_terms(d.exp(),advantage,epsilon).sum()
-                backward(loss/sample_count,epoch,d.detach())
+        if config.ppo_kl_coef:
+            backward(config.ppo_kl_coef*kl_on_fresh(),epoch)
         try:
             norm = clip_joint_grad_norm(policy.parameters(),config.grad_clip)
         except FloatingPointError as error:
             raise FloatingPointError(f'{config.actor_objective} Adam step {epoch}: {error}') from error
         optimizer.step()
-    nll,pg,kl,ratio_mean,ratio_max,clipped = evaluate()
+    after = evaluate()
+    kl = after.pop('kl')
+    nll = after.pop('nll')
     penalty = config.ppo_kl_coef*kl
-    total = (pg if is_ppo else nll)+penalty
+    total = (after['pg'] if is_ppo else nll)+penalty
     if not math.isfinite(total):
         raise FloatingPointError(f'Nonfinite {config.actor_objective} total loss after Adam; '
                                  f'KL={kl:g}, KL coefficient={config.ppo_kl_coef:g}')
-    return config.ppo_epochs,dict(
+    if is_ppo:
+        after.update(teacher_pg_loss_before=before['pg'],teacher_pg_loss_after=after.pop('pg'))
+    return config.ppo_epochs,dict(after,
         policy_loss=total,kl=kl,kl_penalty=penalty,grad_norm=norm.item(),
-        teacher_nll_joint_before=nll_before,teacher_nll_joint_after=nll,
-        teacher_pg_loss_before=pg_before,teacher_pg_loss_after=pg,
-        teacher_forward_kl_before=kl_before,teacher_forward_kl_after=kl,
-        teacher_joint_ratio_mean=ratio_mean,teacher_joint_ratio_max=ratio_max,teacher_joint_clip_fraction=clipped,
+        teacher_nll_joint_before=before['nll'],teacher_nll_joint_after=nll,
+        teacher_fresh_prefix_kl_before=before['kl'],teacher_fresh_prefix_kl_after=kl,
         teacher_kl_penalty=penalty,teacher_actor_loss_total=total)
 
 

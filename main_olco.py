@@ -101,9 +101,9 @@ class Config:
     @property
     def trainer_objective_id(self):
         if self.teacher_order=='random':
-            return 'teacher-nll-random-order-v1'
+            return 'teacher-nll-random-order-v2'
         if self.uses_teacher_actor:
-            return f'{self.actor_objective}-v1'
+            return f'{self.actor_objective}-v2'
         if self.training_objective=='pairwise':
             return f'{PAIRWISE_OBJECTIVE}-v1'
         return f'conditional-transfer-{self.transfer_loss}-v1'
@@ -176,8 +176,9 @@ class Config:
                 raise ValueError('Teacher actors require classifier teacher, NLL transfer and fixed weighting')
             if (self.fresh_ppo_coef,self.replay_coef,self.ppo_entropy_coef)!=(1.,1.,0.):
                 raise ValueError('Teacher actors require fresh-ppo-coef=1, replay-coef=1 and ppo-entropy-coef=0')
-            if type(self.teacher_actor_samples) is not int or self.teacher_actor_samples<1:
-                raise ValueError('teacher-actor-samples must be a positive integer')
+            if self.actor_objective=='teacher-ppo' and (
+                    type(self.teacher_actor_samples) is not int or self.teacher_actor_samples<1):
+                raise ValueError('teacher-actor-samples must be a positive integer for teacher-PPO')
             if not 0<self.teacher_prob_floor<=1:
                 raise ValueError('teacher-prob-floor must lie in (0,1]')
         if pairwise and self.latent_dim!=0:
@@ -235,8 +236,11 @@ class Config:
         return self
 
     def to_dict(self):
-        return {**asdict(self),'reward':self.resolved_reward,
-                'surrogate_clipping':self.resolved_surrogate_clipping}
+        saved = {**asdict(self),'reward':self.resolved_reward,
+                 'surrogate_clipping':self.resolved_surrogate_clipping}
+        if self.actor_objective=='teacher-nll':
+            saved.pop('teacher_actor_samples')
+        return saved
 
 
 CHOICES = {
@@ -261,7 +265,7 @@ HELP = {
     'teacher_order': 'Natural order or independent uniform generation and teacher-NLL orders',
     'training_objective': 'Conditional transfer or joint pairwise policy improvement',
     'actor_objective': 'Hybrid transfer, teacher joint NLL, or teacher joint PPO',
-    'teacher_actor_samples': 'Independent behavior draws for teacher actor and reverse-reference KL',
+    'teacher_actor_samples': 'Independent behavior draws for the teacher-PPO actor only',
     'teacher_prob_floor': 'Positive additive smoothing mass for classifier event probabilities',
     'teacher_warmup_actor': 'Update rule before the classifier is ready',
     'pairwise_source': 'All fresh pairs, optionally with one past elite draw per fresh solution',

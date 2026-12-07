@@ -36,22 +36,32 @@ def test_random_order_nll_resamples_training_orders_and_preserves_kl_reference(t
     captured = []
     train_orders = []
     rollout_orders = []
+    kl_orders = []
     original_actor = strategy_module.train_improvement_teacher
     original_orders = trainer.sample_orders
     original_update = ConditionalOLCO._update_teacher_actor
 
     def record_actor(policy,optimizer,context,cfg,**kwargs):
         captured.append(context)
-        return original_actor(policy,optimizer,context,cfg,**kwargs)
+        original_logits = policy.action_logits
+
+        def record_logits(X,latents,*,order=None):
+            if X is kwargs['X']:
+                kl_orders.append(order)
+            return original_logits(X,latents,order=order)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(policy,'action_logits',record_logits)
+            return original_actor(policy,optimizer,context,cfg,**kwargs)
 
     def record_order(*args):
         orders = original_orders(*args)
         train_orders.append(orders)
         return orders
 
-    def record_rollout(self,X,rewards,latent,order):
+    def record_rollout(self,X,rewards,latent,old,order):
         rollout_orders.append(order)
-        return original_update(self,X,rewards,latent,order)
+        return original_update(self,X,rewards,latent,old,order)
 
     monkeypatch.setattr(strategy_module,'train_improvement_teacher',record_actor)
     monkeypatch.setattr(trainer,'sample_orders',record_order)
@@ -59,17 +69,18 @@ def test_random_order_nll_resamples_training_orders_and_preserves_kl_reference(t
     summary = train(config)
     assert summary['fe']==summary['objective_evaluations']==10
     assert summary['generator_updates']==6 and summary['teacher_status']=='active'
-    assert summary['teacher_forward_kl_before']==0.
+    assert summary['teacher_fresh_prefix_kl_before']==0.
     assert len(rollout_orders)==2 and len(captured)==1
     assert len(train_orders)==config.ppo_epochs+1  # Includes one fixed diagnostic draw.
     assert all(torch.equal(orders.sort(1).values,torch.arange(config.n).expand_as(orders))
-               for orders in (*train_orders,*rollout_orders,captured[0].behavior_orders))
+               for orders in (*train_orders,*rollout_orders))
     assert not torch.equal(train_orders[1],train_orders[2])
     assert not torch.equal(train_orders[1][0],rollout_orders[1][0])
-    assert not torch.equal(train_orders[1][0],captured[0].behavior_orders[0])
+    assert captured[0].behavior_samples is None
+    assert len(kl_orders)==config.ppo_epochs+2 and all(order is rollout_orders[1] for order in kl_orders)
     _,payload = load_checkpoint(tmp_path/'random'/'checkpoint.pt')
     assert payload['resolved_config'].teacher_order=='random'
-    assert payload['objective_id']=='teacher-nll-random-order-v1'
+    assert payload['objective_id']=='teacher-nll-random-order-v2'
     assert payload['kl_scope']=='order-and-solution'
 
 

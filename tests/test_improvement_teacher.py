@@ -12,7 +12,7 @@ from environment.runner import train
 from main_olco import Config
 from utils.checkpoints import load_checkpoint
 from utils.logging_utils import seed_all
-from utils.loss import forward_kl_terms, joint_teacher_nll, joint_teacher_pg_terms
+from utils.loss import fresh_prefix_kl, joint_teacher_nll, joint_teacher_pg_terms
 
 
 def config(**overrides):
@@ -71,17 +71,34 @@ def test_both_actor_gradients_match_exact_objective_at_behavior():
     assert not weights.requires_grad and not log_z.requires_grad
 
 
-def test_forward_kl_exact_value_zero_gradient_and_near_zero_stability():
-    old = torch.tensor([.125,.125,.25,.5],dtype=torch.double)
-    live = torch.tensor([.1,.2,.3,.4],dtype=torch.double)
-    d = live.log()-old.log()
-    torch.testing.assert_close((old*forward_kl_terms(d)).sum(),(live*d).sum())
-    at_zero = torch.zeros_like(d,requires_grad=True)
-    loss = (old*forward_kl_terms(at_zero)).sum()
+def test_expected_fresh_prefix_kl_matches_enumerated_joint_kl():
+    X = torch.tensor([[0,0],[0,1],[1,0],[1,1]])
+
+    def conditionals(q):
+        grid = torch.tensor(q,dtype=torch.double).reshape(2,2)
+        first = grid.sum(1)
+        second = grid/first[:,None]
+        return torch.stack((first.expand(4,-1),second[X[:,0]]),dim=1).log()
+
+    old = conditionals([.125,.125,.25,.5])
+    live = conditionals([.1,.2,.3,.4])
+    old_joint = old.gather(-1,X.unsqueeze(-1)).sum((1,2))
+    live_joint = live.gather(-1,X.unsqueeze(-1)).sum((1,2))
+    local = torch.stack([fresh_prefix_kl(p[None],q[None]) for p,q in zip(live,old,strict=True)])
+    expected = (old_joint.exp()*(old_joint-live_joint)).sum()
+    torch.testing.assert_close(old_joint.exp()@local,expected)
+    torch.testing.assert_close(fresh_prefix_kl(live,old),local.mean())
+
+
+def test_fresh_prefix_kl_zero_value_and_gradient_with_categorical_mask():
+    logits = torch.tensor([[[.1,-.1,0.],[.2,-.3,.4]]],dtype=torch.double,requires_grad=True)
+    valid = torch.tensor([[[True,True,False],[True,True,True]]])
+    live = logits.masked_fill(~valid,-torch.inf).log_softmax(-1)
+    old = live.detach().requires_grad_()
+    loss = fresh_prefix_kl(live,old)
     loss.backward()
-    assert loss.item()==0 and not at_zero.grad.any()
-    near = torch.tensor([-1e-12,1e-12],dtype=torch.double)
-    torch.testing.assert_close(forward_kl_terms(near),near.square()/2,rtol=1e-11,atol=0)
+    assert loss.item()==0 and old.grad is None
+    torch.testing.assert_close(logits.grad,torch.zeros_like(logits),rtol=0,atol=1e-15)
 
 
 def test_joint_ppo_clips_only_in_the_unfavorable_direction():
@@ -102,7 +119,7 @@ def test_classifier_smoothing_and_sampled_endpoint_mass(monkeypatch):
             self.parameter = torch.nn.Parameter(torch.zeros(()))
 
         def sample(self, latents, *, generator):
-            return draws[:len(latents)]
+            pytest.fail('NLL must not sample a separate behavior actor panel')
 
         def log_prob(self, solutions, latents):
             return self.parameter.double()+solutions.sum(1).double()
@@ -127,7 +144,8 @@ def test_classifier_smoothing_and_sampled_endpoint_mass(monkeypatch):
     actual = joint_teacher_nll(behavior.log_prob(context.teacher_solutions,None),context.teacher_mass)
     torch.testing.assert_close(actual,expected_nll)
     assert context.metrics['teacher_log_z_mean']==pytest.approx(probs.mean().log().item())
-    assert not any(t.requires_grad for t in (context.advantages,context.behavior_log_probs,context.teacher_mass))
+    assert context.advantages is context.behavior_log_probs is context.behavior_samples is None
+    assert not context.teacher_mass.requires_grad
     actual.backward()
     assert event_logits.grad is None
 
@@ -137,9 +155,9 @@ def test_actor_modes_share_warmup_and_frozen_panels(monkeypatch,warmup):
     original = strategy_module.train_improvement_teacher
     records = []
 
-    def train_actor(policy,optimizer,context,cfg):
+    def train_actor(policy,optimizer,context,cfg,**kwargs):
         records.append(context)
-        return original(policy,optimizer,context,cfg)
+        return original(policy,optimizer,context,cfg,**kwargs)
 
     monkeypatch.setattr(strategy_module,'train_improvement_teacher',train_actor)
     states = []
@@ -159,8 +177,11 @@ def test_actor_modes_share_warmup_and_frozen_panels(monkeypatch,warmup):
     for key in states[0]:
         torch.testing.assert_close(states[0][key],states[1][key],rtol=0,atol=0)
     assert len(records)==2
-    for key in ('teacher_solutions','teacher_mass','behavior_samples','behavior_log_probs','advantages'):
+    for key in ('teacher_solutions','teacher_mass'):
         torch.testing.assert_close(getattr(records[0],key),getattr(records[1],key),rtol=0,atol=0)
+    assert records[0].behavior_samples is None
+    assert len(records[1].behavior_samples)==cfg.teacher_actor_samples
+    assert not records[1].behavior_log_probs.requires_grad and not records[1].advantages.requires_grad
 
 
 @pytest.mark.parametrize('mode', ['teacher-nll','teacher-ppo'])
@@ -175,9 +196,10 @@ def test_teacher_actor_run_and_resume(tmp_path,monkeypatch,mode):
         calls.append(len(X))
         return evaluate(benchmark,X)
 
-    def train_actor(policy,optimizer,context,settings):
+    def train_actor(policy,optimizer,context,settings,**kwargs):
         past,classifier,_ = seen_history[-1]
-        result = original(policy,optimizer,context,settings)
+        assert not kwargs['old'].requires_grad and kwargs['old'].shape[:2]==kwargs['X'].shape
+        result = original(policy,optimizer,context,settings,**kwargs)
         assert classifier.past_fe==past
         assert all(p.grad is None for p in classifier.model.parameters())
         return result
@@ -196,13 +218,16 @@ def test_teacher_actor_run_and_resume(tmp_path,monkeypatch,mode):
     assert [past for past,_,_ in seen_history]==[5,10]
     for _,classifier,behavior in seen_history:
         assert all(p.grad is None for p in (*classifier.model.parameters(),*behavior.parameters()))
-    assert summary['teacher_status']=='active' and summary['kl_direction']=='live||behavior'
+    assert summary['teacher_status']=='active' and summary['kl_direction']=='behavior||live'
+    assert summary['kl_reduction']=='sum-variables-mean-batch'
+    assert summary.get('teacher_actor_samples')==(cfg.teacher_actor_samples if mode=='teacher-ppo' else None)
     expected = summary['teacher_pg_loss_after' if mode=='teacher-ppo' else 'teacher_nll_joint_after']
     assert summary['policy_loss']==pytest.approx(expected+summary['teacher_kl_penalty'])
     with (tmp_path/'run'/'metrics.csv').open(newline='') as handle:
         rows = list(csv.DictReader(handle))
     assert [row['teacher_status'] for row in rows]==['warmup','active','active']
-    assert rows[-1]['teacher_forward_kl_before']=='0.0'
+    assert rows[-1]['teacher_fresh_prefix_kl_before']=='0.0'
+    assert ('teacher_joint_ratio_max' in rows[-1])==(mode=='teacher-ppo')
     _,payload = load_checkpoint(tmp_path/'run'/'checkpoint.pt')
     assert payload['resolved_config'].actor_objective==mode
     assert payload['restored_classifier'].past_fe==12
@@ -223,13 +248,23 @@ def test_teacher_actor_run_and_resume(tmp_path,monkeypatch,mode):
     other = 'teacher-ppo' if mode=='teacher-nll' else 'teacher-nll'
     with pytest.raises(ValueError,match='objective'):
         ConditionalOLCO(replace(cfg,actor_objective=other),2,'cpu').load_round_state(payload)
+    legacy = torch.load(tmp_path/'run'/'checkpoint.pt',weights_only=False)
+    legacy['objective_id'] = f'{mode}-v1'
+    torch.save(legacy,tmp_path/'legacy.pt')
+    with pytest.raises(ValueError,match='previous joint KL regularizer'):
+        load_checkpoint(tmp_path/'legacy.pt')
 
 
 @pytest.mark.parametrize('overrides', [
     {'latent_dim':1},{'transfer_teacher':'empirical'},{'transfer_loss':'relative'},{'transfer_weight':'grad'},
-    {'fresh_ppo_coef':0.},{'replay_coef':.5},{'ppo_entropy_coef':.1},{'teacher_actor_samples':0},
+    {'fresh_ppo_coef':0.},{'replay_coef':.5},{'ppo_entropy_coef':.1},
+    {'actor_objective':'teacher-ppo','teacher_actor_samples':0},
     {'teacher_prob_floor':0.},{'training_objective':'pairwise'},
 ])
 def test_teacher_actor_validation(overrides):
     with pytest.raises(ValueError):
         config(**overrides)
+
+
+def test_teacher_nll_actor_sample_option_is_inactive():
+    assert 'teacher_actor_samples' not in config(teacher_actor_samples=0).to_dict()

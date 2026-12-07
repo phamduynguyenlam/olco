@@ -3,7 +3,7 @@ import torch
 from environment import make_benchmark
 from benchmark_functions.bot import BOT_METRICS, OptimumCoverage
 from conditional_transfer.classifier import CLASSIFIER_FIELDS
-from conditional_transfer.improvement_teacher import TEACHER_FIELDS
+from conditional_transfer.improvement_teacher import TEACHER_FIELDS, TEACHER_PPO_FIELDS
 from conditional_transfer.strategy import CLASSIFIER_METRICS, ConditionalOLCO, REPLAY_METRICS
 from conditional_transfer.margin import MARGIN_FIELDS
 from conditional_transfer.trainer import PAIRWISE_METRICS
@@ -55,7 +55,8 @@ def train_continuous(config):
     if config.training_objective=='pairwise':
         objective_fields = (*PAIRWISE_METRICS,'replay_enabled','replay_pool_size','replay_buffer_size')
     elif config.uses_teacher_actor:
-        objective_fields = (*CLASSIFIER_FIELDS,*TEACHER_FIELDS,*PPO_METRICS)
+        actor_fields = TEACHER_PPO_FIELDS if config.actor_objective=='teacher-ppo' else ()
+        objective_fields = (*CLASSIFIER_FIELDS,*TEACHER_FIELDS,*actor_fields,*PPO_METRICS)
     else:
         teacher_fields = CLASSIFIER_METRICS if config.transfer_teacher=='classifier' else ()
         margin_fields = MARGIN_FIELDS if config.transfer_margin_schedule=='retained-mass' else ()

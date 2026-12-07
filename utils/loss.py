@@ -18,15 +18,12 @@ def joint_teacher_pg_terms(ratio, advantages, clip_epsilon=None):
     return -weighted
 
 
-def forward_kl_terms(log_ratio):
-    """Per-draw terms whose expectation under behavior is KL(live || behavior)."""
-    d = log_ratio.double()
-    # Evaluate the Taylor expansion at zero to avoid cancellation of O(d) terms.
-    small = d.abs()<1e-4
-    near = d.masked_fill(~small,0.)
-    series = near.square()*(.5+near*(1/3+near/8))
-    regular = d.masked_fill(small,0.)
-    return torch.where(small,series,regular.exp()*regular-regular.expm1())
+def fresh_prefix_kl(live, behavior):
+    """Sum action and variable KL(behavior || live), then average fresh rows."""
+    behavior = behavior.detach().double()
+    masked = behavior.isneginf()
+    delta = behavior.masked_fill(masked,0.)-live.double().masked_fill(masked,0.)
+    return (behavior.exp()*delta).sum(dim=(-1,-2)).mean()
 
 
 def per_bit_surrogate_loss(live, old, actions, advantages, *, kl_coef,

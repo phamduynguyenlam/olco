@@ -73,12 +73,13 @@ def read_runs(inputs):
 
 def method(config):
     if config.get('actor_objective','hybrid')!='hybrid':
+        actor_samples = f"/S={config['teacher_actor_samples']}" if config['actor_objective']=='teacher-ppo' else ''
         return (f"{config['actor_objective']}/proposal-uniform={config['teacher_uniform_prob']:g}"
-                f"/M={config['teacher_candidates']}/S={config['teacher_actor_samples']}"
+                f"/M={config['teacher_candidates']}{actor_samples}"
                 f"/floor={config['teacher_prob_floor']:g}/draws={config['transfer_samples']}"
                 f"/warmup={config['teacher_warmup_actor']}/kl={config['ppo_kl_coef']:g}"
                 f"/clip={config['actor_surrogate_clipping']}/lr={config['lr']:g}"
-                f"/order={config.get('teacher_order','natural')}")
+                f"/order={config.get('teacher_order','natural')}/kl-dir={config.get('kl_direction','live||behavior')}")
     if config.get('training_objective')=='pairwise':
         mode = config['transfer_scale_mode']
         scale = config['transfer_scale'] if mode=='fixed' else config['transfer_scale_window']

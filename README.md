@@ -29,8 +29,8 @@ using only squared regression on joint log-ratio differences. See the
 
 Use `--actor-objective teacher-nll` or `teacher-ppo` for the two
 classifier-driven actors. Both use the same smoothed event probability
-and importance-corrected proposal, with a separate behavior panel for
-joint KL. See the [teacher objective and benchmark commands](docs/teacher_actors.md).
+and importance-corrected proposal, with categorical KL on fresh rollout
+prefixes. See the [teacher objective and benchmark commands](docs/teacher_actors.md).
 
 For NLL, `--transfer-teacher classifier` adds a threshold classifier and
 proposes teacher endpoints beyond the elite archive. The default remains

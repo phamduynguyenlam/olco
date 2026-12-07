@@ -63,6 +63,8 @@ def _config_from_checkpoint(payload, saved):
     config = Config(**saved).validate()
     if (pairwise or teacher_actor) and replay_variant!=config.replay_variant:
         raise ValueError('Checkpoint replay variant does not match its config')
+    if teacher_actor and payload.get('objective_id')==config.trainer_objective_id.replace('-v2','-v1'):
+        raise _historical_revision('Teacher checkpoint uses the previous joint KL regularizer')
     if teacher_actor and (payload.get('objective_id')!=config.trainer_objective_id
                           or payload.get('actor_objective')!=config.actor_objective):
         raise ValueError('Checkpoint actor objective does not match its config')
