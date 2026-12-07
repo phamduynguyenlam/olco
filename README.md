@@ -8,6 +8,9 @@ hidden width 64, two layers, and fixed PPO/transfer coefficients of 1. With
 
 OLCO and RL-EDA use the shared [benchmark catalog](problems/README.md).
 Choose the problem shape and `--instance` to select a bundled instance.
+The `benchmarks/` package contains the objective evaluators, loaders and
+catalog resolution. `problems/` contains instance data, and `environment/`
+contains OLCO's training loop.
 
 ```powershell
 python -m pip install -e ".[dev]"
@@ -28,8 +31,9 @@ using only squared regression on joint log-ratio differences. See the
 [pairwise objective and run commands](docs/pairwise_training.md).
 
 Use `--actor-objective teacher-nll` or `teacher-ppo` for the two
-classifier-driven actors. Both use the same smoothed event probability
-and importance-corrected proposal, with categorical KL on fresh rollout
+classifier-driven actors. Teacher NLL resamples endpoints each Adam step
+from a shared behavior or uniform pool. Teacher PPO uses an
+importance-corrected proposal. Both use categorical KL on fresh rollout
 prefixes. See the [teacher objective and benchmark commands](docs/teacher_actors.md).
 
 For NLL, `--transfer-teacher classifier` adds a threshold classifier and

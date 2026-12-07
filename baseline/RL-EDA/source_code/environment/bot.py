@@ -7,8 +7,8 @@ import torch
 
 # Keep the upstream runner's local environment and utils first on sys.path.
 sys.path.append(str(Path(__file__).resolve().parents[4]))
-from benchmark_functions.bot import BestOfTraps, OptimumCoverage, instance_filename, validate_shape
-from benchmark_functions.catalog import PROBLEMS_DIR
+from benchmarks.bot import BestOfTraps, OptimumCoverage, instance_filename, validate_shape
+from benchmarks.catalog import PROBLEMS_DIR
 
 
 def add_bot_options(parser):

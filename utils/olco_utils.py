@@ -9,7 +9,7 @@ ARCHITECTURE = 'continuous-ar-v1'
 def make_policy(config, alphabet_size, device='cpu'):
     action_sizes = None
     if config.problem=='nasbench101':
-        from benchmark_functions.nasbench101 import ACTION_SIZES
+        from benchmarks.nasbench101 import ACTION_SIZES
         action_sizes = ACTION_SIZES
     elif config.problem=='nk3':
         action_sizes = (alphabet_size,)*config.n
@@ -41,7 +41,8 @@ def policy_metadata(policy, config):
             'order':'uniform-per-solution' if config.teacher_order=='random' else 'fixed-natural',
             'input_encoding':policy.input_encoding,'combiner_type':policy.combiner_type,
             'effective_latent_dim':0,'replay_variant':config.replay_variant,
-            'transfer_teacher':config.transfer_teacher,'teacher_prior':'importance-corrected whole-solution mixture',
+            'transfer_teacher':config.transfer_teacher,
+            'teacher_prior':'importance-corrected whole-solution mixture' if is_ppo else config.teacher_prior,
         }
     if config.training_objective=='pairwise':
         return {

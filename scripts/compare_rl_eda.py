@@ -12,7 +12,7 @@ import torch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from environment.loaders import load_qubo
+from benchmarks.loaders import load_qubo
 
 
 def write_csv(path, rows):

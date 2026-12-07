@@ -11,7 +11,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from benchmark_functions.catalog import NK_INSTANCE_COUNT, NK_SHAPES, PROBLEMS_DIR
+from benchmarks.catalog import NK_INSTANCE_COUNT, NK_SHAPES, PROBLEMS_DIR
 
 
 def generate(n, k, instances, seed, out, *, alphabet=2, catalog=False):

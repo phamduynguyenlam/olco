@@ -61,7 +61,8 @@ def run_directory_name(config, started_at=None):
             settings += (config.resolved_surrogate_clipping,config.ppo_clip)
         tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
         order = '-random-order' if config.teacher_order=='random' else ''
-        return experiment_name(f'olco-{config.actor_objective}{order}-{tag}',problem,started_at)
+        prior = f'-{config.teacher_prior}' if config.actor_objective=='teacher-nll' else ''
+        return experiment_name(f'olco-{config.actor_objective}{order}{prior}-{tag}',problem,started_at)
     if config.training_objective=='pairwise':
         fields = ('transfer_eta','transfer_scale_mode','transfer_scale_window','transfer_scale_eps',
                   'transfer_scale_fallback','transfer_scale','hidden','layers','ppo_uniform_mix')

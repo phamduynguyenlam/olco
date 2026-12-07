@@ -15,13 +15,35 @@ this probability for every solution, including solutions in the history.
 Only the evaluated fresh batch is added to the classifier history, after
 the actor update.
 
-The round objective is
+## Sampled teacher NLL
+
+Choose `--teacher-prior behavior` (default) or `--teacher-prior uniform`.
+For fixed-order likelihoods, the corresponding round objective is
 
 \[
-J(\theta)=\frac{1}{B}\sum_i \log \mathbb{E}_{q_\theta}[c(x,y_i)].
+J_r^p(\theta)=
+\mathbb E_{Y\sim q_b}\log\mathbb E_{X\sim p_r}
+\left[c_r(X,Y)\frac{q_\theta(X)}{q_b(X)}\right]-\lambda R(\theta).
 \]
 
-Each anchor has its own frozen panel of `--teacher-candidates` draws from
+With \(p_r=q_b\) the reward term recovers log improvement. With \(p_r=U\)
+it defines a different objective. The ratio is part of the theoretical
+objective. The sampled NLL update uses only the live likelihood.
+
+Draw one shared pool of `--teacher-candidates` solutions per round (default
+128), directly from the selected prior. Uniform draws respect each variable's
+action cardinality. Score every anchor–candidate pair. Each anchor has
+weights proportional to \(c_r(x,y_i)\) across the original pool draws,
+including repeated solutions. Each Adam step draws `--transfer-samples`
+endpoints per anchor with replacement (default 2, positive integer) and
+minimizes the unweighted mean joint NLL on those draws. The pool and weights
+stay fixed throughout the round. The before/after diagnostic uses a separate
+RNG and one fixed batch of up to two endpoints per anchor.
+
+## Teacher PPO
+
+For PPO, each anchor has its own frozen panel of `--teacher-candidates` draws
+(default 64) from
 \(p_0=(1-\varepsilon_u)q_b+\varepsilon_u U\), where \(U\) is uniform over
 whole solutions and \(\varepsilon_u\) is `--teacher-uniform-prob`.
 The panel weights are proportional to \(q_b(x)c(x,y_i)/p_0(x)\).
@@ -30,20 +52,17 @@ unnormalized weights. Both endpoints \(\varepsilon_u=0,1\) are supported.
 Repeated draws keep their multiplicity. A finite-panel \(\widehat Z_i\)
 can exceed one, and no anchor is filtered by `--teacher-min-mass`.
 
-- **Teacher NLL** minimizes joint negative log-likelihood under the panel
-  teacher, with equal weight per anchor. `--transfer-samples 0` uses the
-  full weighted panel. A positive value gives the number of draws per anchor
-  from the panel teacher, with equal weight per draw. There is no per-variable
-  averaging.
-- **Teacher PPO** uses the independent behavior draws \(u_j\) and frozen
-  advantage \(A_j=B^{-1}\sum_i c(u_j,y_i)/\widehat Z_i-1\). Its actor
-  term is \(-S^{-1}\sum_j \rho_j A_j\), where
-  \(\rho_j=q_\theta(u_j)/q_b(u_j)\) is the joint ratio.
-  With `--surrogate-clipping on`, use the standard signed-advantage PPO
-  clipping rule. With exact expectations its unclipped actor gradient
-  at \(q_\theta=q_b\) matches \(-\nabla J\). Estimated normalizers,
-  finite panels, clipping and later updates away from the snapshot introduce
-  approximation.
+The independent behavior draws \(u_j\) use frozen advantage
+\(A_j=B^{-1}\sum_i c(u_j,y_i)/\widehat Z_i-1\). The actor term is
+\(-S^{-1}\sum_j \rho_j A_j\), where
+\(\rho_j=q_\theta(u_j)/q_b(u_j)\) is the joint ratio.
+With `--surrogate-clipping on`, use the standard signed-advantage PPO
+clipping rule. With exact expectations its unclipped actor gradient at
+\(q_\theta=q_b\) matches the negative gradient of log improvement.
+Estimated normalizers, finite panels, clipping and later updates introduce
+approximation.
+
+## Shared regularizer
 
 Both actors add \(\lambda\) times KL in the direction behavior to live.
 For each fresh rollout, cache the behavior categorical log-probabilities
@@ -63,9 +82,7 @@ contribute zero. `teacher_fresh_prefix_kl_before` and
 
 Only teacher-PPO draws the additional independent behavior panel
 (`--teacher-actor-samples`, default 256), and it uses that panel for the
-policy-gradient term and its diagnostics. Teacher-NLL still scores
-the teacher candidates under the frozen behavior policy for importance
-correction. Candidate and actor panels use inference without benchmark
+policy-gradient term and its diagnostics. Candidate and actor panels use inference without benchmark
 evaluations. Compare wall time, best-so-far by FE and teacher weight ESS.
 For teacher-PPO also inspect advantage spread and joint ratio maxima.
 
@@ -74,9 +91,9 @@ Before the classifier is ready, use `--teacher-warmup-actor fresh-ppo`
 objectives use neither legacy reward/rank PPO nor entropy bonuses.
 The round-boundary checkpoint stores classifier parameters, its persistent
 optimizer and normalization, evaluated history and RNG state. The actor
-mode and objective version must match on restore. Teacher actor v1
-checkpoints use the previous joint regularizer and require the historical
-implementation.
+mode and objective version must match on restore. Sampled teacher-NLL is
+v3. Its checkpoint also records the selected prior. Older teacher-NLL
+checkpoints require their original implementation.
 
 ## QUBO128 benchmark
 
@@ -86,9 +103,8 @@ both actor modes.
 ```powershell
 $common = @(
     '--transfer-teacher', 'classifier', '--latent-dim', '0',
-    '--teacher-uniform-prob', '0', '--teacher-candidates', '64',
     '--teacher-prob-floor', '0.0001',
-    '--teacher-warmup-actor', 'fresh-ppo', '--transfer-samples', '0',
+    '--teacher-warmup-actor', 'fresh-ppo',
     '--classifier-warmup-fe', '200',
     '--problem', 'qubo', '--n', '128', '--epistasis', '5', '--instance', '1',
     '--hidden', '64', '--layers', '2', '--batch-size', '10', '--budget', '10000',
@@ -96,27 +112,26 @@ $common = @(
     '--ppo-entropy-coef', '0', '--ppo-uniform-mix', '0.01', '--grad-clip', '10',
     '--device', 'cuda:0'
 )
-python -u run.py @common --actor-objective teacher-nll --seed 0
-python -u run.py @common --actor-objective teacher-ppo --teacher-actor-samples 256 --surrogate-clipping on --ppo-clip 0.2 --seed 0
+python -u run.py @common --actor-objective teacher-nll --teacher-prior behavior --teacher-candidates 128 --transfer-samples 2 --seed 0
+python -u run.py @common --actor-objective teacher-nll --teacher-prior uniform --teacher-candidates 128 --transfer-samples 2 --seed 0
+python -u run.py @common --actor-objective teacher-ppo --teacher-uniform-prob 0 --teacher-candidates 64 --transfer-samples 0 --teacher-actor-samples 256 --surrogate-clipping on --ppo-clip 0.2 --seed 0
 ```
 
-For a mixture-proposal comparison, change `--teacher-uniform-prob` from
-`0` to `0.1` for both runs.
+For a PPO mixture-proposal comparison, change `--teacher-uniform-prob`
+from `0` to `0.1` in the PPO command.
 
 ## Random generation and training orders
 
 Add `--teacher-order random` to the teacher-NLL command. Each fresh
-solution and proposal draw gets a uniform generation
+solution and behavior-prior pool draw gets a uniform generation
 permutation. Bitstrings and categorical solutions retain their original
 variable coordinates. Every Adam step draws a new independent uniform
-training permutation per distinct teacher endpoint and computes its NLL
+training permutation per sampled endpoint occurrence and computes its NLL
 under that order. The panel weights stay fixed. The before/after NLL
 diagnostics share an additional fixed set of orders.
 
-Importance correction operates on the pair `(order, solution)`. For a
-given order, the proposal remains a mixture of the frozen conditional
-policy and a uniform solution. The common uniform order probability
-cancels in the ratio. KL compares categorical distributions at the fresh
+The NLL averages conditional log-likelihood over training orders. KL
+compares categorical distributions at the fresh
 prefixes under each solution's original generation order. Its expectation
 is the KL on the augmented `(order, solution)` distribution, with the
 same uniform distribution over orders for both policies. The KL of the

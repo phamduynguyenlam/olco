@@ -38,7 +38,7 @@ class BaselineLogger:
         self.config, self.started = dict(config), perf_counter()
         self.bot = config['type_problem']=='BOT'
         if self.bot:
-            from benchmark_functions.bot import BOT_METRICS
+            from benchmarks.bot import BOT_METRICS
             self.bot_fields = ('unique_solutions','population_unique_fraction',*BOT_METRICS)
             self.fields = (*self.fields,*self.bot_fields)
             self.per_run_fields = (*self.per_run_fields,*self.bot_fields)

@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 import torch
 
-from environment import QUBO
+from benchmarks import QUBO
 from environment.runner import train
 from main_olco import Config, parser
 from utils.checkpoints import load_checkpoint

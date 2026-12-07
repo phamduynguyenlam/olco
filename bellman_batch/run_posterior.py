@@ -3,7 +3,7 @@ import argparse
 from dataclasses import dataclass, asdict
 import math
 from .posterior_trainer import train
-from benchmark_functions.catalog import resolve_instance_source
+from benchmarks.catalog import resolve_instance_source
 
 
 @dataclass

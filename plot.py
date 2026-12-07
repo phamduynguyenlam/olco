@@ -74,7 +74,9 @@ def read_runs(inputs):
 def method(config):
     if config.get('actor_objective','hybrid')!='hybrid':
         actor_samples = f"/S={config['teacher_actor_samples']}" if config['actor_objective']=='teacher-ppo' else ''
-        return (f"{config['actor_objective']}/proposal-uniform={config['teacher_uniform_prob']:g}"
+        prior = (f"prior={config['teacher_prior']}" if config.get('objective_id','').startswith('teacher-nll')
+                 and config['objective_id'].endswith('-v3') else f"proposal-uniform={config['teacher_uniform_prob']:g}")
+        return (f"{config['actor_objective']}/{prior}"
                 f"/M={config['teacher_candidates']}{actor_samples}"
                 f"/floor={config['teacher_prob_floor']:g}/draws={config['transfer_samples']}"
                 f"/warmup={config['teacher_warmup_actor']}/kl={config['ppo_kl_coef']:g}"

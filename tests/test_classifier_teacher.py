@@ -8,11 +8,11 @@ import pytest
 import torch
 
 import conditional_transfer.strategy as strategy_module
-from benchmark_functions.nasbench101 import ACTION_SIZES
+from benchmarks.nasbench101 import ACTION_SIZES
 from conditional_transfer.classifier import ClassifierTeacher, improvement_labels, validation_key
 from conditional_transfer.classifier_panel import _proposal, candidate_log_scores, weighted_panel
 from conditional_transfer.strategy import ConditionalOLCO
-from environment.qubo import QUBO
+from benchmarks.qubo import QUBO
 from environment.runner import train
 from main_olco import Config
 from utils.checkpoints import load_checkpoint

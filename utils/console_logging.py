@@ -15,11 +15,13 @@ def config_log_values(config, out):
                   'kl_estimator','kl_reduction',
                   'actor_surrogate_clipping','teacher_warmup_actor','warmup_kl_direction','policy_arch',
                   'latent_dim','hidden','layers','ppo_uniform_mix','ppo_epochs','lr','grad_clip','ppo_kl_coef',
-                  'teacher_candidates','teacher_uniform_prob','teacher_prob_floor',
+                  'teacher_candidates','teacher_prob_floor',
                   'transfer_samples','transfer_delta','classifier_hidden','classifier_steps',
                   'classifier_batch_size','classifier_lr','classifier_warmup_fe','batch_size','budget')
         if config['actor_objective']=='teacher-ppo':
-            fields += ('teacher_actor_samples',)
+            fields += ('teacher_actor_samples','teacher_uniform_prob')
+        else:
+            fields += ('teacher_prior',)
         if config['actor_objective']=='teacher-ppo' or config['teacher_warmup_actor']=='fresh-ppo':
             fields += ('ppo_clip',)
         if config['teacher_warmup_actor']=='fresh-ppo':

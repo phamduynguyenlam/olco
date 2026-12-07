@@ -5,7 +5,7 @@ from pathlib import Path
 import random
 from time import perf_counter
 import torch
-from environment import make_benchmark
+from benchmarks import make_benchmark
 from utils.logging_utils import (CSVLogger, EvaluationCounter, line, resolve_device, rng_state,
                                  save_checkpoint, seed_all, write_json)
 from utils.run_naming import experiment_name, problem_label, run_start_time

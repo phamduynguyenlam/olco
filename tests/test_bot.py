@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from benchmark_functions.bot import BestOfTraps, OptimumCoverage
-from environment.loaders import make_benchmark
+from benchmarks.bot import BestOfTraps, OptimumCoverage
+from benchmarks.loaders import make_benchmark
 from environment.runner import train
 from main_olco import Config
 from scripts.rl_eda_logging import BaselineLogger

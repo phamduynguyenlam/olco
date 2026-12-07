@@ -13,7 +13,7 @@ from urllib.request import urlretrieve
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from benchmark_functions.nasbench101 import DEFAULT_INDEX, INDEX_FORMAT
+from benchmarks.nasbench101 import DEFAULT_INDEX, INDEX_FORMAT
 
 
 URL = 'https://storage.googleapis.com/nasbench/nasbench_only108.tfrecord'
@@ -96,7 +96,7 @@ def main():
     args = parser.parse_args()
     target = args.out.resolve()
     if target.is_file():
-        from benchmark_functions.nasbench101 import NASBench101
+        from benchmarks.nasbench101 import NASBench101
         NASBench101(target)
         print(f'NASBENCH101 index={target}')
         return

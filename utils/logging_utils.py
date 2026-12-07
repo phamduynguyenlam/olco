@@ -5,6 +5,8 @@ import numpy as np
 import csv
 import json
 from pathlib import Path
+import pickle
+from types import SimpleNamespace
 import torch
 from .run_naming import run_directory_name
 from .console_logging import format_line
@@ -75,9 +77,23 @@ def save_checkpoint(path, payload):
             sleep(delays[attempt])
 
 
+class _CheckpointUnpickler(pickle.Unpickler):
+    _benchmark_modules = {
+        'environment.qubo': 'benchmarks.qubo',
+        'environment.nk': 'benchmarks.nk',
+        'environment.bot': 'benchmarks.bot',
+        'benchmark_functions.bot': 'benchmarks.bot',
+        'benchmark_functions.nasbench101': 'benchmarks.nasbench101',
+    }
+
+    def find_class(self, module, name):
+        return super().find_class(self._benchmark_modules.get(module,module),name)
+
+
 def load_checkpoint_data(path, device="cpu"):
     """Read a trusted local checkpoint; trainer validates architecture explicitly."""
-    return torch.load(path, map_location=device, weights_only=False)
+    checkpoint_pickle = SimpleNamespace(__name__='pickle',Unpickler=_CheckpointUnpickler,load=pickle.load)
+    return torch.load(path,map_location=device,weights_only=False,pickle_module=checkpoint_pickle)
 
 
 def seed_all(seed):

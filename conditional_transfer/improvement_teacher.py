@@ -1,13 +1,14 @@
 """Frozen classifier-weighted teacher and independent behavior panels."""
 from dataclasses import dataclass
 import math
+from time import perf_counter
 
 import torch
 from torch.nn import functional as F
 
 from utils.continuous_policy import sample_orders
 from .classifier import solution_keys
-from .classifier_panel import _proposal
+from .classifier_panel import _proposal, _uniform_solutions
 
 
 TEACHER_FIELDS = (
@@ -20,6 +21,10 @@ TEACHER_PPO_FIELDS = (
     'teacher_advantage_mean','teacher_advantage_std','teacher_advantage_min','teacher_advantage_max',
     'teacher_actor_samples','teacher_pg_loss_before','teacher_pg_loss_after',
     'teacher_joint_ratio_mean','teacher_joint_ratio_max','teacher_joint_clip_fraction',
+)
+TEACHER_NLL_FIELDS = (
+    'teacher_prior','teacher_pool_draws','teacher_pool_unique','teacher_endpoints_per_anchor',
+    'teacher_train_endpoints','teacher_pool_seconds','teacher_pool_scoring_seconds','teacher_update_seconds',
 )
 
 
@@ -61,41 +66,73 @@ def _classifier_log_event(classifier, solutions, thresholds):
 
 
 @dataclass(frozen=True)
+class SampledTeacherContext:
+    pool: torch.Tensor
+    weights: torch.Tensor
+    novel: torch.Tensor
+    metrics: dict
+
+    def sample_indices(self, count, rng):
+        return torch.multinomial(self.weights,count,replacement=True,generator=rng)
+
+    @classmethod
+    @torch.no_grad()
+    def prepare(cls, classifier, behavior, latents, thresholds, pool_rng, *, order_rng=None):
+        config = classifier.config
+        count = config.teacher_candidates
+        device = latents.device
+        started = perf_counter()
+        if config.teacher_prior=='uniform':
+            pool = _uniform_solutions(count,classifier.action_sizes,device,pool_rng)
+        else:
+            args = {} if order_rng is None else {
+                'order':sample_orders(count,len(classifier.action_sizes),order_rng,device)}
+            pool = behavior.sample(latents.new_empty(count,0),generator=pool_rng,**args)
+        if pool.is_cuda:
+            torch.cuda.synchronize(device)
+        pool_seconds = perf_counter()-started
+
+        started = perf_counter()
+        batch = len(thresholds)
+        log_event = _classifier_log_event(classifier,pool.repeat(batch,1),
+                                        thresholds.repeat_interleave(count)).reshape(batch,count)
+        log_z = log_event.logsumexp(dim=1)-math.log(count)
+        weights = log_event.softmax(dim=1).cpu()
+        scoring_seconds = perf_counter()-started
+        keys = solution_keys(pool)
+        novel = torch.tensor([key not in classifier.known_fitness for key in keys])
+        metrics = dict(teacher_prior=config.teacher_prior,teacher_pool_draws=count,teacher_pool_unique=len(set(keys)),
+            teacher_pool_seconds=pool_seconds,teacher_pool_scoring_seconds=scoring_seconds,
+            teacher_candidate_novel_fraction=novel.double().mean().item(),
+            teacher_weight_ess=weights.square().sum(1).reciprocal().mean().item(),
+            teacher_log_z_min=log_z.min().item(),teacher_log_z_mean=log_z.mean().item(),
+            teacher_log_z_max=log_z.max().item())
+        return cls(pool,weights,novel,metrics)
+
+
+@dataclass(frozen=True)
 class ImprovementTeacherContext:
     teacher_solutions: torch.Tensor
     teacher_mass: torch.Tensor
     metrics: dict
-    behavior_samples: torch.Tensor | None = None
-    behavior_log_probs: torch.Tensor | None = None
-    advantages: torch.Tensor | None = None
+    behavior_samples: torch.Tensor
+    behavior_log_probs: torch.Tensor
+    advantages: torch.Tensor
 
     @classmethod
     @torch.no_grad()
     def prepare(cls, classifier, behavior, latents, thresholds, component_rng, proposal_rng,
-                endpoint_rng, behavior_rng=None, *, order_rng=None):
+                endpoint_rng, behavior_rng):
         config = classifier.config
         batch = len(latents)
-        candidate_orders = None
-        if order_rng is not None:
-            n = len(classifier.action_sizes)
-            candidate_orders = sample_orders(batch*config.teacher_candidates,n,order_rng,latents.device)
-        proposal_args = {} if candidate_orders is None else {'orders':candidate_orders}
-        candidates,_ = _proposal(behavior,latents,classifier.action_sizes,config,component_rng,proposal_rng,**proposal_args)
+        candidates,_ = _proposal(behavior,latents,classifier.action_sizes,config,component_rng,proposal_rng)
         support,inverse = candidates.unique(dim=0,return_inverse=True)
 
-        def behavior_log_probs(solutions, orders=None):
-            chunk = config.likelihood_chunk_size
-            return torch.cat([joint_log_probs(behavior,solutions[i:i+chunk],
-                              None if orders is None else orders[i:i+chunk])
-                              for i in range(0,len(solutions),chunk)])
+        def behavior_log_probs(solutions):
+            return torch.cat([joint_log_probs(behavior,xs)
+                              for xs in solutions.split(config.likelihood_chunk_size)])
 
-        # The uniform order distribution cancels in the augmented proposal ratio.
-        # Duplicate bitstrings with different generation orders can have different likelihoods.
-        if candidate_orders is None:
-            old_candidate = behavior_log_probs(support)[inverse]
-        else:
-            old_candidate = behavior_log_probs(candidates,candidate_orders)
-        old_candidate = old_candidate.reshape(batch,-1)
+        old_candidate = behavior_log_probs(support)[inverse].reshape(batch,-1)
         log_event = _classifier_log_event(classifier,candidates,
             thresholds.repeat_interleave(config.teacher_candidates)).reshape_as(old_candidate)
         weights,log_z,log_importance = importance_teacher(
@@ -123,11 +160,6 @@ class ImprovementTeacherContext:
             teacher_log_z_max=log_z.max().item(),teacher_weight_ess=weights.square().sum(1).reciprocal().mean().item(),
             teacher_importance_ess=log_importance.softmax(1).square().sum(1).reciprocal().mean().item(),
             teacher_candidate_novel_fraction=novel.mean().item(),teacher_selected_novel_fraction=selected_novel.item())
-        if config.actor_objective!='teacher-ppo':
-            return cls(support,mass,metrics)
-
-        if behavior_rng is None:
-            raise ValueError('Teacher-PPO requires an independent behavior sampling generator')
         sample_count = config.teacher_actor_samples
         samples = behavior.sample(latents.new_empty(sample_count,0),generator=behavior_rng)
         old_samples = behavior_log_probs(samples)

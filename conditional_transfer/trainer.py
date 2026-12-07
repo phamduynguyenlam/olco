@@ -25,23 +25,32 @@ def adam_step(loss, policy, optimizer, grad_clip):
     return norm
 
 
-def train_improvement_teacher(policy, optimizer, context, config, *, X, latents, old, order, order_rng=None):
-    """Accumulate the full-panel gradient in likelihood chunks before each Adam step."""
+def train_improvement_teacher(policy, optimizer, context, config, *, X, latents, old, order,
+                              order_rng=None, endpoint_rng=None, diagnostic_rng=None):
+    """Accumulate actor and fresh-prefix KL gradients before each Adam step."""
     is_ppo = config.actor_objective=='teacher-ppo'
     epsilon = config.ppo_clip if is_ppo and config.resolved_surrogate_clipping=='on' else None
     chunk = config.likelihood_chunk_size
 
-    def training_orders():
-        solutions = context.teacher_solutions
-        return sample_orders(len(solutions),solutions.shape[1],order_rng,solutions.device) if order_rng is not None else None
+    def nll_batches(solutions, orders=None, mass=None):
+        for i in range(0,len(solutions),chunk):
+            rows = slice(i,i+chunk)
+            logs = joint_log_probs(policy,solutions[rows],None if orders is None else orders[rows])
+            yield -logs.sum()/len(solutions) if mass is None else joint_teacher_nll(logs,mass[rows])
 
-    diagnostic_orders = training_orders()
+    def draw_orders(solutions, rng):
+        return sample_orders(len(solutions),solutions.shape[1],rng,solutions.device) if config.teacher_order=='random' else None
 
-    def nll_batches(orders):
-        for i in range(0,len(context.teacher_solutions),chunk):
-            xs = context.teacher_solutions[i:i+chunk]
-            mass = context.teacher_mass[i:i+chunk]
-            yield joint_teacher_nll(joint_log_probs(policy,xs,None if orders is None else orders[i:i+chunk]),mass)
+    if is_ppo:
+        diagnostic_solutions = context.teacher_solutions
+        diagnostic_orders = None
+        diagnostic_mass = context.teacher_mass
+    else:
+        indices = context.sample_indices(min(2,config.transfer_samples),diagnostic_rng)
+        diagnostic_solutions = context.pool[indices.flatten().to(context.pool.device)]
+        diagnostic_orders = draw_orders(diagnostic_solutions,diagnostic_rng)
+        diagnostic_mass = None
+        endpoint_count = novel_count = 0
 
     def pg_batches():
         for xs,reference,advantage in zip(context.behavior_samples.split(chunk),context.behavior_log_probs.split(chunk),
@@ -54,7 +63,7 @@ def train_improvement_teacher(policy, optimizer, context, config, *, X, latents,
 
     @torch.no_grad()
     def evaluate():
-        nll = sum(nll_batches(diagnostic_orders)).item()
+        nll = sum(nll_batches(diagnostic_solutions,diagnostic_orders,diagnostic_mass)).item()
         kl = kl_on_fresh().item()
         if not all(map(math.isfinite,(nll,kl))):
             raise FloatingPointError(f'Nonfinite {config.actor_objective} diagnostics; NLL={nll:g}, fresh KL={kl:g}')
@@ -88,7 +97,11 @@ def train_improvement_teacher(policy, optimizer, context, config, *, X, latents,
                 loss = joint_teacher_pg_terms(d.exp(),advantage,epsilon).sum()/len(context.behavior_samples)
                 backward(loss,epoch,d.detach())
         else:
-            for nll in nll_batches(training_orders()):
+            indices = context.sample_indices(config.transfer_samples,endpoint_rng).flatten()
+            endpoints = context.pool[indices.to(context.pool.device)]
+            endpoint_count += indices.numel()
+            novel_count += context.novel[indices].sum().item()
+            for nll in nll_batches(endpoints,draw_orders(endpoints,order_rng)):
                 backward(nll,epoch)
         if config.ppo_kl_coef:
             backward(config.ppo_kl_coef*kl_on_fresh(),epoch)
@@ -107,6 +120,9 @@ def train_improvement_teacher(policy, optimizer, context, config, *, X, latents,
                                  f'KL={kl:g}, KL coefficient={config.ppo_kl_coef:g}')
     if is_ppo:
         after.update(teacher_pg_loss_before=before['pg'],teacher_pg_loss_after=after.pop('pg'))
+    else:
+        after.update(teacher_endpoints_per_anchor=config.transfer_samples,teacher_train_endpoints=endpoint_count,
+                     teacher_selected_novel_fraction=novel_count/endpoint_count)
     return config.ppo_epochs,dict(after,
         policy_loss=total,kl=kl,kl_penalty=penalty,grad_norm=norm.item(),
         teacher_nll_joint_before=before['nll'],teacher_nll_joint_after=nll,

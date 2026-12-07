@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 import torch
 
-from benchmark_functions.nasbench101 import ACTION_SIZES, EDGE_ROWS, EDGE_COLS, INDEX_FORMAT, NASBench101, architecture_hash
+from benchmarks.nasbench101 import ACTION_SIZES, EDGE_ROWS, EDGE_COLS, INDEX_FORMAT, NASBench101, architecture_hash
 from main_olco import Config
 from utils.elite_replay import EliteReplayBuffer
 from utils.loss import per_bit_surrogate_loss

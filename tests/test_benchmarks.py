@@ -6,9 +6,40 @@ import csv
 import hashlib
 import pytest
 from pathlib import Path
-from environment import QUBO, NK
-from environment.loaders import load_nk, load_qubo, make_benchmark, read_puboi_txt, format_puboi_txt
+from benchmarks import QUBO, NK
+from benchmarks.loaders import load_nk, load_qubo, make_benchmark, read_puboi_txt, format_puboi_txt
 from main_olco import Config
+
+
+@pytest.mark.parametrize(('legacy_module','kind'),[
+    ('environment.qubo','QUBO'),
+    ('environment.nk','NK'),
+    ('environment.bot','BestOfTraps'),
+    ('benchmark_functions.bot','BestOfTraps'),
+    ('benchmark_functions.nasbench101','NASBench101'),
+])
+def test_checkpoint_loads_old_benchmark_module(tmp_path,monkeypatch,legacy_module,kind):
+    import sys
+    from types import ModuleType
+
+    import benchmarks
+    from utils.logging_utils import load_checkpoint_data
+
+    evaluator = getattr(benchmarks,kind)
+    path = tmp_path/'legacy.pt'
+    parent_name,child_name = legacy_module.split('.')
+    with monkeypatch.context() as patch:
+        parent = sys.modules.get(parent_name)
+        if parent is None:
+            parent = ModuleType(parent_name)
+            patch.setitem(sys.modules,parent_name,parent)
+        module = ModuleType(legacy_module)
+        setattr(module,kind,evaluator)
+        patch.setitem(sys.modules,legacy_module,module)
+        patch.setattr(parent,child_name,module,raising=False)
+        patch.setattr(evaluator,'__module__',legacy_module)
+        torch.save({'benchmark':evaluator.__new__(evaluator)},path)
+    assert type(load_checkpoint_data(path)['benchmark']) is evaluator
 
 
 def test_qubo_spin_convention():
@@ -145,7 +176,7 @@ def test_rl_eda_directory_resolution_and_bundled_default():
 
 
 def test_nk_catalog_covers_all_seeds_for_both_alphabets():
-    from benchmark_functions.catalog import NK_INSTANCE_COUNT, NK_SHAPES
+    from benchmarks.catalog import NK_INSTANCE_COUNT, NK_SHAPES
 
     for problem,alphabet in [('nk',2), ('nk3',3)]:
         for n,k in NK_SHAPES:

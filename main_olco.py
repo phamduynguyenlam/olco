@@ -3,7 +3,7 @@ import argparse
 from dataclasses import asdict, dataclass, fields
 import math
 
-from benchmark_functions.catalog import resolve_instance_source
+from benchmarks.catalog import resolve_instance_source
 
 
 # Retain the recorded objective name for historical conditional-transfer artifacts.
@@ -27,6 +27,7 @@ class Config:
     training_objective: str = 'conditional-transfer'
     actor_objective: str = 'hybrid'
     teacher_order: str = 'natural'
+    teacher_prior: str = 'behavior'
     pairwise_source: str = 'fresh'
     latent_dim: int = 0
     fresh_ppo_coef: float = 1.
@@ -53,7 +54,7 @@ class Config:
     classifier_lr: float = .001
     classifier_warmup_fe: int = 200
     teacher_uniform_prob: float = .1
-    teacher_candidates: int = 64
+    teacher_candidates: int | None = None
     teacher_min_mass: float = .001
     teacher_actor_samples: int = 256
     teacher_prob_floor: float = .0001
@@ -91,6 +92,8 @@ class Config:
     threads: int = 1
 
     def __post_init__(self):
+        if self.teacher_candidates is None:
+            self.teacher_candidates = 128 if self.actor_objective=='teacher-nll' else 64
         if self.instance is None:
             self.instance = '1' if self.problem=='qubo' and self.instance_source!='generated' else '0'
 
@@ -101,7 +104,9 @@ class Config:
     @property
     def trainer_objective_id(self):
         if self.teacher_order=='random':
-            return 'teacher-nll-random-order-v2'
+            return 'teacher-nll-random-order-v3'
+        if self.actor_objective=='teacher-nll':
+            return 'teacher-nll-v3'
         if self.uses_teacher_actor:
             return f'{self.actor_objective}-v2'
         if self.training_objective=='pairwise':
@@ -167,6 +172,8 @@ class Config:
         if not 0<self.ppo_uniform_mix<1:
             raise ValueError('Uniform mixture must be in (0,1)')
         pairwise = self.training_objective=='pairwise'
+        if self.teacher_prior=='uniform' and self.actor_objective!='teacher-nll':
+            raise ValueError('--teacher-prior uniform requires --actor-objective teacher-nll')
         if self.teacher_order=='random' and self.actor_objective!='teacher-nll':
             raise ValueError('--teacher-order random requires --actor-objective teacher-nll')
         if self.uses_teacher_actor:
@@ -215,6 +222,8 @@ class Config:
             raise ValueError('transfer-grad-ratio must be finite and in (0,1)')
         if type(self.transfer_samples) is not int or self.transfer_samples<0:
             raise ValueError('transfer-samples must be nonnegative')
+        if self.actor_objective=='teacher-nll' and self.transfer_samples==0:
+            raise ValueError('Teacher-NLL requires --transfer-samples to be a positive integer')
         if not self.replay_pool_size>=self.replay_capacity>=1:
             raise ValueError('Replay requires pool size >= capacity >= 1')
         if self.replay_selection=='diverse' and not self.replay_capacity>=self.replay_topk>=1:
@@ -229,7 +238,7 @@ class Config:
         if self.problem in ('nk','nk3') and not 0<=self.epistasis<self.n:
             raise ValueError('NK epistasis must satisfy 0 <= K < n')
         if self.problem=='bot':
-            from benchmark_functions.bot import validate_shape
+            from benchmarks.bot import validate_shape
             validate_shape(self.n,self.bot_k,self.bot_modes)
         if self.problem=='nasbench101' and (self.n!=26 or str(self.instance)!='0'):
             raise ValueError('NAS-Bench-101 requires --n 26 and instance 0')
@@ -240,10 +249,14 @@ class Config:
                  'surrogate_clipping':self.resolved_surrogate_clipping}
         if self.actor_objective=='teacher-nll':
             saved.pop('teacher_actor_samples')
+            saved.pop('teacher_uniform_prob')
+        else:
+            saved.pop('teacher_prior')
         return saved
 
 
 CHOICES = {
+    'teacher_prior': ('behavior','uniform'),
     'teacher_order': ('natural','random'),
     'training_objective': ('conditional-transfer','pairwise'),
     'actor_objective': ('hybrid','teacher-nll','teacher-ppo'),
@@ -262,6 +275,7 @@ CHOICES = {
 }
 
 HELP = {
+    'teacher_prior': 'Shared candidate pool prior for teacher-NLL',
     'teacher_order': 'Natural order or independent uniform generation and teacher-NLL orders',
     'training_objective': 'Conditional transfer or joint pairwise policy improvement',
     'actor_objective': 'Hybrid transfer, teacher joint NLL, or teacher joint PPO',
@@ -301,7 +315,7 @@ HELP = {
     'classifier_lr': 'Persistent classifier Adam learning rate',
     'classifier_warmup_fe': 'Past evaluated attempts required before fitting the classifier',
     'teacher_uniform_prob': 'Whole-solution uniform proposal probability for the classifier teacher',
-    'teacher_candidates': 'Classifier teacher candidates per anchor',
+    'teacher_candidates': 'Shared pool size for teacher-NLL (128), candidates per anchor otherwise (64)',
     'teacher_min_mass': 'Minimum estimated classifier teacher mass per anchor',
     'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
     'transfer_delta': 'Strict raw-fitness improvement margin',
@@ -310,7 +324,7 @@ HELP = {
     'transfer_margin_anchor_fraction': 'Required fraction of protected anchors with positive base mass',
     'transfer_margin_rise': 'Fraction of an upward margin change applied each round',
     'transfer_margin_warmup_fe': 'Evaluations through which the adaptive margin stays zero',
-    'transfer_samples': 'Teacher draws per eligible anchor (0 uses exact weights)',
+    'transfer_samples': 'Teacher-NLL endpoints per anchor per Adam step (positive); 0 uses exact weights in other modes',
     'transfer_loss': 'Teacher NLL (default) or relative raw MSE',
     'transfer_eta': 'Relative target multiplier',
     'transfer_scale_mode': 'Recent raw-fitness dispersion or fixed scale for relative or pairwise regression',
@@ -342,7 +356,7 @@ def parser():
                                   formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     for field in fields(Config):
         default = field.default
-        value_type = (float if field.name=='transfer_scale' else
+        value_type = (float if field.name=='transfer_scale' else int if field.name=='teacher_candidates' else
                       type(default) if default is not None else str)
         cli.add_argument('--'+field.name.replace('_','-'), type=value_type, default=default,
                          choices=CHOICES.get(field.name), help=HELP.get(field.name))

@@ -60,14 +60,19 @@ def _config_from_checkpoint(payload, saved):
     saved.setdefault('replay_selection','diverse')
     saved.setdefault('latent_dim',16)
     saved.setdefault('ppo_uniform_mix',.02 if saved.get('transfer_loss')=='relative' else .005)
+    objective_id = payload.get('objective_id')
+    if teacher_actor and objective_id in ('teacher-nll-v1','teacher-nll-random-order-v1','teacher-ppo-v1'):
+        raise _historical_revision('Teacher checkpoint uses the previous joint KL regularizer')
+    if teacher_actor and objective_id in ('teacher-nll-v2','teacher-nll-random-order-v2'):
+        raise _historical_revision('Teacher-NLL checkpoint predates per-step endpoint sampling')
     config = Config(**saved).validate()
     if (pairwise or teacher_actor) and replay_variant!=config.replay_variant:
         raise ValueError('Checkpoint replay variant does not match its config')
-    if teacher_actor and payload.get('objective_id')==config.trainer_objective_id.replace('-v2','-v1'):
-        raise _historical_revision('Teacher checkpoint uses the previous joint KL regularizer')
     if teacher_actor and (payload.get('objective_id')!=config.trainer_objective_id
                           or payload.get('actor_objective')!=config.actor_objective):
         raise ValueError('Checkpoint actor objective does not match its config')
+    if config.actor_objective=='teacher-nll' and payload.get('teacher_prior')!=config.teacher_prior:
+        raise ValueError('Checkpoint teacher prior does not match its config')
     if payload.get('transfer_teacher',config.transfer_teacher)!=config.transfer_teacher:
         raise ValueError('Checkpoint teacher mode does not match its config')
     if payload.get('objective_id') not in (None,config.trainer_objective_id) and not historical:

@@ -105,7 +105,7 @@ if __name__ == '__main__':
     bot_instances = load_bot_instances(parser, args) if args.type_problem == 'BOT' else None
     nasbench = None
     if args.type_problem == 'nasbench101':
-        from benchmark_functions.nasbench101 import DEFAULT_INDEX, NASBench101
+        from benchmarks.nasbench101 import DEFAULT_INDEX, NASBench101
         from environment.nasbench import run_indexed_nasbench
         if args.dim!=26 or args.knownIG or args.nb_instances_test!=1:
             parser.error('nasbench101 requires dimension 26, one dataset instance and no knownIG')

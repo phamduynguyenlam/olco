@@ -105,7 +105,7 @@ if __name__ == '__main__':
 
 def test_nk_generated_format_reproducibility_and_no_overwrite(tmp_path):
     from scripts.generate_rl_eda_nk import generate
-    from environment.loaders import load_nk
+    from benchmarks.loaders import load_nk
     paths = generate(8, 2, 2, 123, tmp_path)
     before = [p.read_bytes() for p in paths]
     assert [p.read_bytes() for p in generate(8, 2, 2, 123, tmp_path)] == before

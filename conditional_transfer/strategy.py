@@ -10,7 +10,7 @@ from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
 from .classifier import CLASSIFIER_FIELDS, ClassifierTeacher
 from .classifier_panel import PANEL_FIELDS, prepare_classifier_panel
-from .improvement_teacher import ImprovementTeacherContext
+from .improvement_teacher import ImprovementTeacherContext, SampledTeacherContext
 from .margin import MARGIN_FIELDS, RetainedMassMargin
 from .scale import RecentFitnessScale
 from .trainer import train_improvement_teacher, train_pairwise, train_same_generation
@@ -63,6 +63,8 @@ class ConditionalOLCO:
         if (saved.trainer_objective_id,saved.pairwise_source)!=(
                 self.config.trainer_objective_id,self.config.pairwise_source):
             raise ValueError('Checkpoint objective or pairwise source does not match strategy')
+        if self.config.actor_objective=='teacher-nll' and saved.teacher_prior!=self.config.teacher_prior:
+            raise ValueError('Checkpoint teacher prior does not match strategy')
         if (saved.transfer_teacher,saved.transfer_margin_schedule)!=(self.config.transfer_teacher,self.config.transfer_margin_schedule):
             raise ValueError('Checkpoint teacher mode or margin schedule does not match strategy')
         self.policy.load_state_dict(payload['policy'])
@@ -152,12 +154,20 @@ class ConditionalOLCO:
         started = perf_counter()
         is_ppo = config.actor_objective=='teacher-ppo'
         if metrics['transfer_classifier_ready']:
-            panel_args = {} if order is None else {'order_rng':self.rng(39)}
-            context = ImprovementTeacherContext.prepare(self.classifier,self._behavior,latent,thresholds,
-                self.rng(31),self.rng(32,X.device),self.rng(33),self.rng(37,X.device) if is_ppo else None,**panel_args)
-            training_args = {} if order is None else {'order_rng':self.rng(40)}
+            if is_ppo:
+                context = ImprovementTeacherContext.prepare(self.classifier,self._behavior,latent,thresholds,
+                    self.rng(31),self.rng(32,X.device),self.rng(33),self.rng(37,X.device))
+                training_args = {}
+            else:
+                context = SampledTeacherContext.prepare(self.classifier,self._behavior,latent,thresholds,
+                    self.rng(32,X.device),order_rng=self.rng(39) if order is not None else None)
+                training_args = dict(endpoint_rng=self.rng(33),diagnostic_rng=self.rng(41),
+                                     order_rng=self.rng(40) if order is not None else None)
+            actor_started = perf_counter()
             count,actor = train_improvement_teacher(self.policy,self.optimizer,context,config,
                 X=X,latents=latent,old=old,order=order,**training_args)
+            if not is_ppo:
+                metrics['teacher_update_seconds'] = perf_counter()-actor_started
             metrics.update(context.metrics,teacher_status='active')
         else:
             status = metrics['transfer_classifier_status']
