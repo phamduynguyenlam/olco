@@ -28,7 +28,7 @@ class Config:
     training_objective: str = 'conditional-transfer'
     actor_objective: str = 'hybrid'
     teacher_order: str = 'natural'
-    teacher_prior: str = 'behavior'
+    teacher_prior: str | None = None
     teacher_evaluation: str = 'synthetic'
     pairwise_source: str = 'fresh'
     value_expert_lr: float = .1
@@ -73,6 +73,9 @@ class Config:
     teacher_score_transform: str = 'auto'
     acquisition_sampler: str = 'panel'
     acquisition_max_blocks: int = 8
+    variational_proposal_uniform_prob: float = .1
+    variational_refreshes: int = 4
+    variational_steps_per_refresh: int = 5
     teacher_warmup_actor: str = 'fresh-ppo'
     transfer_grad_ratio: float = .25
     transfer_delta: float = 0.
@@ -97,7 +100,7 @@ class Config:
     likelihood_chunk_size: int = 128
     budget: int = 10000
     batch_size: int = 10
-    lr: float = .001
+    lr: float | None = None
     reward: str = 'auto'
     grad_clip: float = 10.
     seed: int = 0
@@ -108,10 +111,15 @@ class Config:
     threads: int = 1
 
     def __post_init__(self):
+        if self.teacher_prior is None:
+            self.teacher_prior = 'uniform' if self.uses_variational_nll else 'behavior'
+        if self.lr is None:
+            self.lr = .0001 if self.uses_variational_nll else .001
         if self.teacher_score_transform=='auto':
-            self.teacher_score_transform = 'exponential' if self.uses_acquisition_ppo else 'power'
+            self.teacher_score_transform = 'exponential' if (self.uses_acquisition_ppo or self.uses_variational_nll) else 'power'
         if self.teacher_score_power is None:
-            self.teacher_score_power = 100. if self.teacher_score_transform=='exponential' else 1.
+            self.teacher_score_power = (10. if self.uses_variational_nll else
+                                        100. if self.teacher_score_transform=='exponential' else 1.)
         if self.classifier_margin_schedule=='auto':
             self.classifier_margin_schedule = 'fixed' if self.transfer_delta else 'warmup-range'
         if self.transfer_teacher_normalization is None:
@@ -131,6 +139,8 @@ class Config:
 
     @property
     def trainer_objective_id(self):
+        if self.uses_variational_nll:
+            return 'variational-nll-v1'
         if self.uses_acquisition_ppo:
             return 'acquisition-ppo-v1'
         if self.uses_empirical_teacher_ppo:
@@ -184,6 +194,10 @@ class Config:
         return self.actor_objective=='acquisition-ppo'
 
     @property
+    def uses_variational_nll(self):
+        return self.actor_objective=='variational-nll'
+
+    @property
     def uses_empirical_teacher_ppo(self):
         return self.actor_objective=='teacher-ppo' and self.transfer_teacher=='empirical'
 
@@ -194,7 +208,7 @@ class Config:
 
     @property
     def uses_sampled_teacher(self):
-        return self.uses_hybrid_classifier or self.actor_objective=='teacher-nll'
+        return self.uses_hybrid_classifier or self.actor_objective in ('teacher-nll','variational-nll')
 
     @property
     def resolved_surrogate_clipping(self):
@@ -266,8 +280,15 @@ class Config:
             raise ValueError('teacher-prob-floor must lie in (0,1]')
         if not math.isfinite(self.teacher_score_power) or self.teacher_score_power<=0:
             raise ValueError('teacher-score-power must be finite and positive')
-        if self.teacher_score_transform=='exponential' and not self.uses_acquisition_ppo:
-            raise ValueError('Exponential teacher scores require acquisition PPO')
+        if self.teacher_score_transform=='exponential' and not (self.uses_acquisition_ppo or self.uses_variational_nll):
+            raise ValueError('Exponential teacher scores require acquisition PPO or variational NLL')
+        if self.uses_variational_nll:
+            if (self.transfer_teacher,self.teacher_prior,self.teacher_score_transform,self.classifier_signal,
+                self.teacher_warmup_actor)!=('classifier','uniform','exponential','fitness','fresh-ppo'):
+                raise ValueError('Variational NLL requires a pairwise classifier, uniform target, exponential scores and fresh-PPO warmup')
+            if not 0<self.variational_proposal_uniform_prob<=1 or min(
+                    self.variational_refreshes,self.variational_steps_per_refresh)<1:
+                raise ValueError('Variational NLL requires positive refresh counts and uniform proposal probability in (0,1]')
         if self.acquisition_max_blocks<1:
             raise ValueError('acquisition-max-blocks must be positive')
         if self.acquisition_sampler=='rejection' and (
@@ -362,8 +383,11 @@ class Config:
                 saved.pop(key)
         elif not self.uses_sampled_teacher or self.teacher_score_power==1:
             saved.pop('teacher_score_power')
-        if not self.uses_acquisition_ppo:
+        if not (self.uses_acquisition_ppo or self.uses_variational_nll):
             saved.pop('teacher_score_transform')
+        if not self.uses_variational_nll:
+            for key in ('variational_proposal_uniform_prob','variational_refreshes','variational_steps_per_refresh'):
+                saved.pop(key)
         if self.acquisition_sampler=='panel':
             saved.pop('acquisition_sampler')
             saved.pop('acquisition_max_blocks')
@@ -387,7 +411,7 @@ CHOICES = {
     'teacher_prior': ('behavior','uniform'),
     'teacher_order': ('natural','random'),
     'training_objective': ('conditional-transfer','pairwise',EXPERT_OBJECTIVE),
-    'actor_objective': ('hybrid','teacher-nll','teacher-ppo','acquisition-ppo'),
+    'actor_objective': ('hybrid','teacher-nll','teacher-ppo','acquisition-ppo','variational-nll'),
     'teacher_warmup_actor': ('fresh-ppo','skip'),
     'pairwise_source': ('fresh','fresh-replay'),
     'problem': ('qubo','nk','nk3','bot','nasbench101'),
@@ -496,7 +520,7 @@ def parser():
         if field.name=='history_context':
             cli.add_argument('--history-context',action='store_true',help='Condition the policy on past evaluated populations')
             continue
-        value_type = (float if field.name in ('transfer_scale','ppo_kl_coef','teacher_score_power') else
+        value_type = (float if field.name in ('transfer_scale','ppo_kl_coef','teacher_score_power','lr') else
                       int if field.name in ('teacher_candidates','transfer_samples') else
                       type(default) if default is not None else str)
         cli.add_argument('--'+field.name.replace('_','-'), type=value_type, default=default,

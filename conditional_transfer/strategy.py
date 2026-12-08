@@ -15,7 +15,7 @@ from .improvement_teacher import (AcquisitionPanel, TEACHER_NLL_FIELDS, TEACHER_
                                   ImprovementTeacherContext, SampledTeacherContext, VerifiedTeacherEndpoints)
 from .margin import MARGIN_FIELDS, RetainedMassMargin
 from .scale import RecentFitnessScale
-from .trainer import train_acquisition_ppo, train_improvement_teacher, train_pairwise, train_same_generation
+from .trainer import train_acquisition_ppo, train_improvement_teacher, train_pairwise, train_same_generation, train_variational_nll
 from conditional_transfer.teacher import TRANSFER_FIELDS, ConditionalTransferContext
 
 
@@ -41,7 +41,8 @@ class ConditionalOLCO:
                                                selection=config.replay_selection,action_sizes=self.policy.action_sizes)
                               if config.uses_replay_buffer else None)
         action_sizes = self.policy.action_sizes or (alphabet_size,)*config.n
-        classifier_type = PairwiseClassifierTeacher if config.uses_acquisition_ppo else ClassifierTeacher
+        classifier_type = (PairwiseClassifierTeacher if config.uses_acquisition_ppo or config.uses_variational_nll
+                           else ClassifierTeacher)
         self.classifier = (classifier_type(config,action_sizes,device)
                            if conditional and config.transfer_teacher=='classifier' and config.replay_coef>0 else None)
         self.margin_schedule = (RetainedMassMargin(config)
@@ -50,6 +51,7 @@ class ConditionalOLCO:
         self.population = self.generator_updates = 0
         self._rollout = self._behavior = None
         self._acquisition = None
+        self._variational = None
         self.audit_evaluate = None
 
     @staticmethod
@@ -116,6 +118,11 @@ class ConditionalOLCO:
                       'transfer_delta','acquisition_sampler','acquisition_max_blocks')
             if any(getattr(saved,key)!=getattr(self.config,key) for key in fields):
                 raise ValueError('Checkpoint acquisition settings do not match strategy')
+        if self.config.uses_variational_nll:
+            fields = ('teacher_score_power','teacher_candidates','transfer_delta','transfer_samples','budget',
+                      'variational_proposal_uniform_prob','variational_refreshes','variational_steps_per_refresh')
+            if any(getattr(saved,key)!=getattr(self.config,key) for key in fields):
+                raise ValueError('Checkpoint variational settings do not match strategy')
         if (saved.transfer_teacher,saved.transfer_margin_schedule)!=(self.config.transfer_teacher,self.config.transfer_margin_schedule):
             raise ValueError('Checkpoint teacher mode or margin schedule does not match strategy')
         self.policy.load_state_dict(payload['policy'])
@@ -131,6 +138,7 @@ class ConditionalOLCO:
         self.population,self.generator_updates = payload['population'],payload['generator_updates']
         self._rollout = self._behavior = None
         self._acquisition = None
+        self._variational = None
         restore_rng_state(payload)
 
     def sample_solutions(self, batch_size=None):
@@ -141,6 +149,25 @@ class ConditionalOLCO:
         if self.config.uses_acquisition_ppo:
             sampling_started = perf_counter()
         self._behavior = deepcopy(self.policy).eval().requires_grad_(False)
+        if self.config.uses_variational_nll:
+            metrics = self.classifier.fit(None,self.rng(30),self.rng(34))
+            metrics.update(actor_objective=self.config.actor_objective,
+                           variational_status=metrics['transfer_classifier_status'])
+            self._variational = (None,metrics)
+            if metrics['transfer_classifier_ready']:
+                baseline = self._behavior.sample(latent,generator=self.rng(50,latent.device))
+                self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
+                updates,inner = train_variational_nll(self.policy,self.optimizer,self.classifier,baseline,
+                    self.rng(51),self.rng(52,latent.device),self.rng(53,latent.device))
+                started = perf_counter()
+                X = self.policy.sample(latent,generator=self.rng(54,latent.device))
+                if X.is_cuda:
+                    torch.cuda.synchronize(X.device)
+                metrics.update(inner,variational_status='active',
+                               variational_final_sampling_seconds=perf_counter()-started)
+                self._variational = (updates,metrics)
+                self._rollout = X,latent,None,None
+                return X
         if self.config.history_context:
             self.policy.history.snapshot()
             self._behavior.history.snapshot()
@@ -200,6 +227,13 @@ class ConditionalOLCO:
             self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
             count,metrics = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,self.config,None)
             metrics.update(expert_stats)
+        elif self.config.uses_variational_nll:
+            count,metrics = self._variational
+            if count is None:
+                self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
+                count,warmup = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,self.config,None)
+                metrics.update(warmup)
+            self.classifier.observe(X,rewards)
         elif self.config.uses_acquisition_ppo:
             self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
             started = perf_counter()
@@ -236,6 +270,7 @@ class ConditionalOLCO:
         self.population += 1
         self._rollout = self._behavior = None
         self._acquisition = None
+        self._variational = None
         return {**metrics,'generator_updates':self.generator_updates,
                 'population_unique_fraction':len(evaluated_X.unique(dim=0))/len(evaluated_X)}
 

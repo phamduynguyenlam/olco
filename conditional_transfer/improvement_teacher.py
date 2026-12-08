@@ -184,6 +184,67 @@ def joint_log_probs(policy, solutions, orders=None):
     return policy.log_prob(solutions,next(policy.parameters()).new_empty(len(solutions),0),**order_args)
 
 
+VARIATIONAL_FIELDS = (
+    'variational_status','variational_refreshes','variational_adam_steps','variational_candidate_draws',
+    'variational_importance_ess','variational_importance_ess_by_anchor',
+    'variational_max_weight','variational_pool_score_mean',
+    'variational_selected_score_mean','variational_proposal_seconds','variational_scoring_seconds',
+    'variational_actor_seconds','variational_baseline_samples','variational_final_sampling_seconds',
+)
+
+
+def uniform_mixture_log_prob(snapshot_logs, log_uniform, epsilon):
+    uniform = snapshot_logs.new_full(snapshot_logs.shape,log_uniform)
+    if epsilon==1:
+        return uniform
+    return torch.logaddexp(snapshot_logs+math.log1p(-epsilon),uniform+math.log(epsilon))
+
+
+@torch.no_grad()
+def variational_weights(scores, proposal_logs, log_uniform, beta):
+    return (log_uniform-proposal_logs.detach()+beta*scores.detach()).softmax(dim=-1)
+
+
+@dataclass(frozen=True)
+class VariationalPanel:
+    candidates: torch.Tensor
+    weights: torch.Tensor
+    scores: torch.Tensor
+    proposal_seconds: float
+    scoring_seconds: float
+
+    @classmethod
+    @torch.no_grad()
+    def prepare(cls, classifier, snapshot, baseline, margin, component_rng, proposal_rng):
+        config = classifier.config
+        count = config.teacher_candidates
+        epsilon = config.variational_proposal_uniform_prob
+        device = baseline.device
+        started = perf_counter()
+        uniform = torch.rand(count,generator=component_rng)<epsilon
+        num_uniform = int(uniform.sum())
+        uniform = uniform.to(device)
+        candidates = torch.empty((count,baseline.shape[1]),dtype=torch.long,device=device)
+        if num_uniform:
+            candidates[uniform] = _uniform_solutions(num_uniform,classifier.action_sizes,device,proposal_rng)
+        if num_uniform<count:
+            latent = next(snapshot.parameters()).new_empty(count-num_uniform,0)
+            candidates[~uniform] = snapshot.sample(latent,generator=proposal_rng)
+        if candidates.is_cuda:
+            torch.cuda.synchronize(device)
+        proposal_seconds = perf_counter()-started
+        started = perf_counter()
+        log_uniform = -sum(math.log(size) for size in classifier.action_sizes)
+        snapshot_logs = torch.cat([joint_log_probs(snapshot,chunk)
+                                   for chunk in candidates.split(config.likelihood_chunk_size)])
+        proposal_logs = uniform_mixture_log_prob(snapshot_logs,log_uniform,epsilon)
+        scores = classifier.model.panel_logits(candidates,baseline,margin/classifier.s0).double().sigmoid()
+        weights = variational_weights(scores,proposal_logs,log_uniform,config.teacher_score_power)
+        if not weights.isfinite().all():
+            raise FloatingPointError('Nonfinite variational teacher weights')
+        return cls(candidates,weights,scores,proposal_seconds,perf_counter()-started)
+
+
 def sampled_endpoint_nll_batches(policy, endpoints, chunk_size, *, orders=None, dimension=1):
     """Each chunk contributes to the same mean over endpoint draws."""
     denominator = len(endpoints)*dimension

@@ -59,7 +59,7 @@ def run_directory_name(config, started_at=None):
         fields = ('transfer_samples','transfer_delta','ppo_kl_coef','ppo_uniform_mix',
                   'ppo_epochs','hidden','layers','lr','grad_clip','batch_size')
         settings = tuple((key,value) for key,value in config.to_dict().items()
-                         if key in fields or key.startswith(('classifier_','teacher_')) and
+                         if key in fields or key.startswith(('classifier_','teacher_','variational_')) and
                          key!='teacher_order')
         settings += (config.trainer_objective_id,)
         if getattr(config,'acquisition_sampler','panel')=='rejection':

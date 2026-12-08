@@ -7,7 +7,8 @@ from benchmarks import make_benchmark
 from benchmarks.bot import BOT_METRICS, OptimumCoverage
 from conditional_transfer.classifier import CLASSIFIER_FIELDS
 from utils.expert_policy import EXPERT_FIELDS
-from conditional_transfer.improvement_teacher import ACQUISITION_FIELDS, TEACHER_FIELDS, TEACHER_NLL_FIELDS, TEACHER_PPO_FIELDS
+from conditional_transfer.improvement_teacher import (ACQUISITION_FIELDS, VARIATIONAL_FIELDS, TEACHER_FIELDS,
+                                                      TEACHER_NLL_FIELDS, TEACHER_PPO_FIELDS)
 from conditional_transfer.strategy import AUDIT_METRICS, CLASSIFIER_METRICS, VERIFIED_TEACHER_METRICS, ConditionalOLCO, REPLAY_METRICS
 from conditional_transfer.margin import MARGIN_FIELDS
 from conditional_transfer.trainer import PAIRWISE_METRICS
@@ -43,7 +44,7 @@ def train_continuous(config):
                        'raw_optimum':benchmark.dimension,'instance_sha256':benchmark.instance_metadata['sha256']}
                       if coverage is not None else {})
     strategy = ConditionalOLCO(config,benchmark.alphabet_size,device)
-    if strategy.classifier is not None:
+    if strategy.classifier is not None and not config.uses_variational_nll:
         audit_benchmark = copy(benchmark)
         if getattr(audit_benchmark,'_repeat_rng',None) is not None:
             audit_benchmark._repeat_rng = Random(config.seed+1000000007*47)
@@ -67,6 +68,8 @@ def train_continuous(config):
         objective_fields = (*PAIRWISE_METRICS,'replay_enabled','replay_pool_size','replay_buffer_size')
     elif config.training_objective==EXPERT_OBJECTIVE:
         objective_fields = (*EXPERT_FIELDS,*PPO_METRICS)
+    elif config.uses_variational_nll:
+        objective_fields = ('actor_objective',*CLASSIFIER_FIELDS,*VARIATIONAL_FIELDS,*PPO_METRICS)
     elif config.uses_acquisition_ppo:
         objective_fields = ('actor_objective',*CLASSIFIER_FIELDS,*ACQUISITION_FIELDS,*PPO_METRICS)
     elif config.uses_teacher_actor:
@@ -137,7 +140,7 @@ def train_continuous(config):
                 X = torch.cat([xs for xs,_ in evaluated])
                 rewards = torch.cat([fs for _,fs in evaluated])
             else:
-                # For acquisition PPO the strategy returns only selected endpoints once ready.
+                # Acquisition and variational actors return only the population destined for evaluation.
                 X = strategy.sample_solutions(min(config.batch_size,counter.remaining))
                 rewards = evaluate(X)
                 update = strategy.updateDistribution(X,rewards)

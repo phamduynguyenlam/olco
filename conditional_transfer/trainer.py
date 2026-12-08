@@ -1,5 +1,7 @@
 """Generator updates at the original generation context."""
 import math
+from copy import deepcopy
+from time import perf_counter
 
 import torch
 
@@ -8,7 +10,7 @@ from utils.loss import (acquisition_ppo_actor, fresh_prefix_kl, joint_teacher_nl
                         per_bit_surrogate_loss, relative_transfer_loss)
 from utils.optim import clip_joint_grad_norm
 from utils.rewards import rank_advantages
-from .improvement_teacher import (SampledTeacherContext, VerifiedTeacherEndpoints, joint_log_probs,
+from .improvement_teacher import (SampledTeacherContext, VariationalPanel, VerifiedTeacherEndpoints, joint_log_probs,
                                   sampled_endpoint_nll_batches)
 from .teacher import calibrate_transfer
 
@@ -53,6 +55,52 @@ def train_acquisition_ppo(policy, optimizer, panel, rewards, config):
         ratio_mean=ratio.mean().item(),ratio_max=ratio.max().item(),
         acquisition_rank_reward_mean=rewards.mean().item(),
         acquisition_rank_reward_std=rewards.std(unbiased=False).item())
+
+def train_variational_nll(policy, optimizer, classifier, baseline, component_rng, proposal_rng, endpoint_rng):
+    config = classifier.config
+    margin = classifier.margin
+    ess, pool_scores = [],[]
+    max_weight = proposal_seconds = scoring_seconds = actor_seconds = 0.
+    chosen_score = baseline.new_zeros((),dtype=torch.double)
+    steps = 0
+    for _ in range(config.variational_refreshes):
+        snapshot = deepcopy(policy).eval().requires_grad_(False)
+        panel = VariationalPanel.prepare(classifier,snapshot,baseline,margin,component_rng,proposal_rng)
+        proposal_seconds += panel.proposal_seconds
+        scoring_seconds += panel.scoring_seconds
+        ess.append(panel.weights.square().sum(1).reciprocal())
+        pool_scores.append(panel.scores.mean())
+        max_weight = max(max_weight,panel.weights.max().item())
+        started = perf_counter()
+        for _ in range(config.variational_steps_per_refresh):
+            indices = torch.multinomial(panel.weights,config.transfer_samples,replacement=True,generator=endpoint_rng)
+            chosen_score += panel.scores.gather(1,indices).mean()
+            endpoints = panel.candidates[indices.flatten()]
+            optimizer.zero_grad(set_to_none=True)
+            loss = 0.
+            for contribution in sampled_endpoint_nll_batches(policy,endpoints,config.likelihood_chunk_size):
+                if not torch.isfinite(contribution):
+                    raise FloatingPointError('Nonfinite variational NLL')
+                contribution.backward()
+                loss += contribution.detach().item()
+            norm = clip_joint_grad_norm(policy.parameters(),config.grad_clip)
+            optimizer.step()
+            steps += 1
+        if baseline.is_cuda:
+            torch.cuda.synchronize(baseline.device)
+        actor_seconds += perf_counter()-started
+    anchor_ess = torch.stack(ess).mean(0)
+    return steps,dict(policy_loss=loss,grad_norm=norm.item(),
+        variational_refreshes=config.variational_refreshes,variational_adam_steps=steps,
+        variational_candidate_draws=config.variational_refreshes*config.teacher_candidates,
+        variational_importance_ess=anchor_ess.mean().item(),
+        variational_importance_ess_by_anchor=','.join(f'{value:.6g}' for value in anchor_ess.tolist()),
+        variational_max_weight=max_weight,
+        variational_pool_score_mean=torch.stack(pool_scores).mean().item(),
+        variational_selected_score_mean=(chosen_score/steps).item(),
+        variational_proposal_seconds=proposal_seconds,variational_scoring_seconds=scoring_seconds,
+        variational_actor_seconds=actor_seconds,variational_baseline_samples=len(baseline))
+
 
 def train_improvement_teacher(policy, optimizer, context, config, *, X, latents, old, order,
                               order_rng=None, endpoint_rng=None, diagnostic_rng=None):

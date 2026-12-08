@@ -86,6 +86,11 @@ def method(config):
         rank = (f"/classifier-rank={config['classifier_rank_window']}"
                 f"/rho={config['classifier_rank_rho']:g}/kappa={config['classifier_rank_kappa']:g}")
     if config.get('actor_objective','hybrid')!='hybrid':
+        if config.get('actor_objective')=='variational-nll':
+            return (f"variational-nll/M={config['teacher_candidates']}/beta={config['teacher_score_power']:g}"
+                    f"/eps={config['variational_proposal_uniform_prob']:g}"
+                    f"/updates={config['variational_refreshes']}x{config['variational_steps_per_refresh']}"
+                    f"/draws={config['transfer_samples']}/lr={config['lr']:g}{margin_label}")
         if config.get('actor_objective')=='acquisition-ppo':
             return (f"acquisition-ppo/M={config['teacher_candidates']}"
                     f"/sampler={config.get('acquisition_sampler','panel')}"

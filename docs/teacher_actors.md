@@ -5,6 +5,28 @@ Use `--actor-objective teacher-nll` or `teacher-ppo` with
 keeps the existing conditional-transfer path. The pairwise objective is
 available separately.
 
+## Variational NLL
+
+`--actor-objective variational-nll --transfer-teacher classifier` uses fresh
+PPO during warmup. In each later round it fits the pairwise classifier on past
+evaluations and freezes the classifier, the margin and one batch of behavior
+anchors. Each refresh draws a shared candidate panel from a whole-solution
+mixture of a frozen snapshot of the current generator and the encoding
+uniform. Candidate draws retain multiplicity.
+
+For each anchor, the sampling logits are
+`log_uniform - log_proposal + beta * classifier_probability`.
+Each Adam step samples endpoints from every row with replacement and trains the
+joint NLL. The uniform prior remains the target across refreshes.
+Self-normalization over a finite proposal panel introduces finite-sample bias.
+Once the inner loop ends, only a fresh batch from the updated generator is
+evaluated. The evaluated fitness becomes history for later rounds.
+
+Defaults for this actor are beta 10, 128 candidates, two endpoints per anchor,
+proposal uniform probability 0.1, four refreshes, five Adam steps per refresh,
+and learning rate 0.0001. The configuration and the seed/population-derived
+random streams are reproducible from population-boundary checkpoints.
+
 ## Acquisition PPO
 
 All classifier teachers default to `--classifier-margin-schedule warmup-range`.

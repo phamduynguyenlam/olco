@@ -47,6 +47,7 @@ def policy_metadata(policy, config):
         }
     if config.uses_teacher_actor:
         acquisition = config.uses_acquisition_ppo
+        variational = config.uses_variational_nll
         is_ppo = config.actor_objective=='teacher-ppo' or acquisition
         empirical = config.uses_empirical_teacher_ppo
         return {
@@ -55,16 +56,17 @@ def policy_metadata(policy, config):
             'optimizer':'adam','parameter_counts':counts,'parameter_count':counts['total'],
             'alphabet_size':policy.alphabet_size,
             **({'action_sizes':list(policy.action_sizes)} if policy.action_sizes is not None else {}),
-            'effective_reward':('pre-round empirical midrank' if acquisition else
+            'effective_reward':('none-after-warmup' if variational else 'pre-round empirical midrank' if acquisition else
                                 'strict-fitness-improvement' if empirical else 'smoothed-classifier-event'),
             'effective_baseline':'unit' if is_ppo and not acquisition else 'none',
-            'surrogate':('joint acquisition PPO' if acquisition else
+            'surrogate':('joint sampled-endpoint NLL' if variational else 'joint acquisition PPO' if acquisition else
                          'joint teacher PPO' if is_ppo else 'joint teacher NLL'),
             'actor_surrogate_clipping':config.resolved_surrogate_clipping if is_ppo else 'off',
-            'ratio_scope':'joint' if is_ppo else 'none','kl_direction':'behavior||live','teacher_order':config.teacher_order,
-            'kl_scope':'order-and-solution' if config.teacher_order=='random' else 'solution',
-            'kl_estimator':('exact-action-sum-on-acquisition-baseline-prefixes' if acquisition else
-                            'exact-action-sum-on-fresh-prefixes'),'kl_reduction':'sum-variables-mean-batch',
+            'ratio_scope':'joint' if is_ppo else 'none','kl_direction':'none' if variational else 'behavior||live',
+            'teacher_order':config.teacher_order,
+            'kl_scope':'none' if variational else 'order-and-solution' if config.teacher_order=='random' else 'solution',
+            'kl_estimator':('none' if variational else 'exact-action-sum-on-acquisition-baseline-prefixes' if acquisition else
+                            'exact-action-sum-on-fresh-prefixes'),'kl_reduction':'none' if variational else 'sum-variables-mean-batch',
             'warmup_kl_direction':'old||live' if config.teacher_warmup_actor=='fresh-ppo' else 'none',
             'probability_convention':'softmax plus uniform mixture',
             'order':'uniform-per-solution' if config.teacher_order=='random' else 'fixed-natural',
@@ -77,6 +79,8 @@ def policy_metadata(policy, config):
             **({'actor_estimator':('independent-pilot-rejection-correction' if config.acquisition_sampler=='rejection'
                                    else 'inverse-panel-index-probability'),
                 'classifier_type':'pairwise'} if acquisition else {}),
+            **({'actor_estimator':'self-normalized-importance-sampled-endpoint-nll',
+                'classifier_type':'pairwise'} if variational else {}),
             **({'actor_estimator':'exact-support-plus-behavior-complement',
                 'transfer_teacher_normalization':config.transfer_teacher_normalization} if empirical else {}),
         }

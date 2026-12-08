@@ -146,7 +146,8 @@ def load_checkpoint(path, device='cpu'):
         if config.replay_coef>0:
             from conditional_transfer.classifier import ClassifierTeacher, PairwiseClassifierTeacher
             action_sizes = policy.action_sizes or (policy.alphabet_size,)*config.n
-            classifier_type = PairwiseClassifierTeacher if config.uses_acquisition_ppo else ClassifierTeacher
+            classifier_type = (PairwiseClassifierTeacher if config.uses_acquisition_ppo or config.uses_variational_nll
+                               else ClassifierTeacher)
             classifier = classifier_type(config,action_sizes,device)
             classifier.load_state_dict(payload['classifier_teacher'])
             if 'counter' in payload and classifier.past_fe!=payload['counter'].evaluations:

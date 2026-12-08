@@ -31,7 +31,11 @@ def config_log_values(config, out):
                   'actor_surrogate_clipping','teacher_warmup_actor','warmup_kl_direction','policy_arch',
                   'latent_dim','hidden','layers','ppo_uniform_mix','ppo_epochs','lr','grad_clip','ppo_kl_coef',
                   'transfer_teacher','transfer_delta','batch_size','budget')
-        if config['actor_objective']=='acquisition-ppo':
+        if config['actor_objective']=='variational-nll':
+            fields += ('actor_estimator','classifier_type','teacher_prior','teacher_candidates','teacher_score_power',
+                       'transfer_samples','variational_proposal_uniform_prob','variational_refreshes',
+                       'variational_steps_per_refresh','classifier_steps','classifier_warmup_fe')
+        elif config['actor_objective']=='acquisition-ppo':
             fields += ('actor_estimator','classifier_type','teacher_prior','teacher_candidates','teacher_score_power','teacher_score_transform',
                        'teacher_prob_floor','classifier_hidden','classifier_steps','classifier_batch_size',
                        'classifier_lr','classifier_warmup_fe')
@@ -120,7 +124,7 @@ def train_log_values(row):
     values.update({key:value for key,value in row.items() if key.startswith(('ppo_','advantage_'))})
     values.update({key:row[key] for key in ('fresh_policy_loss',) if key in row})
     values.update({key:value for key,value in row.items()
-                   if key.startswith(('replay_','transfer_','relative_','pairwise_','teacher_','expert_','history_','acquisition_'))})
+                   if key.startswith(('replay_','transfer_','relative_','pairwise_','teacher_','expert_','history_','acquisition_','variational_'))})
     if 'actor_objective' in row:
         values['actor_objective'] = row['actor_objective']
     bot_fields = ('best_normalized','optimal_modes_seen','optimal_mode_coverage','first_optimum_fe','all_optima_fe')
@@ -130,5 +134,5 @@ def train_log_values(row):
 
 def done_log_values(summary):
     fields = ('fe','best','mean_reward','grad_norm','elapsed','out','transfer_effective_coef','transfer_balance_status',
-              'actor_objective','teacher_status','teacher_actor_loss_total','acquisition_status')
+              'actor_objective','teacher_status','teacher_actor_loss_total','acquisition_status','variational_status')
     return {key:summary[key] for key in fields if key in summary}
