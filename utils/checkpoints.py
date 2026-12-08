@@ -62,6 +62,8 @@ def _config_from_checkpoint(payload, saved):
     if unknown:
         raise ValueError(f'Unknown continuous checkpoint config fields: {sorted(unknown)}')
     saved.setdefault('transfer_teacher_normalization','raw')
+    saved.setdefault('classifier_margin_schedule','fixed')
+    saved.setdefault('teacher_score_transform','power')
     saved.setdefault('replay_temperature',1.)
     saved.setdefault('replay_selection','diverse')
     saved.setdefault('latent_dim',16)

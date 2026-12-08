@@ -23,7 +23,7 @@ def config(**overrides):
                     classifier_hidden=6,classifier_steps=2,classifier_batch_size=8,classifier_warmup_fe=5,
                     batch_size=5,ppo_epochs=2,hidden=5,embedding_dim=3,likelihood_chunk_size=3,
                     device='cpu',budget=12,transfer_samples=2)
-    return Config(**(defaults | overrides)).validate()
+    return Config(**({'classifier_margin_schedule':'fixed'} | defaults | overrides)).validate()
 
 
 def generator(seed=0):
@@ -142,8 +142,10 @@ def test_joint_ppo_clips_only_in_the_unfavorable_direction():
                                ratio.new_tensor([-1.2,-.5,1.5,.8]))
 
 
-def test_classifier_smoothing_and_sampled_endpoint_mass():
-    cfg = config(transfer_samples=7,teacher_candidates=4,teacher_actor_samples=2,teacher_uniform_prob=0.)
+@pytest.mark.parametrize('power', [1.,3.])
+def test_classifier_smoothing_and_sampled_endpoint_mass(power):
+    cfg = config(transfer_samples=7,teacher_candidates=4,teacher_actor_samples=2,teacher_uniform_prob=0.,
+                 teacher_score_power=power)
     draws = torch.tensor([[0,0],[0,0],[0,1],[1,1]])
     event_logits = torch.tensor([-1.,-1.,0.,1.],dtype=torch.double,requires_grad=True)
 
@@ -172,6 +174,7 @@ def test_classifier_smoothing_and_sampled_endpoint_mass():
     context = SampledTeacherContext.prepare(Classifier(),behavior,torch.zeros(1,0),torch.tensor([0.]),generator())
     probs = cfg.teacher_prob_floor+(1-cfg.teacher_prob_floor)*event_logits.sigmoid()
     torch.testing.assert_close(smoothed_log_event(event_logits,cfg.teacher_prob_floor).exp(),probs)
+    probs = probs.pow(power)
     indices = context.sample_indices(40000,generator(4)).flatten()
     frequencies = indices.bincount(minlength=4).double()/len(indices)
     torch.testing.assert_close(frequencies,probs/probs.sum(),atol=.01,rtol=0)
@@ -253,7 +256,7 @@ def test_teacher_actor_run_and_resume(tmp_path,monkeypatch,mode,prior,signal):
     seen_history = []
 
     def count(benchmark,X):
-        calls.append(len(X))
+        calls.append((benchmark,len(X)))
         return evaluate(benchmark,X)
 
     def train_actor(policy,optimizer,context,settings,**kwargs):
@@ -275,7 +278,11 @@ def test_teacher_actor_run_and_resume(tmp_path,monkeypatch,mode,prior,signal):
     monkeypatch.setattr(strategy_module,'train_improvement_teacher',train_actor)
     monkeypatch.setattr(context_type,'prepare',staticmethod(record_context))
     summary = train(cfg)
-    assert calls==[5,5,2] and summary['fe']==summary['objective_evaluations']==12
+    solver = calls[0][0]
+    assert [n for b,n in calls if b is solver]==[5,5,2]
+    assert [n for b,n in calls if b is not solver]==[5,2]
+    assert summary['fe']==summary['objective_evaluations']==12
+    assert summary['teacher_audit_oracle_evaluations_total']==7
     assert [past for past,_,_ in seen_history]==[5,10]
     for _,classifier,behavior in seen_history:
         assert all(p.grad is None for p in (*classifier.model.parameters(),*behavior.parameters()))

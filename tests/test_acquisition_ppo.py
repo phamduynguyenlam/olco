@@ -32,10 +32,12 @@ def test_index_correction_matches_direct_behavior_surrogate(clip):
     torch.testing.assert_close(torch.autograd.grad(acquired,live)[0],torch.autograd.grad(expected,live)[0])
 
 
-def test_acquisition_spends_fe_on_selected_endpoints_and_restores_state(tmp_path,monkeypatch):
+@pytest.mark.parametrize('sampler', ['panel','rejection'])
+def test_acquisition_spends_fe_on_selected_endpoints_and_restores_state(tmp_path,monkeypatch,sampler):
     cfg = Config(actor_objective='acquisition-ppo',transfer_teacher='classifier',n=6,epistasis=1,
                  budget=13,batch_size=4,hidden=5,layers=1,ppo_epochs=2,device='cpu',
                  classifier_steps=2,classifier_warmup_fe=4,classifier_batch_size=5,teacher_candidates=8,
+                 acquisition_sampler=sampler,acquisition_max_blocks=2 if sampler=='rejection' else 8,
                  out=str(tmp_path/'run')).validate()
     evaluate = EvaluationCounter.evaluate
     fit = PairwiseClassifierTeacher.fit
@@ -71,6 +73,13 @@ def test_acquisition_spends_fe_on_selected_endpoints_and_restores_state(tmp_path
     assert [len(x) for x in calls]==[4,4,4,1]
     assert past==[0,4,8,12] and len(selected)==3
     assert result['fe']==result['objective_evaluations']==13
+    assert result['teacher_audit_oracle_evaluations_total']==9
+    assert result['teacher_audit_pairs_total']==9
+    assert cfg.teacher_score_transform=='exponential' and cfg.teacher_score_power==100
+    assert 0<=result['acquisition_score_p10']<=result['acquisition_score_p99']<=1
+    if sampler=='rejection':
+        assert 1<=result['acquisition_rejection_blocks']<=2
+    assert 0<=result['teacher_audit_accuracy_overall']<=1
     assert result['generator_updates']==8
     for actual,expected in zip(calls[1:],selected,strict=True):
         torch.testing.assert_close(actual,expected)

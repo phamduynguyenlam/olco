@@ -26,6 +26,8 @@ CLASSIFIER_METRICS = (*CLASSIFIER_FIELDS,*TEACHER_SELECTION_FIELDS,*TEACHER_NLL_
 VERIFIED_TEACHER_METRICS = ('fresh_evaluations','fresh_mean_reward','teacher_evaluated_count',
                             'teacher_fallback_evaluations','teacher_verified_count','teacher_verified_fraction',
                             'teacher_evaluated_best','teacher_evaluated_mean')
+AUDIT_METRICS = ('teacher_audit_pairs','teacher_audit_correct','teacher_audit_accuracy',
+                 'teacher_audit_improvement_rate','teacher_audit_oracle_evaluations')
 
 
 class ConditionalOLCO:
@@ -48,6 +50,34 @@ class ConditionalOLCO:
         self.population = self.generator_updates = 0
         self._rollout = self._behavior = None
         self._acquisition = None
+        self.audit_evaluate = None
+
+    @staticmethod
+    def _audit_metrics(prediction, label, evaluations):
+        correct = (prediction==label).sum().item()
+        return dict(teacher_audit_pairs=len(label),teacher_audit_correct=correct,
+                    teacher_audit_accuracy=correct/len(label),
+                    teacher_audit_improvement_rate=label.double().mean().item(),
+                    teacher_audit_oracle_evaluations=evaluations)
+
+    @torch.no_grad()
+    def _audit_threshold_teacher(self, context, thresholds, *, endpoints=None, fitness=None):
+        if self.audit_evaluate is None:
+            return {}
+        if endpoints is None:
+            if context.anchor_indices is not None:
+                thresholds = thresholds[context.anchor_indices.to(thresholds.device)]
+            if isinstance(context,SampledTeacherContext):
+                indices = torch.multinomial(context.weights,1,generator=self.rng(46))[:,0]
+                endpoints = context.pool[indices.to(context.pool.device)]
+            else:
+                endpoints = context.audit_endpoints
+        thresholds = thresholds[:len(endpoints)]
+        prediction = self.classifier.logits(endpoints,thresholds)>=0
+        evaluations = 0 if fitness is not None else len(endpoints)
+        if fitness is None:
+            fitness = self.audit_evaluate(endpoints)
+        return self._audit_metrics(prediction,fitness>thresholds.to(fitness.device),evaluations)
 
     def rng(self, stream, device='cpu'):
         seed = (self.config.seed+104729*self.population+1000000007*stream)%(2**63-1)
@@ -75,10 +105,15 @@ class ConditionalOLCO:
             raise ValueError('Checkpoint objective or pairwise source does not match strategy')
         if self.config.uses_sampled_teacher and saved.teacher_prior!=self.config.teacher_prior:
             raise ValueError('Checkpoint teacher prior does not match strategy')
+        if self.config.uses_sampled_teacher and saved.teacher_score_power!=self.config.teacher_score_power:
+            raise ValueError('Checkpoint teacher score power does not match strategy')
         if saved.classifier_signal!=self.config.classifier_signal:
             raise ValueError('Checkpoint classifier signal does not match strategy')
+        if self.classifier is not None and saved.classifier_margin_schedule!=self.config.classifier_margin_schedule:
+            raise ValueError('Checkpoint classifier margin schedule does not match strategy')
         if self.config.uses_acquisition_ppo:
-            fields = ('teacher_score_power','teacher_prob_floor','teacher_candidates','transfer_delta')
+            fields = ('teacher_score_power','teacher_score_transform','teacher_prob_floor','teacher_candidates',
+                      'transfer_delta','acquisition_sampler','acquisition_max_blocks')
             if any(getattr(saved,key)!=getattr(self.config,key) for key in fields):
                 raise ValueError('Checkpoint acquisition settings do not match strategy')
         if (saved.transfer_teacher,saved.transfer_margin_schedule)!=(self.config.transfer_teacher,self.config.transfer_margin_schedule):
@@ -173,6 +208,11 @@ class ConditionalOLCO:
             else:
                 rank = self.classifier.rank_rewards(rewards)
                 count,metrics = train_acquisition_ppo(self.policy,self.optimizer,self._acquisition,rank,self.config)
+                if self.audit_evaluate is not None:
+                    panel = self._acquisition
+                    baseline_fitness = self.audit_evaluate(panel.baseline)
+                    label = rewards.double()>=baseline_fitness.double()+self.classifier.margin
+                    metrics.update(self._audit_metrics(panel.prediction,label,len(panel.baseline)))
             metrics.update(self._acquisition_metrics,acquisition_actor_seconds=perf_counter()-started)
             self.classifier.observe(X,rewards)
         elif self.config.uses_teacher_actor:
@@ -236,8 +276,9 @@ class ConditionalOLCO:
         metrics.update(actor_objective=config.actor_objective,teacher_warmup_actor=config.teacher_warmup_actor)
         if metrics.get('transfer_classifier_ready'):
             if is_ppo:
+                audit_args = {'audit_rng':self.rng(46)} if self.audit_evaluate is not None else {}
                 context = ImprovementTeacherContext.prepare(self.classifier,self._behavior,latent,thresholds,
-                    self.rng(31),self.rng(32,X.device),self.rng(33),self.rng(37,X.device))
+                    self.rng(31),self.rng(32,X.device),self.rng(33),self.rng(37,X.device),**audit_args)
             else:
                 context = SampledTeacherContext.prepare(self.classifier,self._behavior,latent,thresholds,
                     self.rng(32,X.device),order_rng=self.rng(39) if order is not None else None)
@@ -250,9 +291,13 @@ class ConditionalOLCO:
             if not is_ppo:
                 metrics['teacher_update_seconds'] = perf_counter()-actor_started
             metrics.update(context.metrics,teacher_status='active')
+            if self.classifier is not None:
+                metrics.update(self._audit_threshold_teacher(context,thresholds))
         else:
             if is_ppo:
                 metrics['teacher_actor_samples'] = 0
+            if metrics.get('transfer_classifier_ready'):
+                metrics['teacher_status'] = 'no_credible_challenger'
             if config.teacher_warmup_actor=='fresh-ppo':
                 count,actor = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,config,None,order=order)
             else:
@@ -269,18 +314,32 @@ class ConditionalOLCO:
             fallback = self._behavior.sample(latent[:teacher_count],generator=self.rng(42,latent.device))
             return None,(fallback,evaluate(fallback)),dict(teacher_evaluated_count=0,
                 teacher_fallback_evaluations=teacher_count,teacher_verified_count=0)
-        indices = context.sample_indices(1,self.rng(33))[:teacher_count,0]
-        endpoints = context.pool[indices.to(context.pool.device)]
+        anchors = context.anchor_indices
+        if anchors is None:
+            anchors = torch.arange(teacher_count)
+        anchors = anchors[anchors<teacher_count]
+        indices = context.sample_indices(1,self.rng(33))[:len(anchors),0]
+        selected = context.pool[indices.to(context.pool.device)]
+        if len(anchors)==teacher_count:
+            endpoints = selected
+        else:
+            endpoints = self._behavior.sample(latent[:teacher_count],generator=self.rng(42,latent.device))
+            endpoints[anchors.to(endpoints.device)] = selected
         fitness = evaluate(endpoints)
-        passed = fitness>thresholds[:teacher_count].to(fitness.device)
-        verified = endpoints[passed]
+        selected_fitness = fitness[anchors.to(fitness.device)]
+        selected_thresholds = thresholds[anchors.to(thresholds.device)]
+        passed = selected_fitness>selected_thresholds.to(fitness.device)
+        verified = selected[passed]
         count = len(verified)
-        metrics = dict(teacher_evaluated_count=teacher_count,teacher_fallback_evaluations=0,
-                       teacher_verified_count=count,teacher_verified_fraction=count/teacher_count,
-                       teacher_evaluated_best=fitness.max().item(),teacher_evaluated_mean=fitness.mean().item(),
+        metrics = dict(teacher_evaluated_count=len(anchors),teacher_fallback_evaluations=teacher_count-len(anchors),
+                       teacher_verified_count=count,teacher_verified_fraction=count/len(anchors) if len(anchors) else 0.,
+                       teacher_evaluated_best=selected_fitness.max().item() if len(anchors) else None,
+                       teacher_evaluated_mean=selected_fitness.mean().item() if len(anchors) else None,
                        teacher_train_endpoints=count,teacher_train_endpoints_unique=len(verified.unique(dim=0)),
                        teacher_selected_novel_count=context.novel[indices].sum().item(),
-                       teacher_selected_novel_fraction=context.novel[indices].double().mean().item())
+                       teacher_selected_novel_fraction=context.novel[indices].double().mean().item() if len(anchors) else None)
+        if len(anchors):
+            metrics.update(self._audit_threshold_teacher(context,selected_thresholds,endpoints=selected,fitness=selected_fitness))
         return (VerifiedTeacherEndpoints(verified) if count else None),(endpoints,fitness),metrics
 
     def _update_classifier_hybrid(self, X, rewards, latent, old, teacher_count, evaluate_teacher):
@@ -294,8 +353,11 @@ class ConditionalOLCO:
             if diagnostics['transfer_classifier_ready'] and (evaluate_teacher is None or teacher_count):
                 context = SampledTeacherContext.prepare(self.classifier,self._behavior,latent,thresholds,
                                                         self.rng(32,X.device))
-                diagnostics.update(context.metrics)
-        status = 'active' if context is not None else diagnostics['transfer_classifier_status']
+                if context is not None:
+                    diagnostics.update(context.metrics)
+        status = ('active' if context is not None else 'no_credible_challenger'
+                  if diagnostics['transfer_classifier_ready'] and (evaluate_teacher is None or teacher_count)
+                  else diagnostics['transfer_classifier_status'])
         extra = None
         if evaluate_teacher is not None:
             context,extra,verified = self._verify_teacher_endpoints(
@@ -309,10 +371,13 @@ class ConditionalOLCO:
                     if isinstance(context,SampledTeacherContext) else {})
         count,metrics = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,config,context,**rng_args)
         actor_seconds = perf_counter()-actor_started
+        if isinstance(context,SampledTeacherContext):
+            diagnostics.update(self._audit_threshold_teacher(context,thresholds))
         fresh_loss = metrics['policy_loss']
         weighted = metrics.get('transfer_loss_weighted',0.)
         active = context is not None
-        endpoints = len(context.solutions) if isinstance(context,VerifiedTeacherEndpoints) else len(X)*config.transfer_samples
+        endpoints = (len(context.solutions) if isinstance(context,VerifiedTeacherEndpoints) else
+                     len(context.weights)*config.transfer_samples if active else 0)
         return count,{**diagnostics,
             'teacher_status':status,'transfer_teacher_status':status,'teacher_prior':config.teacher_prior,
             'transfer_balance_status':status,'transfer_effective_coef':0.,'transfer_loss_weighted':0.,

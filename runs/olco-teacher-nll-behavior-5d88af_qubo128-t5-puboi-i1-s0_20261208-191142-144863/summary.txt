@@ -1,0 +1,108 @@
+fe: 5000
+queries: 5000
+objective_evaluations: 5000
+unique_solutions: 2305
+duplicates: 2695
+duplicate_rate: 0.539
+policy_arch: "continuous-ar"
+step: 500
+best: 864.0
+mean_reward: 841.2000122070312
+transfer_classifier_ready: true
+transfer_classifier_status: "ready"
+transfer_classifier_past_fe: 4990
+transfer_classifier_train_size: 1850
+transfer_classifier_validation_size: 452
+transfer_classifier_steps: 50
+transfer_classifier_train_bce: 0.030102319233119488
+transfer_classifier_train_brier: 0.009124355823732912
+transfer_classifier_train_accuracy: 0.9875
+transfer_classifier_validation_bce: 0.039999980479478836
+transfer_classifier_validation_brier: 0.013644255697727203
+transfer_classifier_validation_accuracy: 0.9765625
+transfer_classifier_threshold_mean: 2.36
+transfer_classifier_threshold_std: 122.2708076361647
+transfer_classifier_fit_seconds: 0.28476949999458157
+transfer_threshold_min: 796.0
+transfer_threshold_mean: 841.2
+transfer_threshold_max: 858.0
+transfer_classifier_rank_reference_size: null
+transfer_classifier_rank_percentile_mean: null
+transfer_classifier_rank_margin_mean: null
+teacher_status: "active"
+actor_objective: "teacher-nll"
+teacher_warmup_actor: "skip"
+teacher_update_seconds: 0.6926467000157572
+teacher_prior: "behavior"
+teacher_pool_draws: 128
+teacher_pool_unique: 51
+teacher_archive_unique: 2302
+teacher_pool_seconds: 0.2576182000047993
+teacher_pool_scoring_seconds: 0.013965299993287772
+teacher_candidate_novel_fraction: 0.3359375
+teacher_weight_ess: 62.52178567484498
+teacher_floor_fraction_min: 1.1531848247242434e-12
+teacher_floor_fraction_mean: 7.093576230484731e-12
+teacher_floor_fraction_max: 1.271387032899167e-11
+teacher_log_z_min: -2.542693549389659
+teacher_log_z_mean: -1.4530793735620824
+teacher_log_z_max: -0.14252752742067543
+teacher_endpoints_per_anchor: 2
+teacher_train_endpoints: 1000
+teacher_train_endpoints_unique: 28
+teacher_selected_novel_count: 125
+teacher_selected_novel_fraction: 0.125
+policy_loss: 1.928741475498188
+kl: 0.0506608612843563
+kl_penalty: 0.0506608612843563
+grad_norm: 0.06129802333119087
+teacher_nll_joint_before: 2.011457770317793
+teacher_nll_joint_after: 1.8780806142138318
+teacher_fresh_prefix_kl_before: 0.0
+teacher_fresh_prefix_kl_after: 0.0506608612843563
+teacher_kl_penalty: 0.0506608612843563
+teacher_actor_loss_total: 1.928741475498188
+teacher_actor_seconds: 1.2508820999937598
+generator_updates: 24000
+population_unique_fraction: 0.6
+elapsed: 858.7771617999824
+architecture_id: "continuous-ar-v1"
+objective: "teacher-improvement"
+objective_id: "teacher-nll-v3"
+optimizer: "adam"
+parameter_counts:
+  backbone: 1033984
+  latent: 0
+  total: 1033984
+parameter_count: 1033984
+alphabet_size: 2
+effective_reward: "smoothed-classifier-event"
+effective_baseline: "none"
+surrogate: "joint teacher NLL"
+actor_surrogate_clipping: "off"
+ratio_scope: "none"
+kl_direction: "behavior||live"
+teacher_order: "natural"
+kl_scope: "solution"
+kl_estimator: "exact-action-sum-on-fresh-prefixes"
+kl_reduction: "sum-variables-mean-batch"
+warmup_kl_direction: "none"
+probability_convention: "softmax plus uniform mixture"
+order: "fixed-natural"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "per-variable-prefix-mlp+variable-linear-latent"
+effective_latent_dim: 0
+replay_variant: "none"
+transfer_teacher: "classifier"
+classifier_signal: "fitness"
+started_at: "2026-12-08T19:11:42.144863+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+out: "runs\\olco-teacher-nll-behavior-5d88af_qubo128-t5-puboi-i1-s0_20261208-191142-144863"
+best_solution: [1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1]
+best_by_fe:
+  1000: 748.0
+  2000: 804.0
+  5000: 864.0
+native_objective_score: 864.0
+instance_id: "puboi_evo_n_128_t_5_i_1"

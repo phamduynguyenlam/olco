@@ -72,6 +72,9 @@ def read_runs(inputs):
 
 
 def method(config):
+    margin_label = '/tau=warmup-range' if config.get('classifier_margin_schedule')=='warmup-range' else ''
+    power = config.get('teacher_score_power',1.)
+    power_label = f'/power={power:g}' if power!=1 else ''
     if config.get('training_objective')=='expert-ppo':
         return f"expert-ppo/value={config['value_expert_lr']:g}/gate={config['gate_expert_lr']:g}"
     if config.get('training_objective')=='grouped-ppo':
@@ -84,10 +87,12 @@ def method(config):
                 f"/rho={config['classifier_rank_rho']:g}/kappa={config['classifier_rank_kappa']:g}")
     if config.get('actor_objective','hybrid')!='hybrid':
         if config.get('actor_objective')=='acquisition-ppo':
-            return (f"acquisition-ppo/M={config['teacher_candidates']}/power={config['teacher_score_power']:g}"
+            return (f"acquisition-ppo/M={config['teacher_candidates']}"
+                    f"/sampler={config.get('acquisition_sampler','panel')}"
+                    f"/{config.get('teacher_score_transform','power')}={config['teacher_score_power']:g}"
                     f"/floor={config['teacher_prob_floor']:g}/delta={config['transfer_delta']:g}"
                     f"/kl={config['ppo_kl_coef']:g}/clip={config['actor_surrogate_clipping']}"
-                    f"/width={config['hidden']}/layers={config['layers']}/lr={config['lr']:g}")
+                    f"/width={config['hidden']}/layers={config['layers']}/lr={config['lr']:g}{margin_label}")
         if config.get('objective_id')=='teacher-ppo-empirical-v1':
             return (f"teacher-ppo/empirical/{config['transfer_teacher_normalization']}"
                     f"/T={config['replay_temperature']:g}/pool={config['replay_pool_size']}"
@@ -105,7 +110,8 @@ def method(config):
                 f"/floor={config['teacher_prob_floor']:g}/draws={config['transfer_samples']}"
                 f"/warmup={config['teacher_warmup_actor']}/kl={config['ppo_kl_coef']:g}"
                 f"/clip={config['actor_surrogate_clipping']}/lr={config['lr']:g}"
-                f"/order={config.get('teacher_order','natural')}/kl-dir={config.get('kl_direction','live||behavior')}{rank}{history}")
+                f"/order={config.get('teacher_order','natural')}/kl-dir={config.get('kl_direction','live||behavior')}"
+                f"{rank}{history}{power_label}{margin_label}")
     if config.get('training_objective')=='pairwise':
         mode = config['transfer_scale_mode']
         scale = config['transfer_scale'] if mode=='fixed' else config['transfer_scale_window']
@@ -125,7 +131,7 @@ def method(config):
         prior = (f"/teacher=classifier/M={config['teacher_candidates']}/{proposal}"
                  f"/warmup={config['classifier_warmup_fe']}"
                  f"/clf={config['classifier_hidden']}x2/{config['classifier_steps']}x{config['classifier_batch_size']}"
-                 f"/clf-lr={config['classifier_lr']:g}"
+                 f"/clf-lr={config['classifier_lr']:g}{power_label}{margin_label}"
                  if teacher=='classifier' else
                  f"/teacher={config.get('transfer_teacher_normalization','raw')}"
                  f"/T={config.get('replay_temperature',1.):g}")

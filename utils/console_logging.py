@@ -21,6 +21,7 @@ def config_log_values(config, out):
         return dict(values,device=config['resolved_device'],parameters=config['parameter_count'],out=str(out))
     if config.get('transfer_teacher')=='classifier':
         values['classifier_signal'] = config.get('classifier_signal','fitness')
+        values['classifier_margin_schedule'] = config.get('classifier_margin_schedule','fixed')
         if values['classifier_signal']=='rank':
             values.update({key:config[key] for key in
                            ('classifier_rank_window','classifier_rank_rho','classifier_rank_kappa')})
@@ -31,9 +32,11 @@ def config_log_values(config, out):
                   'latent_dim','hidden','layers','ppo_uniform_mix','ppo_epochs','lr','grad_clip','ppo_kl_coef',
                   'transfer_teacher','transfer_delta','batch_size','budget')
         if config['actor_objective']=='acquisition-ppo':
-            fields += ('actor_estimator','classifier_type','teacher_prior','teacher_candidates','teacher_score_power',
+            fields += ('actor_estimator','classifier_type','teacher_prior','teacher_candidates','teacher_score_power','teacher_score_transform',
                        'teacher_prob_floor','classifier_hidden','classifier_steps','classifier_batch_size',
                        'classifier_lr','classifier_warmup_fe')
+            if config.get('acquisition_sampler')=='rejection':
+                fields += ('acquisition_sampler','acquisition_max_blocks')
         elif config.get('actor_estimator')=='exact-support-plus-behavior-complement':
             fields += ('actor_estimator','teacher_actor_samples','teacher_prior','replay_pool_size',
                        'replay_capacity','replay_selection','replay_temperature','transfer_teacher_normalization',
@@ -50,6 +53,8 @@ def config_log_values(config, out):
         if config['teacher_warmup_actor']=='fresh-ppo':
             fields += ('reward','surrogate_clipping')
         values.update({key:config[key] for key in fields})
+        if config['actor_objective']=='teacher-nll':
+            values['teacher_score_power'] = config.get('teacher_score_power',1.)
         return dict(values,device=config['resolved_device'],parameters=config['parameter_count'],out=str(out))
     if config.get('training_objective')=='pairwise':
         fields = ('optimizer','objective_id','ratio_scope','kl_direction','surrogate_clipping','reward',
@@ -88,6 +93,7 @@ def config_log_values(config, out):
                              'classifier_warmup_fe','teacher_candidates','teacher_prob_floor','actor_objective',
                              'teacher_evaluation')
         values.update({key:config[key] for key in classifier_fields})
+        values['teacher_score_power'] = config.get('teacher_score_power',1.)
     if config.get('transfer_loss')=='relative':
         relative = ('transfer_eta','transfer_scale_mode','transfer_scale_window','transfer_scale_eps',
                     'transfer_scale_fallback','transfer_scale')

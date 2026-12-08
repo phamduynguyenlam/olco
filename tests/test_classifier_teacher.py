@@ -27,7 +27,22 @@ def config(**overrides):
                     classifier_hidden=8,classifier_steps=2,classifier_batch_size=8,
                     classifier_warmup_fe=5,teacher_candidates=8,teacher_uniform_prob=.5,
                     batch_size=5,budget=12,ppo_epochs=2,device='cpu')
-    return Config(**(defaults | overrides)).validate()
+    return Config(**({'classifier_margin_schedule':'fixed'} | defaults | overrides)).validate()
+
+
+def test_default_classifier_margin_freezes_first_warmup_range():
+    cfg = Config(n=3,problem='nasbench101',classifier_warmup_fe=4,budget=12)
+    teacher = ClassifierTeacher(cfg,(2,)*3,'cpu')
+    teacher.observe(torch.tensor([[0,0,0],[0,0,1],[0,1,0],[0,1,1],[1,0,0]]),
+                    torch.tensor([0.,.8,.85,.9,1.]))
+    assert teacher.margin==pytest.approx(.009)
+    teacher.observe(torch.tensor([[1,0,1],[1,1,0],[1,1,1]]),torch.tensor([.2,.6,.8]))
+    assert teacher.margin==pytest.approx(.006)
+    thresholds,_ = teacher.thresholds(torch.tensor([.85]))
+    assert thresholds.item()==pytest.approx(.856)
+    restored = ClassifierTeacher(cfg,(2,)*3,'cpu')
+    restored.load_state_dict(teacher.state_dict())
+    assert restored.margin==teacher.margin
 
 
 def rng(seed=7):
@@ -249,13 +264,20 @@ def test_classifier_training_budget_and_archive(tmp_path,monkeypatch,prior,weigh
     original_train = strategy_module.train_same_generation
     evaluate_objective = QUBO.evaluate
     evaluated_rewards = []
+    evaluators = []
+    audit_sizes = []
     panel_records = []
     samples = []
     scored = []
 
     def evaluate(benchmark,X):
         rewards = evaluate_objective(benchmark,X)
-        evaluated_rewards.append(rewards.detach().double().cpu())
+        if not evaluators:
+            evaluators.append(benchmark)
+        if benchmark is evaluators[0]:
+            evaluated_rewards.append(rewards.detach().double().cpu())
+        else:
+            audit_sizes.append(len(X))
         return rewards
 
     def prepare(classifier,behavior,latents,thresholds,*args):
@@ -302,6 +324,7 @@ def test_classifier_training_budget_and_archive(tmp_path,monkeypatch,prior,weigh
     _,payload = load_checkpoint(tmp_path/'run'/'checkpoint.pt')
     assert result['fe']==result['objective_evaluations']==12 and result['generator_updates']==6
     assert [len(rewards) for rewards in evaluated_rewards]==[5,5,2]
+    assert audit_sizes==[5,2] and result['teacher_audit_oracle_evaluations_total']==7
     assert [(fe,size) for fe,size,_ in panel_records]==[(5,5),(10,2)]
     assert len(samples)==6
     assert samples[0] is not samples[1] and samples[1] is samples[2]

@@ -62,6 +62,8 @@ def run_directory_name(config, started_at=None):
                          if key in fields or key.startswith(('classifier_','teacher_')) and
                          key!='teacher_order')
         settings += (config.trainer_objective_id,)
+        if getattr(config,'acquisition_sampler','panel')=='rejection':
+            settings += (config.acquisition_sampler,config.acquisition_max_blocks)
         if config.uses_empirical_teacher_ppo:
             settings += tuple((key,value) for key,value in config.to_dict().items() if
                 key.startswith(('replay_','transfer_density_','transfer_margin_')) or key=='transfer_teacher_normalization')

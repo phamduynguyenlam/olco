@@ -1,11 +1,14 @@
 """Budgeted same-generation conditional-transfer training."""
+from copy import copy
+from random import Random
+
 import torch
 from benchmarks import make_benchmark
 from benchmarks.bot import BOT_METRICS, OptimumCoverage
 from conditional_transfer.classifier import CLASSIFIER_FIELDS
 from utils.expert_policy import EXPERT_FIELDS
 from conditional_transfer.improvement_teacher import ACQUISITION_FIELDS, TEACHER_FIELDS, TEACHER_NLL_FIELDS, TEACHER_PPO_FIELDS
-from conditional_transfer.strategy import CLASSIFIER_METRICS, VERIFIED_TEACHER_METRICS, ConditionalOLCO, REPLAY_METRICS
+from conditional_transfer.strategy import AUDIT_METRICS, CLASSIFIER_METRICS, VERIFIED_TEACHER_METRICS, ConditionalOLCO, REPLAY_METRICS
 from conditional_transfer.margin import MARGIN_FIELDS
 from conditional_transfer.trainer import PAIRWISE_METRICS
 from main_olco import EXPERT_OBJECTIVE, POLICY_ARCH
@@ -40,6 +43,11 @@ def train_continuous(config):
                        'raw_optimum':benchmark.dimension,'instance_sha256':benchmark.instance_metadata['sha256']}
                       if coverage is not None else {})
     strategy = ConditionalOLCO(config,benchmark.alphabet_size,device)
+    if strategy.classifier is not None:
+        audit_benchmark = copy(benchmark)
+        if getattr(audit_benchmark,'_repeat_rng',None) is not None:
+            audit_benchmark._repeat_rng = Random(config.seed+1000000007*47)
+        strategy.audit_evaluate = audit_benchmark.evaluate
     policy = strategy.policy
     counter = EvaluationCounter(benchmark,config.budget,cache=False)
     out = output_directory(config,started_at)
@@ -75,6 +83,8 @@ def train_continuous(config):
         objective_fields = (*objective_fields,*VERIFIED_TEACHER_METRICS)
     if config.history_context:
         objective_fields = (*objective_fields,*HISTORY_FIELDS)
+    if strategy.audit_evaluate is not None:
+        objective_fields = (*objective_fields,*AUDIT_METRICS,'teacher_audit_oracle_evaluations_total')
     fields = [*counter.state(),*METRICS,*objective_fields,*nas_fields,
               *(BOT_METRICS if coverage is not None else ())]
     logger = CSVLogger(out/'metrics.csv',fields)
@@ -82,6 +92,7 @@ def train_continuous(config):
     line('CONFIG',config_log_values(run_config,out),path=terminal)
     best,best_solution,step = -float('inf'),None,0
     best_by_fe = {}
+    audit_total = audit_pairs = audit_correct = 0
     start = perf_counter()
 
     def evaluate(X):
@@ -130,6 +141,11 @@ def train_continuous(config):
                 X = strategy.sample_solutions(min(config.batch_size,counter.remaining))
                 rewards = evaluate(X)
                 update = strategy.updateDistribution(X,rewards)
+            if strategy.audit_evaluate is not None:
+                audit_total += update.get('teacher_audit_oracle_evaluations',0)
+                audit_pairs += update.get('teacher_audit_pairs',0)
+                audit_correct += update.get('teacher_audit_correct',0)
+                update['teacher_audit_oracle_evaluations_total'] = audit_total
             row = {**counter.state(),'policy_arch':POLICY_ARCH,'step':step,'best':best,
                    'mean_reward':rewards.mean().item(),**update,'elapsed':perf_counter()-start}
             if coverage is not None:
@@ -146,6 +162,8 @@ def train_continuous(config):
         summary = {**row,**metadata,'architecture':architecture,'out':str(out),'best_solution':best_solution,
                    'best_by_fe':best_by_fe,
                    'native_objective_score':best,'instance_id':benchmark.instance_id,'elapsed':perf_counter()-start}
+        if audit_pairs:
+            summary.update(teacher_audit_pairs_total=audit_pairs,teacher_audit_accuracy_overall=audit_correct/audit_pairs)
         write_json(out/'summary.json',summary,text_copy=True)
         line('DONE',done_log_values(summary),path=terminal)
         return summary

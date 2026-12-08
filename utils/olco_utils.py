@@ -74,7 +74,9 @@ def policy_metadata(policy, config):
             'classifier_signal':config.classifier_signal,
             'teacher_prior':('behavior' if acquisition else 'finite-elite-archive' if empirical else
                              'importance-corrected whole-solution mixture' if is_ppo else config.teacher_prior),
-            **({'actor_estimator':'inverse-panel-index-probability','classifier_type':'pairwise'} if acquisition else {}),
+            **({'actor_estimator':('independent-pilot-rejection-correction' if config.acquisition_sampler=='rejection'
+                                   else 'inverse-panel-index-probability'),
+                'classifier_type':'pairwise'} if acquisition else {}),
             **({'actor_estimator':'exact-support-plus-behavior-complement',
                 'transfer_teacher_normalization':config.transfer_teacher_normalization} if empirical else {}),
         }

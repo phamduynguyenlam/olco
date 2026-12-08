@@ -7,6 +7,29 @@ available separately.
 
 ## Acquisition PPO
 
+All classifier teachers default to `--classifier-margin-schedule warmup-range`.
+The margin decreases linearly from 10% to 2% of the fitness range over
+the first `--classifier-warmup-fe` solver evaluations. That range is frozen
+after warmup. Invalid NAS architectures are excluded from the range.
+Progress uses solver FE before the current round. Fixed-margin controls use
+`--classifier-margin-schedule fixed --transfer-delta 0`.
+The schedule skips an anchor if every candidate is below 0.5 classifier
+probability. Acquisition PPO uses a uniform panel index for that anchor, and
+verified hybrid fills its evaluation slot with a fresh behavior draw.
+Rank-based threshold classifiers take the maximum of the quantile threshold
+and the scheduled raw-fitness threshold.
+
+Classifier actors report `teacher_audit_accuracy` on selected pairs. In
+acquisition PPO, the audited fitness is the unevaluated anchor paired with
+the solver-evaluated endpoint. For synthetic threshold teachers, the audit
+draws one endpoint per anchor from the frozen teacher panel. Verified hybrid
+uses its existing evaluated pairs. Predictions threshold the raw classifier
+probability at 0.5. Also log the observed improvement rate and the count of
+additional oracle calls. The audit uses a separate benchmark object and an
+independent NAS repeat RNG, and its observations never enter solver history,
+policy updates, or best-so-far. Actual total oracle evaluations equal solver
+objective evaluations plus `teacher_audit_oracle_evaluations_total`.
+
 Select `--actor-objective acquisition-ppo --transfer-teacher classifier` with
 fixed order and no latent. The pairwise classifier sees two solutions and
 the raw-fitness margin `--transfer-delta`. It trains on past evaluated pairs
@@ -16,16 +39,30 @@ held-out keys. Classifier weights and Adam state carry across populations.
 
 After the fresh-PPO warmup, draw one unevaluated behavior anchor per
 evaluation and one independent shared behavior panel of `--teacher-candidates`
-entries. Each anchor selects an index from the panel with probability
-proportional to its floored classifier probability raised to
-`--teacher-score-power` (default 1). Duplicate panel entries remain
+entries. Each eligible anchor selects an index with weight
+`exp(beta * classifier_probability)` by default, with beta 100 from
+`--teacher-score-power`. The panel is drawn from the behavior prior, so no
+additional prior factor is applied to its indices. Use
+`--teacher-score-transform power` for the original floored power weights.
+The logs report raw probability quantiles over all panel pairs and quantiles
+of the maximum score per anchor. Duplicate panel entries remain
 separate indices. Only the selected endpoints use evaluations, including
 when the same endpoint is selected multiple times.
 
+For direct sampling, select `--acquisition-sampler rejection`. Each block of
+behavior proposals is shared across pending anchors. An anchor accepts its
+first proposal with a successful draw at probability
+`exp(beta * (c - 1))`. A separate pilot block estimates the mean acceptance
+probability under behavior. The PPO weight for an accepted endpoint is that
+estimate divided by its acceptance probability. The pilot is independent of
+the rejection draws. After `--acquisition-max-blocks` (default 8), pending
+anchors get fresh behavior draws with unit weight. The log separates exact
+teacher draws from these budget-capping fallbacks.
+
 The endpoint reward is its signed empirical midrank against all evaluations
-from earlier populations. For the selected index \(J_i\), the actor uses the
-joint likelihood ratio \(q_\theta(X_{J_i})/q_b(X_{J_i})\) and fixed weight
-\(1/(M g_{iJ_i})\). The loss averages the weighted surrogate over the selected
+from earlier populations. For the selected endpoint, the actor uses the
+joint likelihood ratio and a fixed correction weight. Panel resampling
+uses \(1/(M g_{iJ_i})\). The loss averages the weighted surrogate over the selected
 draws. PPO clipping applies to the likelihood ratio when enabled.
 The behavior-to-live KL sums action probabilities on the prefixes of the
 unevaluated anchors, with a sum over variables and a mean over anchors.
@@ -66,6 +103,13 @@ where \(\tau\) is `--transfer-delta` and \(\varepsilon_c\) is
 this probability for every solution, including solutions in the history.
 Only the evaluated fresh batch is added to the classifier history, after
 the actor update.
+
+For sampled classifier NLL, `--teacher-score-power` raises the smoothed
+classifier score to the power \(\beta\) before normalizing each anchor's
+candidate weights. The default \(\beta=1\) preserves the original weights.
+Larger values concentrate draws on higher-scoring candidates. This applies
+to teacher-NLL and hybrid PPO + teacher-NLL, including verified endpoint
+selection. This exponent affects endpoint selection only.
 
 ### Classifier signal and diagnostics
 

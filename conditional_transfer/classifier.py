@@ -11,6 +11,7 @@ from torch.nn import functional as F
 
 
 CLASSIFIER_FIELDS = (
+    'transfer_classifier_tau','transfer_classifier_warmup_range',
     'transfer_classifier_ready','transfer_classifier_status','transfer_classifier_past_fe',
     'transfer_classifier_train_size','transfer_classifier_validation_size','transfer_classifier_steps',
     'transfer_classifier_train_bce','transfer_classifier_train_brier','transfer_classifier_train_accuracy',
@@ -68,6 +69,7 @@ class ClassifierTeacher:
         self.known_fitness = {}
         self.training, self.validation = [],[]
         self.past_fe = 0
+        self.warmup_min = self.warmup_max = None
         self.mu0 = self.s0 = None
         self.rank_config = None
         self.rank_history = None
@@ -97,13 +99,34 @@ class ClassifierTeacher:
     def observe(self, solutions, rewards):
         observations = list(zip(solution_keys(solutions),rewards.detach().double().cpu().tolist(),strict=True))
         self._record(observations)
+        remaining = max(0,self.config.classifier_warmup_fe-self.past_fe)
+        if remaining and self.adaptive_margin:
+            for _,value in observations[:remaining]:
+                if self.stochastic and value==0:
+                    continue
+                self.warmup_min = value if self.warmup_min is None else min(self.warmup_min,value)
+                self.warmup_max = value if self.warmup_max is None else max(self.warmup_max,value)
         self.past_fe += len(observations)
         if self.rank_history is not None:
             self.rank_history.extend(fitness for _,fitness in observations)
 
+    @property
+    def adaptive_margin(self):
+        return self.config.classifier_margin_schedule=='warmup-range'
+
+    @property
+    def margin(self):
+        if not self.adaptive_margin:
+            return self.config.transfer_delta
+        warmup = self.config.classifier_warmup_fe
+        if self.past_fe<warmup or self.warmup_min is None:
+            return 0.
+        progress = min(1.,(self.past_fe-warmup)/max(1,self.config.budget-warmup))
+        return (.02+.08*(1-progress))*(self.warmup_max-self.warmup_min)
+
     def thresholds(self, rewards):
         fitness = rewards.detach().double().cpu()
-        thresholds = fitness+self.config.transfer_delta
+        thresholds = fitness+self.margin
         metrics = {}
         if self.rank_history is not None:
             count = len(self.rank_history)
@@ -117,7 +140,7 @@ class ClassifierTeacher:
                 # Inverse empirical CDF, with Q(0) defined as the minimum.
                 cdf = torch.arange(1,count+1,dtype=torch.double)/count
                 index = torch.searchsorted(cdf,percentile+margin).clamp(max=count-1)
-                thresholds = torch.maximum(fitness,reference[index])
+                thresholds = torch.maximum(thresholds,reference[index])
                 metrics.update(transfer_classifier_rank_percentile_mean=percentile.mean().item(),
                                transfer_classifier_rank_margin_mean=margin.mean().item())
         metrics.update(transfer_threshold_min=thresholds.min().item(),
@@ -154,7 +177,10 @@ class ClassifierTeacher:
         thresholds = anchors[threshold_rows]
         if anchor_count<count:
             history_rows = torch.randint(len(training_fitness),(count-anchor_count,),generator=generator)
-            thresholds = torch.cat((thresholds,training_fitness[history_rows]))
+            history_thresholds = training_fitness[history_rows]
+            if self.adaptive_margin:
+                history_thresholds = history_thresholds+self.margin
+            thresholds = torch.cat((thresholds,history_thresholds))
         labels = improvement_labels(torch.tensor(fitness,dtype=torch.double),thresholds).to(self.device)
         return xs,thresholds,labels
 
@@ -171,6 +197,9 @@ class ClassifierTeacher:
         status = self._start()
         metrics = dict.fromkeys(CLASSIFIER_FIELDS)
         metrics.update(transfer_classifier_ready=status=='ready',transfer_classifier_status=status,
+                       transfer_classifier_tau=self.margin,
+                       transfer_classifier_warmup_range=(None if self.warmup_min is None else
+                                                         self.warmup_max-self.warmup_min),
                        transfer_classifier_past_fe=self.past_fe,transfer_classifier_steps=0,
                        transfer_classifier_train_size=len(self.training),
                        transfer_classifier_validation_size=len(self.validation),
@@ -207,6 +236,8 @@ class ClassifierTeacher:
         state = dict(version=1,action_sizes=self.action_sizes,model=self.model.state_dict(),
                     optimizer=self.optimizer.state_dict(),past_fe=self.past_fe,mu0=self.mu0,s0=self.s0,
                     training=list(self.training),validation=list(self.validation))
+        if self.adaptive_margin:
+            state['warmup_extrema'] = (self.warmup_min,self.warmup_max)
         if self.rank_history is not None:
             state.update(rank_config=self.rank_config,rank_history=list(self.rank_history))
         return state
@@ -217,6 +248,10 @@ class ClassifierTeacher:
             raise ValueError('Checkpoint is missing valid classifier teacher state')
         if tuple(state['action_sizes'])!=self.action_sizes:
             raise ValueError('Classifier checkpoint action sizes mismatch')
+        if self.adaptive_margin:
+            if 'warmup_extrema' not in state:
+                raise ValueError('Classifier checkpoint is missing warmup extrema')
+            self.warmup_min,self.warmup_max = state['warmup_extrema']
         mu0,s0 = state['mu0'],state['s0']
         if ((mu0 is None)!=(s0 is None) or (s0 is not None and
                 (not math.isfinite(mu0) or not math.isfinite(s0) or s0<=1e-8))):
@@ -294,7 +329,7 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
         solutions = torch.frombuffer(bytearray(b''.join(keys)),dtype=torch.uint8).reshape(2*count,-1).to(self.device)
         x,y = solutions.chunk(2)
         fx,fy = torch.tensor(fitness,dtype=torch.double).chunk(2)
-        margin = self.config.transfer_delta
+        margin = self.margin
         labels = (fx>=fy+margin).float().to(self.device)
         logits = self.model(x,y,margin/self.s0)
         probs = logits.detach().sigmoid()

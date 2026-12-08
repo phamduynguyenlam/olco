@@ -39,6 +39,11 @@ ACQUISITION_FIELDS = (
     'acquisition_selection_ess','acquisition_weight_ess','acquisition_weight_max',
     'acquisition_rank_reward_mean','acquisition_rank_reward_std',
     'acquisition_sampling_seconds','acquisition_actor_seconds',
+    'acquisition_teacher_anchors',
+    'acquisition_score_p10','acquisition_score_p50','acquisition_score_p90','acquisition_score_p99',
+    'acquisition_anchor_max_score_p50','acquisition_anchor_max_score_p90',
+    'acquisition_rejection_blocks','acquisition_rejection_fallbacks',
+    'acquisition_acceptance_estimate_mean','acquisition_acceptance_estimate_min',
 )
 
 
@@ -55,18 +60,25 @@ class AcquisitionPanel:
     baseline: torch.Tensor
     old_prefixes: torch.Tensor
     metrics: dict
+    prediction: torch.Tensor
 
     @classmethod
     @torch.no_grad()
     def select(cls, classifier, behavior, baseline, old_prefixes, panel_rng, index_rng):
         config = classifier.config
+        if config.acquisition_sampler=='rejection':
+            return cls.reject(classifier,behavior,baseline,old_prefixes,panel_rng,index_rng)
         size = config.teacher_candidates
         latent = next(behavior.parameters()).new_empty(size,0)
         panel,log_probs = behavior.sample(latent,return_action_log_probs=True,generator=panel_rng)
-        logits = classifier.model.panel_logits(panel,baseline,config.transfer_delta/classifier.s0)
-        log_score = F.logsigmoid(logits.double()).clamp_min(math.log(config.teacher_prob_floor))
-        centered = log_score-log_score.amax(1,keepdim=True)
+        logits = classifier.model.panel_logits(panel,baseline,classifier.margin/classifier.s0)
+        scores = logits.double().sigmoid()
+        score_term = (scores if config.teacher_score_transform=='exponential' else
+                      F.logsigmoid(logits.double()).clamp_min(math.log(config.teacher_prob_floor)))
+        centered = score_term-score_term.amax(1,keepdim=True)
         probabilities = (config.teacher_score_power*centered).softmax(1)
+        eligible = logits.amax(1)>=0 if classifier.adaptive_margin else torch.ones_like(logits[:,0],dtype=torch.bool)
+        probabilities = torch.where(eligible[:,None],probabilities,1/size)
         if not (probabilities>0).all():
             raise FloatingPointError('Acquisition index probabilities must be positive; reduce teacher-score-power')
         indices = torch.multinomial(probabilities,1,replacement=True,generator=index_rng).squeeze(1)
@@ -79,8 +91,69 @@ class AcquisitionPanel:
                        acquisition_selection_ess=probabilities.square().sum(1).reciprocal().mean().item(),
                        acquisition_weight_ess=(scaled.sum().square()/scaled.square().sum()).item(),
                        acquisition_weight_max=weights.max().item())
+        metrics['acquisition_teacher_anchors'] = eligible.sum().item()
+        keys = ('acquisition_score_p10','acquisition_score_p50','acquisition_score_p90','acquisition_score_p99')
+        metrics.update(zip(keys,torch.quantile(scores.flatten(),scores.new_tensor([.1,.5,.9,.99])).tolist(),strict=True))
+        p50,p90 = torch.quantile(scores.amax(1),scores.new_tensor([.5,.9])).tolist()
+        metrics.update(acquisition_anchor_max_score_p50=p50,acquisition_anchor_max_score_p90=p90)
         return cls(panel[indices],log_probs[indices].sum(-1,dtype=torch.double),weights,
-                   baseline,old_prefixes,metrics)
+                   baseline,old_prefixes,metrics,logits.gather(1,indices[:,None]).squeeze(1)>=0)
+
+    @classmethod
+    def reject(cls, classifier, behavior, baseline, old_prefixes, panel_rng, index_rng):
+        config = classifier.config
+        size = config.teacher_candidates
+        latent = next(behavior.parameters()).new_empty(size,0)
+        margin = classifier.margin/classifier.s0
+        beta = config.teacher_score_power
+        pilot = behavior.sample(latent,generator=panel_rng)
+        pilot_scores = classifier.model.panel_logits(pilot,baseline,margin).double().sigmoid()
+        log_mean_accept = (beta*(pilot_scores-1)).logsumexp(1)-math.log(size)
+        endpoints = torch.empty_like(baseline)
+        old_joint = log_mean_accept.new_empty(len(baseline))
+        weights = torch.ones_like(old_joint)
+        prediction = torch.empty(len(baseline),device=baseline.device,dtype=torch.bool)
+        pending = torch.arange(len(baseline),device=baseline.device)
+        blocks = 0
+        for _ in range(config.acquisition_max_blocks):
+            if not len(pending):
+                break
+            blocks += 1
+            proposals,logs = behavior.sample(latent,return_action_log_probs=True,generator=panel_rng)
+            scores = classifier.model.panel_logits(proposals,baseline[pending],margin).double().sigmoid()
+            log_accept = beta*(scores-1)
+            accepted = torch.rand(scores.shape,device=scores.device,dtype=scores.dtype,
+                                  generator=index_rng).log()<log_accept
+            found = accepted.any(1)
+            first = accepted.long().argmax(1)[found]
+            rows = pending[found]
+            endpoints[rows] = proposals[first]
+            old_joint[rows] = logs[first].sum(-1,dtype=torch.double)
+            prediction[rows] = scores[found,first]>=.5
+            # The pilot is independent of the accepted sample and estimates E_q[a].
+            weights[rows] = (log_mean_accept[rows]-log_accept[found,first]).exp()
+            pending = pending[~found]
+        if len(pending):
+            fallback,logs = behavior.sample(latent.new_empty(len(pending),0),
+                                            return_action_log_probs=True,generator=panel_rng)
+            endpoints[pending] = fallback
+            old_joint[pending] = logs.sum(-1,dtype=torch.double)
+            prediction[pending] = classifier.model(fallback,baseline[pending],margin)>=0
+        if not weights.isfinite().all() or not (weights>0).all():
+            raise FloatingPointError('Invalid rejection importance weights; reduce teacher-score-power')
+        scaled = weights/weights.max()
+        metrics = dict(acquisition_baseline_samples=len(baseline),
+                       acquisition_panel_samples=size*(1+blocks)+len(pending),
+                       acquisition_rejection_blocks=blocks,acquisition_rejection_fallbacks=len(pending),
+                       acquisition_teacher_anchors=len(baseline)-len(pending),
+                       acquisition_acceptance_estimate_mean=log_mean_accept.exp().mean().item(),
+                       acquisition_acceptance_estimate_min=log_mean_accept.exp().min().item(),
+                       acquisition_weight_ess=(scaled.sum().square()/scaled.square().sum()).item(),
+                       acquisition_weight_max=weights.max().item())
+        for key,value in zip(('acquisition_score_p10','acquisition_score_p50','acquisition_score_p90','acquisition_score_p99'),
+                             torch.quantile(pilot_scores.flatten(),pilot_scores.new_tensor([.1,.5,.9,.99])).tolist(),strict=True):
+            metrics[key] = value
+        return cls(endpoints,old_joint,weights,baseline,old_prefixes,metrics,prediction)
 
 
 def smoothed_log_event(logits, floor):
@@ -119,13 +192,14 @@ def sampled_endpoint_nll_batches(policy, endpoints, chunk_size, *, orders=None, 
         yield -joint_log_probs(policy,endpoints[rows],None if orders is None else orders[rows]).sum()/denominator
 
 
-def _classifier_log_event(classifier, solutions, thresholds):
+def _classifier_log_event(classifier, solutions, thresholds, *, return_eligible=False):
     chunk = classifier.config.likelihood_chunk_size
     logits = torch.cat([classifier.logits(xs,ys) for xs,ys in
                         zip(solutions.split(chunk),thresholds.split(chunk),strict=True)])
     if not torch.isfinite(logits).all():
         raise FloatingPointError('Nonfinite classifier logits in teacher actor')
-    return smoothed_log_event(logits,classifier.config.teacher_prob_floor)
+    scores = smoothed_log_event(logits,classifier.config.teacher_prob_floor)
+    return (scores,logits>=0) if return_eligible else scores
 
 
 @dataclass(frozen=True)
@@ -134,6 +208,7 @@ class SampledTeacherContext:
     weights: torch.Tensor
     novel: torch.Tensor
     metrics: dict
+    anchor_indices: torch.Tensor | None = None
 
     def sample_indices(self, count, rng):
         return torch.multinomial(self.weights,count,replacement=True,generator=rng)
@@ -157,11 +232,21 @@ class SampledTeacherContext:
 
         started = perf_counter()
         batch = len(thresholds)
-        log_event = _classifier_log_event(classifier,pool.repeat(batch,1),
-                                        thresholds.repeat_interleave(count)).reshape(batch,count)
+        log_event,credible = _classifier_log_event(classifier,pool.repeat(batch,1),
+                                        thresholds.repeat_interleave(count),return_eligible=True)
+        log_event = log_event.reshape(batch,count)
+        anchor_indices = None
+        if config.classifier_margin_schedule=='warmup-range':
+            anchor_indices = credible.reshape(batch,count).any(1).nonzero(as_tuple=True)[0].cpu()
+            if not len(anchor_indices):
+                return None
+            log_event = log_event[anchor_indices.to(log_event.device)]
+        log_event = log_event*config.teacher_score_power
         log_z = log_event.logsumexp(dim=1)-math.log(count)
+        if not log_z.isfinite().all():
+            raise FloatingPointError('Nonfinite teacher scores; reduce teacher-score-power')
         weights = log_event.softmax(dim=1).cpu()
-        floor_fraction = (math.log(config.teacher_prob_floor)-log_z).exp()
+        floor_fraction = (config.teacher_score_power*math.log(config.teacher_prob_floor)-log_z).exp()
         scoring_seconds = perf_counter()-started
         keys = solution_keys(pool)
         novel = torch.tensor([key not in classifier.known_fitness for key in keys])
@@ -175,7 +260,7 @@ class SampledTeacherContext:
             teacher_floor_fraction_max=floor_fraction.max().item(),
             teacher_log_z_min=log_z.min().item(),teacher_log_z_mean=log_z.mean().item(),
             teacher_log_z_max=log_z.max().item())
-        return cls(pool,weights,novel,metrics)
+        return cls(pool,weights,novel,metrics,anchor_indices)
 
 
 @dataclass(frozen=True)
@@ -192,6 +277,8 @@ class ImprovementTeacherContext:
     behavior_log_probs: torch.Tensor
     advantages: torch.Tensor
     actor_normalizer: int | None = None
+    audit_endpoints: torch.Tensor | None = None
+    anchor_indices: torch.Tensor | None = None
 
     @classmethod
     @torch.no_grad()
@@ -222,7 +309,7 @@ class ImprovementTeacherContext:
     @classmethod
     @torch.no_grad()
     def prepare(cls, classifier, behavior, latents, thresholds, component_rng, proposal_rng,
-                endpoint_rng, behavior_rng):
+                endpoint_rng, behavior_rng, *, audit_rng=None):
         config = classifier.config
         batch = len(latents)
         candidates,_ = _proposal(behavior,latents,classifier.action_sizes,config,component_rng,proposal_rng)
@@ -233,10 +320,27 @@ class ImprovementTeacherContext:
                               for xs in solutions.split(config.likelihood_chunk_size)])
 
         old_candidate = behavior_log_probs(support)[inverse].reshape(batch,-1)
-        log_event = _classifier_log_event(classifier,candidates,
-            thresholds.repeat_interleave(config.teacher_candidates)).reshape_as(old_candidate)
+        log_event,credible = _classifier_log_event(classifier,candidates,
+            thresholds.repeat_interleave(config.teacher_candidates),return_eligible=True)
+        log_event = log_event.reshape_as(old_candidate)
+        anchor_indices = None
+        if config.classifier_margin_schedule=='warmup-range':
+            anchor_indices = credible.reshape_as(old_candidate).any(1).nonzero(as_tuple=True)[0].cpu()
+            if not len(anchor_indices):
+                return None
+            thresholds = thresholds[anchor_indices.to(thresholds.device)]
+            rows = anchor_indices.to(candidates.device)
+            candidates = candidates.reshape(batch,-1,candidates.shape[-1])[rows].flatten(0,1)
+            inverse = inverse.reshape_as(old_candidate)[rows].flatten()
+            old_candidate,log_event = old_candidate[rows],log_event[rows]
+            batch = len(rows)
         weights,log_z,log_importance = importance_teacher(
             old_candidate,log_event,classifier.action_sizes,config.teacher_uniform_prob)
+        audit_endpoints = None
+        if audit_rng is not None:
+            indices = torch.multinomial(weights.cpu(),1,generator=audit_rng).to(candidates.device)
+            audit_endpoints = candidates.reshape(batch,weights.shape[1],-1)[
+                torch.arange(batch,device=candidates.device),indices[:,0]]
         if not torch.cat((log_z,old_candidate.flatten())).isfinite().all():
             raise FloatingPointError('Nonfinite behavior likelihood or importance normalizer in teacher actor')
 
@@ -271,4 +375,5 @@ class ImprovementTeacherContext:
         metrics.update(teacher_advantage_mean=advantage.mean().item(),teacher_advantage_std=advantage.std(unbiased=False).item(),
             teacher_advantage_min=advantage.min().item(),teacher_advantage_max=advantage.max().item(),
             teacher_actor_samples=sample_count)
-        return cls(support,mass,metrics,samples,old_samples,advantage)
+        return cls(support,mass,metrics,samples,old_samples,advantage,audit_endpoints=audit_endpoints,
+                   anchor_indices=anchor_indices)

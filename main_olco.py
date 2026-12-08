@@ -69,10 +69,14 @@ class Config:
     teacher_candidates: int | None = None
     teacher_actor_samples: int = 256
     teacher_prob_floor: float = .0001
-    teacher_score_power: float = 1.
+    teacher_score_power: float | None = None
+    teacher_score_transform: str = 'auto'
+    acquisition_sampler: str = 'panel'
+    acquisition_max_blocks: int = 8
     teacher_warmup_actor: str = 'fresh-ppo'
     transfer_grad_ratio: float = .25
     transfer_delta: float = 0.
+    classifier_margin_schedule: str = 'auto'
     transfer_margin_schedule: str = 'fixed'
     transfer_margin_retain: float = .8
     transfer_margin_anchor_fraction: float = .8
@@ -104,6 +108,12 @@ class Config:
     threads: int = 1
 
     def __post_init__(self):
+        if self.teacher_score_transform=='auto':
+            self.teacher_score_transform = 'exponential' if self.uses_acquisition_ppo else 'power'
+        if self.teacher_score_power is None:
+            self.teacher_score_power = 100. if self.teacher_score_transform=='exponential' else 1.
+        if self.classifier_margin_schedule=='auto':
+            self.classifier_margin_schedule = 'fixed' if self.transfer_delta else 'warmup-range'
         if self.transfer_teacher_normalization is None:
             self.transfer_teacher_normalization = 'elite-zscore' if self.uses_empirical_teacher_ppo else 'rank'
         if self.ppo_kl_coef is None:
@@ -199,6 +209,8 @@ class Config:
         return 'rank' if self.reward=='auto' else self.reward
 
     def validate(self):
+        if self.transfer_teacher=='classifier' and self.classifier_margin_schedule=='warmup-range' and self.transfer_delta:
+            raise ValueError('Use --classifier-margin-schedule fixed with a nonzero --transfer-delta')
         if self.history_context and (self.actor_objective!='teacher-nll' or
                                      min(self.history_window,self.history_hidden,self.history_dim)<1):
             raise ValueError('OLCO history context requires teacher-NLL and positive history dimensions')
@@ -252,6 +264,17 @@ class Config:
             raise ValueError('Hybrid sampled classifier teacher requires --latent-dim 0')
         if self.transfer_teacher=='classifier' and not 0<self.teacher_prob_floor<=1:
             raise ValueError('teacher-prob-floor must lie in (0,1]')
+        if not math.isfinite(self.teacher_score_power) or self.teacher_score_power<=0:
+            raise ValueError('teacher-score-power must be finite and positive')
+        if self.teacher_score_transform=='exponential' and not self.uses_acquisition_ppo:
+            raise ValueError('Exponential teacher scores require acquisition PPO')
+        if self.acquisition_max_blocks<1:
+            raise ValueError('acquisition-max-blocks must be positive')
+        if self.acquisition_sampler=='rejection' and (
+                not self.uses_acquisition_ppo or self.teacher_score_transform!='exponential'):
+            raise ValueError('Rejection sampling requires acquisition PPO with exponential teacher scores')
+        if self.teacher_score_power!=1 and not (self.uses_acquisition_ppo or self.uses_sampled_teacher):
+            raise ValueError('Nondefault teacher-score-power requires acquisition PPO or a sampled classifier NLL teacher')
         if self.teacher_order=='random' and self.actor_objective!='teacher-nll':
             raise ValueError('--teacher-order random requires --actor-objective teacher-nll')
         if self.uses_acquisition_ppo:
@@ -259,8 +282,6 @@ class Config:
                     or self.classifier_signal!='fitness' or self.reward not in ('auto','rank')
                     or self.teacher_warmup_actor!='fresh-ppo'):
                 raise ValueError('Acquisition PPO requires classifier teacher, behavior prior, fitness labels, rank reward and fresh-PPO warmup')
-            if not math.isfinite(self.teacher_score_power) or self.teacher_score_power<=0:
-                raise ValueError('teacher-score-power must be finite and positive')
         if self.uses_teacher_actor:
             if pairwise or self.latent_dim!=0:
                 raise ValueError('Teacher actors require --training-objective conditional-transfer and --latent-dim 0')
@@ -339,8 +360,13 @@ class Config:
         if self.uses_acquisition_ppo:
             for key in ('teacher_uniform_prob','teacher_actor_samples','transfer_samples'):
                 saved.pop(key)
-        else:
+        elif not self.uses_sampled_teacher or self.teacher_score_power==1:
             saved.pop('teacher_score_power')
+        if not self.uses_acquisition_ppo:
+            saved.pop('teacher_score_transform')
+        if self.acquisition_sampler=='panel':
+            saved.pop('acquisition_sampler')
+            saved.pop('acquisition_max_blocks')
         if self.classifier_signal=='fitness':
             for key in ('classifier_signal','classifier_rank_window','classifier_rank_rho','classifier_rank_kappa'):
                 saved.pop(key)
@@ -354,6 +380,9 @@ class Config:
 
 CHOICES = {
     'teacher_evaluation': ('synthetic','verified'),
+    'classifier_margin_schedule': ('auto','warmup-range','fixed'),
+    'teacher_score_transform': ('auto','power','exponential'),
+    'acquisition_sampler': ('panel','rejection'),
     'classifier_signal': ('fitness','rank'),
     'teacher_prior': ('behavior','uniform'),
     'teacher_order': ('natural','random'),
@@ -386,7 +415,8 @@ HELP = {
     'gate_expert_lr': 'Per-round expert gate learning rate',
     'actor_objective': 'Hybrid transfer, teacher joint NLL, or teacher joint PPO',
     'teacher_actor_samples': 'Independent behavior draws for the teacher-PPO actor only',
-    'teacher_score_power': 'Positive exponent on floored pairwise classifier probabilities for acquisition PPO',
+    'teacher_score_power': 'Positive beta for teacher score weighting (100 for exponential, 1 for power)',
+    'teacher_score_transform': 'Acquisition PPO weighting transform (default exponential)',
     'teacher_prob_floor': 'Positive additive smoothing mass for classifier event probabilities',
     'teacher_warmup_actor': 'Update rule before the classifier is ready',
     'pairwise_source': 'All fresh pairs, optionally with one past elite draw per fresh solution',
@@ -425,6 +455,7 @@ HELP = {
     'teacher_candidates': 'Shared pool size for sampled teachers (128), candidates per anchor for teacher-PPO (64)',
     'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
     'transfer_delta': 'Strict raw-fitness improvement margin',
+    'classifier_margin_schedule': 'Classifier margin: warmup-range decays from 0.10 to 0.02 times the warmup range; fixed uses transfer-delta',
     'transfer_margin_schedule': 'Fixed margin or adaptive empirical retained prior mass',
     'transfer_margin_retain': 'Required retained mass fraction per protected anchor',
     'transfer_margin_anchor_fraction': 'Required fraction of protected anchors with positive base mass',
@@ -465,7 +496,7 @@ def parser():
         if field.name=='history_context':
             cli.add_argument('--history-context',action='store_true',help='Condition the policy on past evaluated populations')
             continue
-        value_type = (float if field.name in ('transfer_scale','ppo_kl_coef') else
+        value_type = (float if field.name in ('transfer_scale','ppo_kl_coef','teacher_score_power') else
                       int if field.name in ('teacher_candidates','transfer_samples') else
                       type(default) if default is not None else str)
         cli.add_argument('--'+field.name.replace('_','-'), type=value_type, default=default,

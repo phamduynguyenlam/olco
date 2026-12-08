@@ -30,6 +30,7 @@ def test_permuted_rollout_and_teacher_forcing_agree(sizes):
 
 def test_random_order_nll_resamples_training_orders_and_preserves_kl_reference(tmp_path,monkeypatch):
     config = Config(actor_objective='teacher-nll',teacher_order='random',transfer_teacher='classifier',
+                    classifier_margin_schedule='fixed',
                     n=8,epistasis=1,teacher_candidates=32,teacher_actor_samples=12,transfer_samples=2,
                     classifier_hidden=6,classifier_steps=2,classifier_batch_size=8,classifier_warmup_fe=5,
                     batch_size=5,ppo_epochs=3,hidden=5,layers=1,device='cpu',budget=10,
