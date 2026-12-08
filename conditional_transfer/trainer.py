@@ -56,7 +56,7 @@ def train_acquisition_ppo(policy, optimizer, panel, rewards, config):
         acquisition_rank_reward_mean=rewards.mean().item(),
         acquisition_rank_reward_std=rewards.std(unbiased=False).item())
 
-def train_variational_nll(policy, optimizer, classifier, baseline, component_rng, proposal_rng, endpoint_rng):
+def train_variational_nll(policy, optimizer, classifier, behavior, baseline, component_rng, proposal_rng, endpoint_rng):
     config = classifier.config
     margin = classifier.margin
     ess, pool_scores = [],[]
@@ -64,8 +64,9 @@ def train_variational_nll(policy, optimizer, classifier, baseline, component_rng
     chosen_score = baseline.new_zeros((),dtype=torch.double)
     steps = 0
     for _ in range(config.variational_refreshes):
-        snapshot = deepcopy(policy).eval().requires_grad_(False)
-        panel = VariationalPanel.prepare(classifier,snapshot,baseline,margin,component_rng,proposal_rng)
+        snapshot = (deepcopy(policy).eval().requires_grad_(False)
+                    if config.variational_proposal=='snapshot-mixture' else behavior)
+        panel = VariationalPanel.prepare(classifier,snapshot,behavior,baseline,margin,component_rng,proposal_rng)
         proposal_seconds += panel.proposal_seconds
         scoring_seconds += panel.scoring_seconds
         ess.append(panel.weights.square().sum(1).reciprocal())

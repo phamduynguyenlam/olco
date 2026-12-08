@@ -1,0 +1,96 @@
+fe: 5000
+queries: 5000
+objective_evaluations: 5000
+unique_solutions: 2300
+duplicates: 2700
+duplicate_rate: 0.54
+policy_arch: "continuous-ar"
+step: 500
+best: 838.0
+mean_reward: 825.2000122070312
+transfer_classifier_tau: 16.093
+transfer_classifier_warmup_range: 798.0
+transfer_classifier_ready: true
+transfer_classifier_status: "ready"
+transfer_classifier_past_fe: 4990
+transfer_classifier_train_size: 1848
+transfer_classifier_validation_size: 452
+transfer_classifier_steps: 50
+transfer_classifier_train_bce: 0.038145011505112056
+transfer_classifier_train_brier: 0.011794031095923856
+transfer_classifier_train_accuracy: 0.98421875
+transfer_classifier_validation_bce: 0.016822267323732376
+transfer_classifier_validation_brier: 0.003913518041372299
+transfer_classifier_validation_accuracy: 1.0
+transfer_classifier_threshold_mean: 0.0
+transfer_classifier_threshold_std: 133.4995988326175
+transfer_classifier_fit_seconds: 0.13977570002316497
+transfer_threshold_min: null
+transfer_threshold_mean: null
+transfer_threshold_max: null
+transfer_classifier_rank_reference_size: null
+transfer_classifier_rank_percentile_mean: null
+transfer_classifier_rank_margin_mean: null
+actor_objective: "variational-nll"
+variational_status: "active"
+policy_loss: 4.347047791816294
+grad_norm: 0.0008951679777343541
+variational_refreshes: 4
+variational_adam_steps: 20
+variational_candidate_draws: 512
+variational_importance_ess: 119.22651602752022
+variational_importance_ess_by_anchor: "127.584,127.926,118.101,59.8236,127.926,126.173,127.926,120.954,127.926,127.926"
+variational_max_weight: 0.12374125009950686
+variational_pool_score_mean: 0.22060680081943518
+variational_selected_score_mean: 0.2540259592171298
+variational_proposal_seconds: 0.36953209998318925
+variational_scoring_seconds: 0.0035404999798629433
+variational_actor_seconds: 0.12477819999912754
+variational_baseline_samples: 10
+variational_final_sampling_seconds: 0.0935485000081826
+generator_updates: 10600
+population_unique_fraction: 0.3
+elapsed: 527.756921799999
+architecture_id: "continuous-ar-v1"
+objective: "teacher-improvement"
+objective_id: "variational-nll-v1"
+optimizer: "adam"
+parameter_counts:
+  backbone: 1033984
+  latent: 0
+  total: 1033984
+parameter_count: 1033984
+alphabet_size: 2
+effective_reward: "none-after-warmup"
+effective_baseline: "none"
+surrogate: "joint sampled-endpoint NLL"
+actor_surrogate_clipping: "off"
+ratio_scope: "none"
+kl_direction: "none"
+teacher_order: "natural"
+kl_scope: "none"
+kl_estimator: "none"
+kl_reduction: "none"
+warmup_kl_direction: "old||live"
+probability_convention: "softmax plus uniform mixture"
+order: "fixed-natural"
+input_encoding: "masked-onehot+visibility+target-embedding+linear-latent"
+combiner_type: "per-variable-prefix-mlp+variable-linear-latent"
+effective_latent_dim: 0
+replay_variant: "none"
+transfer_teacher: "classifier"
+classifier_signal: "fitness"
+teacher_prior: "behavior"
+actor_estimator: "self-normalized-importance-sampled-endpoint-nll"
+classifier_type: "pairwise"
+started_at: "2026-12-08T22:33:32.340717+07:00"
+time_zone: "Asia/Saigon"
+architecture: "continuous-ar-v1"
+out: "runs\\olco-variational-nll-7684db_qubo128-t5-puboi-i1-s0_20261208-223332-340717"
+best_solution: [1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1]
+best_by_fe:
+  1000: 760.0
+  2000: 790.0
+  5000: 838.0
+native_objective_score: 838.0
+instance_id: "puboi_evo_n_128_t_5_i_1"

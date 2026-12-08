@@ -194,6 +194,8 @@ VARIATIONAL_FIELDS = (
 
 
 def uniform_mixture_log_prob(snapshot_logs, log_uniform, epsilon):
+    if epsilon==0:
+        return snapshot_logs
     uniform = snapshot_logs.new_full(snapshot_logs.shape,log_uniform)
     if epsilon==1:
         return uniform
@@ -201,8 +203,12 @@ def uniform_mixture_log_prob(snapshot_logs, log_uniform, epsilon):
 
 
 @torch.no_grad()
-def variational_weights(scores, proposal_logs, log_uniform, beta):
-    return (log_uniform-proposal_logs.detach()+beta*scores.detach()).softmax(dim=-1)
+def variational_weights(scores, proposal_logs, target_logs, beta):
+    logits = beta*scores.detach()
+    if proposal_logs is not None:
+        target = target_logs.detach() if isinstance(target_logs,torch.Tensor) else target_logs
+        logits = target-proposal_logs.detach()+logits
+    return logits.softmax(dim=-1)
 
 
 @dataclass(frozen=True)
@@ -215,31 +221,45 @@ class VariationalPanel:
 
     @classmethod
     @torch.no_grad()
-    def prepare(cls, classifier, snapshot, baseline, margin, component_rng, proposal_rng):
+    def prepare(cls, classifier, snapshot, behavior, baseline, margin, component_rng, proposal_rng):
         config = classifier.config
         count = config.teacher_candidates
         epsilon = config.variational_proposal_uniform_prob
         device = baseline.device
         started = perf_counter()
-        uniform = torch.rand(count,generator=component_rng)<epsilon
-        num_uniform = int(uniform.sum())
-        uniform = uniform.to(device)
-        candidates = torch.empty((count,baseline.shape[1]),dtype=torch.long,device=device)
-        if num_uniform:
-            candidates[uniform] = _uniform_solutions(num_uniform,classifier.action_sizes,device,proposal_rng)
-        if num_uniform<count:
-            latent = next(snapshot.parameters()).new_empty(count-num_uniform,0)
-            candidates[~uniform] = snapshot.sample(latent,generator=proposal_rng)
+        if config.variational_proposal=='behavior':
+            latent = next(behavior.parameters()).new_empty(count,0)
+            candidates = behavior.sample(latent,generator=proposal_rng)
+        else:
+            uniform = torch.rand(count,generator=component_rng)<epsilon
+            num_uniform = int(uniform.sum())
+            uniform = uniform.to(device)
+            candidates = torch.empty((count,baseline.shape[1]),dtype=torch.long,device=device)
+            if num_uniform:
+                candidates[uniform] = _uniform_solutions(num_uniform,classifier.action_sizes,device,proposal_rng)
+            if num_uniform<count:
+                latent = next(snapshot.parameters()).new_empty(count-num_uniform,0)
+                candidates[~uniform] = snapshot.sample(latent,generator=proposal_rng)
         if candidates.is_cuda:
             torch.cuda.synchronize(device)
         proposal_seconds = perf_counter()-started
         started = perf_counter()
         log_uniform = -sum(math.log(size) for size in classifier.action_sizes)
-        snapshot_logs = torch.cat([joint_log_probs(snapshot,chunk)
-                                   for chunk in candidates.split(config.likelihood_chunk_size)])
-        proposal_logs = uniform_mixture_log_prob(snapshot_logs,log_uniform,epsilon)
+        proposal_logs = target_logs = None
+        if config.variational_proposal=='snapshot-mixture' or config.teacher_prior!='behavior':
+            chunks = candidates.split(config.likelihood_chunk_size)
+            if config.variational_proposal=='snapshot-mixture':
+                if epsilon==1:
+                    proposal_logs = torch.full((count,),log_uniform,device=device,dtype=torch.double)
+                else:
+                    snapshot_logs = torch.cat([joint_log_probs(snapshot,chunk) for chunk in chunks])
+                    proposal_logs = uniform_mixture_log_prob(snapshot_logs,log_uniform,epsilon)
+            else:
+                proposal_logs = torch.cat([joint_log_probs(behavior,chunk) for chunk in chunks])
+            target_logs = (log_uniform if config.teacher_prior=='uniform' else
+                           torch.cat([joint_log_probs(behavior,chunk) for chunk in chunks]))
         scores = classifier.model.panel_logits(candidates,baseline,margin/classifier.s0).double().sigmoid()
-        weights = variational_weights(scores,proposal_logs,log_uniform,config.teacher_score_power)
+        weights = variational_weights(scores,proposal_logs,target_logs,config.teacher_score_power)
         if not weights.isfinite().all():
             raise FloatingPointError('Nonfinite variational teacher weights')
         return cls(candidates,weights,scores,proposal_seconds,perf_counter()-started)

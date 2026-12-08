@@ -33,7 +33,7 @@ def config_log_values(config, out):
                   'transfer_teacher','transfer_delta','batch_size','budget')
         if config['actor_objective']=='variational-nll':
             fields += ('actor_estimator','classifier_type','teacher_prior','teacher_candidates','teacher_score_power',
-                       'transfer_samples','variational_proposal_uniform_prob','variational_refreshes',
+                       'transfer_samples','variational_proposal','variational_proposal_uniform_prob','variational_refreshes',
                        'variational_steps_per_refresh','classifier_steps','classifier_warmup_fe')
         elif config['actor_objective']=='acquisition-ppo':
             fields += ('actor_estimator','classifier_type','teacher_prior','teacher_candidates','teacher_score_power','teacher_score_transform',

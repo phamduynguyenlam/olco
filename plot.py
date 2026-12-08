@@ -87,7 +87,9 @@ def method(config):
                 f"/rho={config['classifier_rank_rho']:g}/kappa={config['classifier_rank_kappa']:g}")
     if config.get('actor_objective','hybrid')!='hybrid':
         if config.get('actor_objective')=='variational-nll':
-            return (f"variational-nll/M={config['teacher_candidates']}/beta={config['teacher_score_power']:g}"
+            return (f"variational-nll/prior={config['teacher_prior']}"
+                    f"/proposal={config.get('variational_proposal','snapshot-mixture')}"
+                    f"/M={config['teacher_candidates']}/beta={config['teacher_score_power']:g}"
                     f"/eps={config['variational_proposal_uniform_prob']:g}"
                     f"/updates={config['variational_refreshes']}x{config['variational_steps_per_refresh']}"
                     f"/draws={config['transfer_samples']}/lr={config['lr']:g}{margin_label}")

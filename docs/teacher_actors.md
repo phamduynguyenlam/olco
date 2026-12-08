@@ -27,6 +27,13 @@ proposal uniform probability 0.1, four refreshes, five Adam steps per refresh,
 and learning rate 0.0001. The configuration and the seed/population-derived
 random streams are reproducible from population-boundary checkpoints.
 
+With `--teacher-prior behavior`, the frozen round behavior is the target
+prior. The default proposal for that target is also behavior, so each
+anchor's weights are simply the softmax of beta times the raw sigmoid
+classifier scores. A new panel is drawn at each refresh from the same
+frozen policy. With `--variational-proposal snapshot-mixture`, the target
+stays frozen and the weights include `log_behavior - log_proposal`.
+
 ## Acquisition PPO
 
 All classifier teachers default to `--classifier-margin-schedule warmup-range`.

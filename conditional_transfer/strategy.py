@@ -120,7 +120,7 @@ class ConditionalOLCO:
                 raise ValueError('Checkpoint acquisition settings do not match strategy')
         if self.config.uses_variational_nll:
             fields = ('teacher_score_power','teacher_candidates','transfer_delta','transfer_samples','budget',
-                      'variational_proposal_uniform_prob','variational_refreshes','variational_steps_per_refresh')
+                      'variational_proposal','variational_proposal_uniform_prob','variational_refreshes','variational_steps_per_refresh')
             if any(getattr(saved,key)!=getattr(self.config,key) for key in fields):
                 raise ValueError('Checkpoint variational settings do not match strategy')
         if (saved.transfer_teacher,saved.transfer_margin_schedule)!=(self.config.transfer_teacher,self.config.transfer_margin_schedule):
@@ -157,7 +157,7 @@ class ConditionalOLCO:
             if metrics['transfer_classifier_ready']:
                 baseline = self._behavior.sample(latent,generator=self.rng(50,latent.device))
                 self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
-                updates,inner = train_variational_nll(self.policy,self.optimizer,self.classifier,baseline,
+                updates,inner = train_variational_nll(self.policy,self.optimizer,self.classifier,self._behavior,baseline,
                     self.rng(51),self.rng(52,latent.device),self.rng(53,latent.device))
                 started = perf_counter()
                 X = self.policy.sample(latent,generator=self.rng(54,latent.device))

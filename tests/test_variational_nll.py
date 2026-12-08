@@ -1,5 +1,6 @@
 import math
 
+import pytest
 import torch
 
 from conditional_transfer.improvement_teacher import uniform_mixture_log_prob, variational_weights
@@ -13,6 +14,7 @@ from utils.logging_utils import EvaluationCounter
 def test_uniform_mixture_and_corrected_target():
     snapshot = torch.tensor([.75,.25],dtype=torch.double)
     log_uniform = -math.log(2)
+    torch.testing.assert_close(uniform_mixture_log_prob(snapshot.log(),log_uniform,0.),snapshot.log())
     log_proposal = uniform_mixture_log_prob(snapshot.log(),log_uniform,.2)
     torch.testing.assert_close(log_proposal.exp(),torch.tensor([.7,.3],dtype=torch.double))
     # Enumerate a panel with exactly the proposal's relative multiplicities.
@@ -24,12 +26,27 @@ def test_uniform_mixture_and_corrected_target():
     assert not weights.requires_grad
 
 
-def test_variational_fits_before_oracle_and_restores_round(tmp_path,monkeypatch):
+def test_behavior_prior_cancels_only_with_same_proposal():
+    scores = torch.tensor([[.2,.8],[.7,.3]],dtype=torch.double,requires_grad=True)
+    direct = variational_weights(scores,None,None,5.)
+    torch.testing.assert_close(direct,(5*scores.detach()).softmax(1))
+    old = torch.tensor([.8,.2],dtype=torch.double).log().requires_grad_()
+    proposal = torch.tensor([.3,.7],dtype=torch.double).log().requires_grad_()
+    corrected = variational_weights(scores,proposal,old,5.)
+    torch.testing.assert_close(corrected,(old.detach()-proposal.detach()+5*scores.detach()).softmax(1))
+    assert not direct.requires_grad and not corrected.requires_grad
+
+
+@pytest.mark.parametrize(('prior','proposal'),[('uniform','auto'),('behavior','auto'),('behavior','snapshot-mixture')])
+def test_variational_fits_before_oracle_and_restores_round(tmp_path,monkeypatch,prior,proposal):
     config = Config(actor_objective='variational-nll',transfer_teacher='classifier',n=6,epistasis=1,
                     budget=13,batch_size=4,hidden=5,layers=1,ppo_epochs=2,device='cpu',
                     classifier_steps=2,classifier_warmup_fe=4,classifier_batch_size=5,teacher_candidates=8,
-                    variational_refreshes=2,variational_steps_per_refresh=2,out=str(tmp_path/'run')).validate()
-    assert (config.teacher_prior,config.teacher_score_power,config.lr)==('uniform',10.,.0001)
+                    teacher_prior=prior,variational_proposal=proposal,variational_refreshes=2,
+                    variational_steps_per_refresh=2,out=str(tmp_path/'run')).validate()
+    assert (config.teacher_prior,config.teacher_score_power,config.lr)==(prior,10.,.0001)
+    if proposal=='auto':
+        assert config.variational_proposal==('behavior' if prior=='behavior' else 'snapshot-mixture')
     calls = []
     evaluate = EvaluationCounter.evaluate
     sample = ConditionalOLCO.sample_solutions

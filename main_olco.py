@@ -74,6 +74,7 @@ class Config:
     acquisition_sampler: str = 'panel'
     acquisition_max_blocks: int = 8
     variational_proposal_uniform_prob: float = .1
+    variational_proposal: str = 'auto'
     variational_refreshes: int = 4
     variational_steps_per_refresh: int = 5
     teacher_warmup_actor: str = 'fresh-ppo'
@@ -113,6 +114,8 @@ class Config:
     def __post_init__(self):
         if self.teacher_prior is None:
             self.teacher_prior = 'uniform' if self.uses_variational_nll else 'behavior'
+        if self.uses_variational_nll and self.variational_proposal=='auto':
+            self.variational_proposal = 'behavior' if self.teacher_prior=='behavior' else 'snapshot-mixture'
         if self.lr is None:
             self.lr = .0001 if self.uses_variational_nll else .001
         if self.teacher_score_transform=='auto':
@@ -283,12 +286,12 @@ class Config:
         if self.teacher_score_transform=='exponential' and not (self.uses_acquisition_ppo or self.uses_variational_nll):
             raise ValueError('Exponential teacher scores require acquisition PPO or variational NLL')
         if self.uses_variational_nll:
-            if (self.transfer_teacher,self.teacher_prior,self.teacher_score_transform,self.classifier_signal,
-                self.teacher_warmup_actor)!=('classifier','uniform','exponential','fitness','fresh-ppo'):
-                raise ValueError('Variational NLL requires a pairwise classifier, uniform target, exponential scores and fresh-PPO warmup')
-            if not 0<self.variational_proposal_uniform_prob<=1 or min(
+            if (self.transfer_teacher,self.teacher_score_transform,self.classifier_signal,
+                self.teacher_warmup_actor)!=('classifier','exponential','fitness','fresh-ppo'):
+                raise ValueError('Variational NLL requires a pairwise classifier, exponential scores and fresh-PPO warmup')
+            if not 0<=self.variational_proposal_uniform_prob<=1 or min(
                     self.variational_refreshes,self.variational_steps_per_refresh)<1:
-                raise ValueError('Variational NLL requires positive refresh counts and uniform proposal probability in (0,1]')
+                raise ValueError('Variational NLL requires positive refresh counts and uniform proposal probability in [0,1]')
         if self.acquisition_max_blocks<1:
             raise ValueError('acquisition-max-blocks must be positive')
         if self.acquisition_sampler=='rejection' and (
@@ -386,7 +389,7 @@ class Config:
         if not (self.uses_acquisition_ppo or self.uses_variational_nll):
             saved.pop('teacher_score_transform')
         if not self.uses_variational_nll:
-            for key in ('variational_proposal_uniform_prob','variational_refreshes','variational_steps_per_refresh'):
+            for key in ('variational_proposal','variational_proposal_uniform_prob','variational_refreshes','variational_steps_per_refresh'):
                 saved.pop(key)
         if self.acquisition_sampler=='panel':
             saved.pop('acquisition_sampler')
@@ -409,6 +412,7 @@ CHOICES = {
     'acquisition_sampler': ('panel','rejection'),
     'classifier_signal': ('fitness','rank'),
     'teacher_prior': ('behavior','uniform'),
+    'variational_proposal': ('auto','behavior','snapshot-mixture'),
     'teacher_order': ('natural','random'),
     'training_objective': ('conditional-transfer','pairwise',EXPERT_OBJECTIVE),
     'actor_objective': ('hybrid','teacher-nll','teacher-ppo','acquisition-ppo','variational-nll'),
@@ -432,7 +436,8 @@ HELP = {
     'classifier_rank_window': 'Number of prior evaluation attempts in the rank reference window',
     'classifier_rank_rho': 'Maximum classifier percentile increase on the [0,1] scale',
     'classifier_rank_kappa': 'Fraction of remaining percentile headroom allowed as margin',
-    'teacher_prior': 'Shared candidate pool prior for sampled classifier teachers',
+    'teacher_prior': 'Teacher target prior for variational NLL; candidate pool prior for other sampled teachers',
+    'variational_proposal': 'Variational candidate source (default behavior for behavior targets; snapshot-mixture otherwise)',
     'teacher_order': 'Natural order or independent uniform generation and teacher-NLL orders',
     'training_objective': 'Conditional transfer, joint pairwise policy improvement, or two-expert mixture PPO',
     'value_expert_lr': 'Per-round statistical action-table learning rate',
