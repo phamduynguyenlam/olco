@@ -5,6 +5,34 @@ Use `--actor-objective teacher-nll` or `teacher-ppo` with
 keeps the existing conditional-transfer path. The pairwise objective is
 available separately.
 
+## Acquisition PPO
+
+Select `--actor-objective acquisition-ppo --transfer-teacher classifier` with
+fixed order and no latent. The pairwise classifier sees two solutions and
+the raw-fitness margin `--transfer-delta`. It trains on past evaluated pairs
+with label \(1[f(x)\ge f(y)+\tau]\). Both endpoints of a training pair come
+from training keys, and both endpoints of a validation pair come from
+held-out keys. Classifier weights and Adam state carry across populations.
+
+After the fresh-PPO warmup, draw one unevaluated behavior anchor per
+evaluation and one independent shared behavior panel of `--teacher-candidates`
+entries. Each anchor selects an index from the panel with probability
+proportional to its floored classifier probability raised to
+`--teacher-score-power` (default 1). Duplicate panel entries remain
+separate indices. Only the selected endpoints use evaluations, including
+when the same endpoint is selected multiple times.
+
+The endpoint reward is its signed empirical midrank against all evaluations
+from earlier populations. For the selected index \(J_i\), the actor uses the
+joint likelihood ratio \(q_\theta(X_{J_i})/q_b(X_{J_i})\) and fixed weight
+\(1/(M g_{iJ_i})\). The loss averages the weighted surrogate over the selected
+draws. PPO clipping applies to the likelihood ratio when enabled.
+The behavior-to-live KL sums action probabilities on the prefixes of the
+unevaluated anchors, with a sum over variables and a mean over anchors.
+The classifier, rewards, behavior likelihoods and index weights stay fixed
+during the actor updates. The checkpoint retains classifier weights,
+optimizer and evaluation history at the population boundary.
+
 ## Empirical archive teacher for PPO
 
 Select `--actor-objective teacher-ppo --transfer-teacher empirical`. This

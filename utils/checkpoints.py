@@ -142,9 +142,10 @@ def load_checkpoint(path, device='cpu'):
         if 'classifier_teacher' not in payload:
             raise ValueError('Checkpoint is missing classifier teacher state')
         if config.replay_coef>0:
-            from conditional_transfer.classifier import ClassifierTeacher
+            from conditional_transfer.classifier import ClassifierTeacher, PairwiseClassifierTeacher
             action_sizes = policy.action_sizes or (policy.alphabet_size,)*config.n
-            classifier = ClassifierTeacher(config,action_sizes,device)
+            classifier_type = PairwiseClassifierTeacher if config.uses_acquisition_ppo else ClassifierTeacher
+            classifier = classifier_type(config,action_sizes,device)
             classifier.load_state_dict(payload['classifier_teacher'])
             if 'counter' in payload and classifier.past_fe!=payload['counter'].evaluations:
                 raise ValueError('Classifier checkpoint history does not match objective evaluations')

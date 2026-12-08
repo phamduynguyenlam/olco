@@ -18,6 +18,11 @@ def joint_teacher_pg_terms(ratio, advantages, clip_epsilon=None):
     return -weighted
 
 
+def acquisition_ppo_actor(ratio, rewards, weights, clip_epsilon=None):
+    """Average over draws with detached inverse selection weights."""
+    return (weights.detach()*joint_teacher_pg_terms(ratio,rewards,clip_epsilon)).mean()
+
+
 def fresh_prefix_kl(live, behavior):
     """Sum action and variable KL(behavior || live), then average fresh rows."""
     behavior = behavior.detach().double()

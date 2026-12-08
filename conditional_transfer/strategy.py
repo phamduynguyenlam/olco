@@ -10,12 +10,12 @@ from utils.elite_replay import EliteReplayBuffer
 from utils.logging_utils import restore_rng_state
 from utils.rewards import rank_advantages
 from utils.olco_utils import make_policy
-from .classifier import CLASSIFIER_FIELDS, ClassifierTeacher
-from .improvement_teacher import (TEACHER_NLL_FIELDS, TEACHER_SELECTION_FIELDS,
+from .classifier import CLASSIFIER_FIELDS, ClassifierTeacher, PairwiseClassifierTeacher
+from .improvement_teacher import (AcquisitionPanel, TEACHER_NLL_FIELDS, TEACHER_SELECTION_FIELDS,
                                   ImprovementTeacherContext, SampledTeacherContext, VerifiedTeacherEndpoints)
 from .margin import MARGIN_FIELDS, RetainedMassMargin
 from .scale import RecentFitnessScale
-from .trainer import train_improvement_teacher, train_pairwise, train_same_generation
+from .trainer import train_acquisition_ppo, train_improvement_teacher, train_pairwise, train_same_generation
 from conditional_transfer.teacher import TRANSFER_FIELDS, ConditionalTransferContext
 
 
@@ -39,13 +39,15 @@ class ConditionalOLCO:
                                                selection=config.replay_selection,action_sizes=self.policy.action_sizes)
                               if config.uses_replay_buffer else None)
         action_sizes = self.policy.action_sizes or (alphabet_size,)*config.n
-        self.classifier = (ClassifierTeacher(config,action_sizes,device)
+        classifier_type = PairwiseClassifierTeacher if config.uses_acquisition_ppo else ClassifierTeacher
+        self.classifier = (classifier_type(config,action_sizes,device)
                            if conditional and config.transfer_teacher=='classifier' and config.replay_coef>0 else None)
         self.margin_schedule = (RetainedMassMargin(config)
                                 if conditional and config.transfer_margin_schedule=='retained-mass'
                                 and config.replay_coef>0 else None)
         self.population = self.generator_updates = 0
         self._rollout = self._behavior = None
+        self._acquisition = None
 
     def rng(self, stream, device='cpu'):
         seed = (self.config.seed+104729*self.population+1000000007*stream)%(2**63-1)
@@ -75,6 +77,10 @@ class ConditionalOLCO:
             raise ValueError('Checkpoint teacher prior does not match strategy')
         if saved.classifier_signal!=self.config.classifier_signal:
             raise ValueError('Checkpoint classifier signal does not match strategy')
+        if self.config.uses_acquisition_ppo:
+            fields = ('teacher_score_power','teacher_prob_floor','teacher_candidates','transfer_delta')
+            if any(getattr(saved,key)!=getattr(self.config,key) for key in fields):
+                raise ValueError('Checkpoint acquisition settings do not match strategy')
         if (saved.transfer_teacher,saved.transfer_margin_schedule)!=(self.config.transfer_teacher,self.config.transfer_margin_schedule):
             raise ValueError('Checkpoint teacher mode or margin schedule does not match strategy')
         self.policy.load_state_dict(payload['policy'])
@@ -89,6 +95,7 @@ class ConditionalOLCO:
             self.margin_schedule.load_state_dict(payload['margin_schedule'])
         self.population,self.generator_updates = payload['population'],payload['generator_updates']
         self._rollout = self._behavior = None
+        self._acquisition = None
         restore_rng_state(payload)
 
     def sample_solutions(self, batch_size=None):
@@ -96,6 +103,8 @@ class ConditionalOLCO:
         d = self.config.latent_dim
         latent = (torch.randn(count,d,generator=self.rng(25)).to(self.device) if d
                   else next(self.policy.parameters()).new_empty(count,0))
+        if self.config.uses_acquisition_ppo:
+            sampling_started = perf_counter()
         self._behavior = deepcopy(self.policy).eval().requires_grad_(False)
         if self.config.history_context:
             self.policy.history.snapshot()
@@ -115,6 +124,21 @@ class ConditionalOLCO:
                     old,self._expert_neural = self._behavior.score_behavior(X,latent)
                 else:
                     old = self._behavior.action_logits(X,latent,order=order).log_softmax(-1).detach()
+        if self.config.uses_acquisition_ppo:
+            if X.is_cuda:
+                torch.cuda.synchronize(X.device)
+            baseline_seconds = perf_counter()-sampling_started
+            metrics = self.classifier.fit(None,self.rng(30),self.rng(34))
+            acquisition_started = perf_counter()
+            ready = metrics['transfer_classifier_ready']
+            self._acquisition = (AcquisitionPanel.select(self.classifier,self._behavior,X,old,
+                                 self.rng(44,X.device),self.rng(45,X.device)) if ready else None)
+            if ready:
+                X = self._acquisition.endpoints
+                metrics.update(self._acquisition.metrics)
+            self._acquisition_metrics = dict(metrics,actor_objective=self.config.actor_objective,
+                acquisition_status='active' if ready else metrics['transfer_classifier_status'],
+                acquisition_sampling_seconds=baseline_seconds+perf_counter()-acquisition_started)
         self._rollout = X,latent,old,order
         return X
 
@@ -141,6 +165,16 @@ class ConditionalOLCO:
             self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
             count,metrics = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,self.config,None)
             metrics.update(expert_stats)
+        elif self.config.uses_acquisition_ppo:
+            self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
+            started = perf_counter()
+            if self._acquisition is None:
+                count,metrics = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,self.config,None)
+            else:
+                rank = self.classifier.rank_rewards(rewards)
+                count,metrics = train_acquisition_ppo(self.policy,self.optimizer,self._acquisition,rank,self.config)
+            metrics.update(self._acquisition_metrics,acquisition_actor_seconds=perf_counter()-started)
+            self.classifier.observe(X,rewards)
         elif self.config.uses_teacher_actor:
             count,metrics = self._update_teacher_actor(X,rewards,latent,old,order)
         elif self.config.uses_hybrid_classifier:
@@ -161,6 +195,7 @@ class ConditionalOLCO:
             self.replay_buffer.add(evaluated_X,evaluated_rewards,latent,self.population)
         self.population += 1
         self._rollout = self._behavior = None
+        self._acquisition = None
         return {**metrics,'generator_updates':self.generator_updates,
                 'population_unique_fraction':len(evaluated_X.unique(dim=0))/len(evaluated_X)}
 

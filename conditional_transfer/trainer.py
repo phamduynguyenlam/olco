@@ -4,7 +4,7 @@ import math
 import torch
 
 from utils.continuous_policy import sample_orders
-from utils.loss import (fresh_prefix_kl, joint_teacher_nll, joint_teacher_pg_terms,
+from utils.loss import (acquisition_ppo_actor, fresh_prefix_kl, joint_teacher_nll, joint_teacher_pg_terms,
                         per_bit_surrogate_loss, relative_transfer_loss)
 from utils.optim import clip_joint_grad_norm
 from utils.rewards import rank_advantages
@@ -26,6 +26,33 @@ def adam_step(loss, policy, optimizer, grad_clip):
     optimizer.step()
     return norm
 
+
+def train_acquisition_ppo(policy, optimizer, panel, rewards, config):
+    epsilon = config.ppo_clip if config.resolved_surrogate_clipping=='on' else None
+    latent = next(policy.parameters()).new_empty(len(panel.baseline),0)
+
+    def losses():
+        ratio = (joint_log_probs(policy,panel.endpoints)-panel.old_joint.detach()).exp()
+        actor = acquisition_ppo_actor(ratio,rewards,panel.weights,epsilon)
+        live = policy.action_logits(panel.baseline,latent).log_softmax(-1)
+        kl = fresh_prefix_kl(live,panel.old_prefixes)
+        return actor,kl,ratio
+
+    for _ in range(config.ppo_epochs):
+        optimizer.zero_grad(set_to_none=True)
+        actor,kl,_ = losses()
+        norm = adam_step(actor+config.ppo_kl_coef*kl,policy,optimizer,config.grad_clip)
+    with torch.no_grad():
+        actor,kl,ratio = losses()
+        penalty = config.ppo_kl_coef*kl
+        clipped = 0. if epsilon is None else ((ratio<1-epsilon)|(ratio>1+epsilon)).double().mean().item()
+        if not torch.isfinite(actor+penalty):
+            raise FloatingPointError('Nonfinite acquisition PPO diagnostics')
+    return config.ppo_epochs,dict(policy_loss=(actor+penalty).item(),kl=kl.item(),kl_penalty=penalty.item(),
+        grad_norm=norm.item(),ppo_actor_loss=actor.item(),ppo_clip_fraction=clipped,
+        ratio_mean=ratio.mean().item(),ratio_max=ratio.max().item(),
+        acquisition_rank_reward_mean=rewards.mean().item(),
+        acquisition_rank_reward_std=rewards.std(unbiased=False).item())
 
 def train_improvement_teacher(policy, optimizer, context, config, *, X, latents, old, order,
                               order_rng=None, endpoint_rng=None, diagnostic_rng=None):

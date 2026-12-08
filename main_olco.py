@@ -69,6 +69,7 @@ class Config:
     teacher_candidates: int | None = None
     teacher_actor_samples: int = 256
     teacher_prob_floor: float = .0001
+    teacher_score_power: float = 1.
     teacher_warmup_actor: str = 'fresh-ppo'
     transfer_grad_ratio: float = .25
     transfer_delta: float = 0.
@@ -120,6 +121,8 @@ class Config:
 
     @property
     def trainer_objective_id(self):
+        if self.uses_acquisition_ppo:
+            return 'acquisition-ppo-v1'
         if self.uses_empirical_teacher_ppo:
             return 'teacher-ppo-empirical-v1'
         if self.teacher_order=='random':
@@ -165,6 +168,10 @@ class Config:
     @property
     def uses_teacher_actor(self):
         return self.actor_objective!='hybrid'
+
+    @property
+    def uses_acquisition_ppo(self):
+        return self.actor_objective=='acquisition-ppo'
 
     @property
     def uses_empirical_teacher_ppo(self):
@@ -247,6 +254,13 @@ class Config:
             raise ValueError('teacher-prob-floor must lie in (0,1]')
         if self.teacher_order=='random' and self.actor_objective!='teacher-nll':
             raise ValueError('--teacher-order random requires --actor-objective teacher-nll')
+        if self.uses_acquisition_ppo:
+            if (self.transfer_teacher!='classifier' or self.teacher_prior!='behavior'
+                    or self.classifier_signal!='fitness' or self.reward not in ('auto','rank')
+                    or self.teacher_warmup_actor!='fresh-ppo'):
+                raise ValueError('Acquisition PPO requires classifier teacher, behavior prior, fitness labels, rank reward and fresh-PPO warmup')
+            if not math.isfinite(self.teacher_score_power) or self.teacher_score_power<=0:
+                raise ValueError('teacher-score-power must be finite and positive')
         if self.uses_teacher_actor:
             if pairwise or self.latent_dim!=0:
                 raise ValueError('Teacher actors require --training-objective conditional-transfer and --latent-dim 0')
@@ -322,6 +336,11 @@ class Config:
             saved.pop('teacher_prior')
         if self.uses_empirical_teacher_ppo:
             saved.pop('teacher_uniform_prob')
+        if self.uses_acquisition_ppo:
+            for key in ('teacher_uniform_prob','teacher_actor_samples','transfer_samples'):
+                saved.pop(key)
+        else:
+            saved.pop('teacher_score_power')
         if self.classifier_signal=='fitness':
             for key in ('classifier_signal','classifier_rank_window','classifier_rank_rho','classifier_rank_kappa'):
                 saved.pop(key)
@@ -339,7 +358,7 @@ CHOICES = {
     'teacher_prior': ('behavior','uniform'),
     'teacher_order': ('natural','random'),
     'training_objective': ('conditional-transfer','pairwise',EXPERT_OBJECTIVE),
-    'actor_objective': ('hybrid','teacher-nll','teacher-ppo'),
+    'actor_objective': ('hybrid','teacher-nll','teacher-ppo','acquisition-ppo'),
     'teacher_warmup_actor': ('fresh-ppo','skip'),
     'pairwise_source': ('fresh','fresh-replay'),
     'problem': ('qubo','nk','nk3','bot','nasbench101'),
@@ -367,6 +386,7 @@ HELP = {
     'gate_expert_lr': 'Per-round expert gate learning rate',
     'actor_objective': 'Hybrid transfer, teacher joint NLL, or teacher joint PPO',
     'teacher_actor_samples': 'Independent behavior draws for the teacher-PPO actor only',
+    'teacher_score_power': 'Positive exponent on floored pairwise classifier probabilities for acquisition PPO',
     'teacher_prob_floor': 'Positive additive smoothing mass for classifier event probabilities',
     'teacher_warmup_actor': 'Update rule before the classifier is ready',
     'pairwise_source': 'All fresh pairs, optionally with one past elite draw per fresh solution',

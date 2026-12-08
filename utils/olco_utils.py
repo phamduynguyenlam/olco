@@ -46,7 +46,8 @@ def policy_metadata(policy, config):
             'effective_latent_dim':config.latent_dim,
         }
     if config.uses_teacher_actor:
-        is_ppo = config.actor_objective=='teacher-ppo'
+        acquisition = config.uses_acquisition_ppo
+        is_ppo = config.actor_objective=='teacher-ppo' or acquisition
         empirical = config.uses_empirical_teacher_ppo
         return {
             'architecture_id':ARCHITECTURE,'policy_arch':POLICY_ARCH,'objective':TEACHER_OBJECTIVE,
@@ -54,13 +55,16 @@ def policy_metadata(policy, config):
             'optimizer':'adam','parameter_counts':counts,'parameter_count':counts['total'],
             'alphabet_size':policy.alphabet_size,
             **({'action_sizes':list(policy.action_sizes)} if policy.action_sizes is not None else {}),
-            'effective_reward':'strict-fitness-improvement' if empirical else 'smoothed-classifier-event',
-            'effective_baseline':'unit' if is_ppo else 'none',
-            'surrogate':'joint teacher PPO' if is_ppo else 'joint teacher NLL',
+            'effective_reward':('pre-round empirical midrank' if acquisition else
+                                'strict-fitness-improvement' if empirical else 'smoothed-classifier-event'),
+            'effective_baseline':'unit' if is_ppo and not acquisition else 'none',
+            'surrogate':('joint acquisition PPO' if acquisition else
+                         'joint teacher PPO' if is_ppo else 'joint teacher NLL'),
             'actor_surrogate_clipping':config.resolved_surrogate_clipping if is_ppo else 'off',
             'ratio_scope':'joint' if is_ppo else 'none','kl_direction':'behavior||live','teacher_order':config.teacher_order,
             'kl_scope':'order-and-solution' if config.teacher_order=='random' else 'solution',
-            'kl_estimator':'exact-action-sum-on-fresh-prefixes','kl_reduction':'sum-variables-mean-batch',
+            'kl_estimator':('exact-action-sum-on-acquisition-baseline-prefixes' if acquisition else
+                            'exact-action-sum-on-fresh-prefixes'),'kl_reduction':'sum-variables-mean-batch',
             'warmup_kl_direction':'old||live' if config.teacher_warmup_actor=='fresh-ppo' else 'none',
             'probability_convention':'softmax plus uniform mixture',
             'order':'uniform-per-solution' if config.teacher_order=='random' else 'fixed-natural',
@@ -68,8 +72,9 @@ def policy_metadata(policy, config):
             'effective_latent_dim':0,'replay_variant':config.replay_variant,
             'transfer_teacher':config.transfer_teacher,
             'classifier_signal':config.classifier_signal,
-            'teacher_prior':('finite-elite-archive' if empirical else
+            'teacher_prior':('behavior' if acquisition else 'finite-elite-archive' if empirical else
                              'importance-corrected whole-solution mixture' if is_ppo else config.teacher_prior),
+            **({'actor_estimator':'inverse-panel-index-probability','classifier_type':'pairwise'} if acquisition else {}),
             **({'actor_estimator':'exact-support-plus-behavior-complement',
                 'transfer_teacher_normalization':config.transfer_teacher_normalization} if empirical else {}),
         }

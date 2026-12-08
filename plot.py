@@ -83,6 +83,11 @@ def method(config):
         rank = (f"/classifier-rank={config['classifier_rank_window']}"
                 f"/rho={config['classifier_rank_rho']:g}/kappa={config['classifier_rank_kappa']:g}")
     if config.get('actor_objective','hybrid')!='hybrid':
+        if config.get('actor_objective')=='acquisition-ppo':
+            return (f"acquisition-ppo/M={config['teacher_candidates']}/power={config['teacher_score_power']:g}"
+                    f"/floor={config['teacher_prob_floor']:g}/delta={config['transfer_delta']:g}"
+                    f"/kl={config['ppo_kl_coef']:g}/clip={config['actor_surrogate_clipping']}"
+                    f"/width={config['hidden']}/layers={config['layers']}/lr={config['lr']:g}")
         if config.get('objective_id')=='teacher-ppo-empirical-v1':
             return (f"teacher-ppo/empirical/{config['transfer_teacher_normalization']}"
                     f"/T={config['replay_temperature']:g}/pool={config['replay_pool_size']}"

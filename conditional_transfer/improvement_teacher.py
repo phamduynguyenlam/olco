@@ -34,6 +34,54 @@ TEACHER_NLL_FIELDS = (
     'teacher_floor_fraction_max',
 )
 
+ACQUISITION_FIELDS = (
+    'acquisition_status','acquisition_baseline_samples','acquisition_panel_samples',
+    'acquisition_selection_ess','acquisition_weight_ess','acquisition_weight_max',
+    'acquisition_rank_reward_mean','acquisition_rank_reward_std',
+    'acquisition_sampling_seconds','acquisition_actor_seconds',
+)
+
+
+def acquisition_index_weights(probabilities, indices):
+    selected = probabilities.gather(1,indices[:,None]).squeeze(1)
+    return (probabilities.shape[1]*selected).reciprocal()
+
+
+@dataclass(frozen=True)
+class AcquisitionPanel:
+    endpoints: torch.Tensor
+    old_joint: torch.Tensor
+    weights: torch.Tensor
+    baseline: torch.Tensor
+    old_prefixes: torch.Tensor
+    metrics: dict
+
+    @classmethod
+    @torch.no_grad()
+    def select(cls, classifier, behavior, baseline, old_prefixes, panel_rng, index_rng):
+        config = classifier.config
+        size = config.teacher_candidates
+        latent = next(behavior.parameters()).new_empty(size,0)
+        panel,log_probs = behavior.sample(latent,return_action_log_probs=True,generator=panel_rng)
+        logits = classifier.model.panel_logits(panel,baseline,config.transfer_delta/classifier.s0)
+        log_score = F.logsigmoid(logits.double()).clamp_min(math.log(config.teacher_prob_floor))
+        centered = log_score-log_score.amax(1,keepdim=True)
+        probabilities = (config.teacher_score_power*centered).softmax(1)
+        if not (probabilities>0).all():
+            raise FloatingPointError('Acquisition index probabilities must be positive; reduce teacher-score-power')
+        indices = torch.multinomial(probabilities,1,replacement=True,generator=index_rng).squeeze(1)
+        weights = acquisition_index_weights(probabilities,indices)
+        if not weights.isfinite().all():
+            raise FloatingPointError('Nonfinite acquisition importance weights; reduce teacher-score-power')
+        # Use rescaled weights only for ESS so squaring large weights cannot overflow.
+        scaled = weights/weights.max()
+        metrics = dict(acquisition_baseline_samples=len(baseline),acquisition_panel_samples=size,
+                       acquisition_selection_ess=probabilities.square().sum(1).reciprocal().mean().item(),
+                       acquisition_weight_ess=(scaled.sum().square()/scaled.square().sum()).item(),
+                       acquisition_weight_max=weights.max().item())
+        return cls(panel[indices],log_probs[indices].sum(-1,dtype=torch.double),weights,
+                   baseline,old_prefixes,metrics)
+
 
 def smoothed_log_event(logits, floor):
     log_event = F.logsigmoid(logits.double())

@@ -53,13 +53,15 @@ class ImprovementClassifier(nn.Module):
 
 class ClassifierTeacher:
     """Round-boundary state for the classifier, optimizer and supervised history."""
+    model_type = ImprovementClassifier
+
     def __init__(self, config, action_sizes, device):
         self.config, self.action_sizes, self.device = config,tuple(action_sizes),torch.device(device)
         self.stochastic = config.problem=='nasbench101'
         # Construct on CPU without advancing the rollout RNG on any device.
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(config.seed+1000000007*35)
-            self.model = ImprovementClassifier(self.action_sizes,config.classifier_hidden)
+            self.model = self.model_type(self.action_sizes,config.classifier_hidden)
         self.model.to(self.device).eval()
         self.optimizer = torch.optim.Adam(self.model.parameters(),lr=config.classifier_lr)
         self.bce = nn.BCEWithLogitsLoss()
@@ -240,3 +242,81 @@ class ClassifierTeacher:
             raise ValueError('Classifier checkpoint history split mismatch')
         self.past_fe,self.mu0,self.s0 = state['past_fe'],mu0,s0
         self.model.eval()
+
+
+class PairwiseImprovementClassifier(nn.Module):
+    """Shared solution encoder with a directed, margin-conditioned comparison head."""
+    def __init__(self, action_sizes, hidden):
+        super().__init__()
+        self.alphabet_size = max(action_sizes)
+        allowed = torch.arange(self.alphabet_size)<torch.tensor(action_sizes)[:,None]
+        self.register_buffer('features',allowed.flatten().nonzero().flatten(),persistent=False)
+        self.encoder = nn.Sequential(nn.Linear(sum(action_sizes),hidden),nn.SiLU())
+        self.head = nn.Sequential(nn.Linear(2*hidden+1,hidden),nn.SiLU(),nn.Linear(hidden,1))
+
+    def encode(self, solutions):
+        features = F.one_hot(solutions.long(),self.alphabet_size).flatten(1).index_select(1,self.features)
+        return self.encoder(features.to(self.encoder[0].weight.dtype))
+
+    def compare(self, x, y, normalized_margin):
+        margin = x.new_full((*x.shape[:-1],1),normalized_margin)
+        return self.head(torch.cat((x,y,margin),dim=-1)).squeeze(-1)
+
+    def forward(self, x, y, normalized_margin):
+        return self.compare(self.encode(x),self.encode(y),normalized_margin)
+
+    def panel_logits(self, candidates, anchors, normalized_margin):
+        x,y = self.encode(candidates),self.encode(anchors)
+        return self.compare(x[None].expand(len(y),-1,-1),y[:,None].expand(-1,len(x),-1),normalized_margin)
+
+
+class PairwiseClassifierTeacher(ClassifierTeacher):
+    model_type = PairwiseImprovementClassifier
+
+    def __init__(self, config, action_sizes, device):
+        super().__init__(config,action_sizes,device)
+        self.fitness_history = []
+
+    def _start(self):
+        if self.past_fe<self.config.classifier_warmup_fe:
+            return 'warmup'
+        if not self.training:
+            return 'no_training_history'
+        if self.mu0 is None:
+            fitness = torch.tensor([value for _,value in self.training],dtype=torch.double)
+            self.mu0,self.s0 = 0.,max(fitness.std(unbiased=False).item(),1e-7)
+        return 'ready'
+
+    def _pair_metrics(self, split, _anchors, generator, _training_fitness):
+        count = self.config.classifier_batch_size
+        indices = torch.randint(len(split),(2,count),generator=generator).flatten().tolist()
+        keys,fitness = zip(*(split[row] for row in indices),strict=True)
+        solutions = torch.frombuffer(bytearray(b''.join(keys)),dtype=torch.uint8).reshape(2*count,-1).to(self.device)
+        x,y = solutions.chunk(2)
+        fx,fy = torch.tensor(fitness,dtype=torch.double).chunk(2)
+        margin = self.config.transfer_delta
+        labels = (fx>=fy+margin).float().to(self.device)
+        logits = self.model(x,y,margin/self.s0)
+        probs = logits.detach().sigmoid()
+        return self.bce(logits,labels),(probs-labels).square().mean(),((probs>=.5)==labels.bool()).float().mean()
+
+    def observe(self, solutions, rewards):
+        super().observe(solutions,rewards)
+        self.fitness_history.extend(rewards.detach().double().cpu().tolist())
+
+    def rank_rewards(self, rewards):
+        reference = torch.tensor(self.fitness_history,dtype=torch.double).sort().values
+        fitness = rewards.detach().double().cpu()
+        left = torch.searchsorted(reference,fitness)
+        right = torch.searchsorted(reference,fitness,right=True)
+        return ((left+right).double()/len(reference)-1).to(rewards.device)
+
+    def state_dict(self):
+        return {**super().state_dict(),'fitness_history':list(self.fitness_history)}
+
+    def load_state_dict(self, state):
+        super().load_state_dict(state)
+        history = state.get('fitness_history')
+        if not isinstance(history,list) or len(history)!=self.past_fe or not all(map(math.isfinite,history)):
+            raise ValueError('Invalid acquisition classifier fitness history')
+        self.fitness_history = list(history)
