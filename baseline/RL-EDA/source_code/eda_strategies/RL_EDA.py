@@ -101,6 +101,11 @@ class RL_EDA(Abstract_EDA):
             self.generator = RL_EDA_generator((self.nb_instances, self.lambda_, self.N), self.nh,self.lambda_,skeleton=None,cat_sizes= self.dim_variables,linear=False, numberHiddenLayersG=self.numberHiddenLayersG, device=self.device, shareParameters=self.shareParameters).to(self.device)
 
         self.generator.reset_parameters()
+        if hasattr(self,'history_settings'):
+            from history_context import HistoryContext
+            self.generator.history = HistoryContext(nb_instances,self.N,
+                max(self.dim_variables) if self.dim_variables is not None else 2,
+                self.nh,*self.history_settings).to(self.device)
 
 
         if (self.modeCritic):
@@ -161,6 +166,11 @@ class RL_EDA(Abstract_EDA):
 
 
     def sample_solutions(self):
+        history = getattr(self.generator,'history',None)
+        if history is not None:
+            with torch.no_grad():
+                history.snapshot()
+                history.cached = history()
 
 
         if (self.coeff_dropout < 1):
@@ -236,6 +246,14 @@ class RL_EDA(Abstract_EDA):
                     probas = self.first_threshold(probas)
                     probas = - self.second_threshold(-probas)
 
+                    if history is not None:
+                        if i == 0:
+                            self.history_rollout_probs = probas.new_empty(new_pop.shape + probas.shape[2:])
+                        column = order_variables[:, :, i, None]
+                        if self.dim_variables is not None:
+                            column = column.unsqueeze(-1).expand(-1,-1,-1,probas.shape[-1])
+                        self.history_rollout_probs.scatter_(2,column,probas.unsqueeze(2))
+
                     if (self.different_number_of_categories):
                         probas = probas*mask_output2
 
@@ -279,6 +297,7 @@ class RL_EDA(Abstract_EDA):
 
 
     def updateDistribution(self, solutionList, scoreList):
+        history = getattr(self.generator,'history',None)
 
 
 
@@ -314,7 +333,9 @@ class RL_EDA(Abstract_EDA):
         
         sorted_dag = self.DAG.gather(1, indices.unsqueeze(2).unsqueeze(3).repeat([1, 1, self.N, self.N])) 
         
-        sorted_mask_gen = self.mask_gen.gather(1, indices.unsqueeze(2).unsqueeze(3).repeat([1, 1, self.N, self.N])) 
+        # Rollout gathers a target column from [source, target]; packed scoring
+        # needs one row per target so it sees the same sampled prefix.
+        sorted_mask_gen = self.mask_gen.gather(1, indices[:, :, None, None].expand_as(self.mask_gen)).transpose(-1, -2)
 
 
 
@@ -325,9 +346,17 @@ class RL_EDA(Abstract_EDA):
    
         with torch.no_grad():
 
-            init_distributions = self.generator(input_pop.data, sorted_mask_gen, self.mask_categorical).data
-            init_distributions = self.first_threshold(init_distributions)
-            init_distributions = - self.second_threshold(-init_distributions)
+            if history is None:
+                init_distributions = self.generator(input_pop.data, sorted_mask_gen, self.mask_categorical).data
+                init_distributions = self.first_threshold(init_distributions)
+                init_distributions = - self.second_threshold(-init_distributions)
+            else:
+                rollout_probs = self.history_rollout_probs
+                rows = indices.unsqueeze(-1)
+                if self.dim_variables is not None:
+                    rows = rows.unsqueeze(-1)
+                init_distributions = rollout_probs.gather(1,rows.expand_as(rollout_probs))
+                del self.history_rollout_probs
 
 
             if (self.dim_variables is not None):
@@ -363,6 +392,8 @@ class RL_EDA(Abstract_EDA):
         for epoch in pbar:
 
             sade_optimizer.zero_grad()
+            if history is not None:
+                history.cached = None
             
             if(self.learnDAG):
                 orderGenerator_optimizer.zero_grad()
@@ -459,6 +490,8 @@ class RL_EDA(Abstract_EDA):
                             replay_loss_weighted=weighted.detach().item())
 
             global_loss.backward()
+            if history is not None and epoch==self.nb_train-1:
+                history_grad_norm = history.grad_norm()
             if clip:
                 torch.nn.utils.clip_grad_norm_(self.generator.parameters(), clip)
             sade_optimizer.step()
@@ -486,5 +519,9 @@ class RL_EDA(Abstract_EDA):
 
         # OLCO structured logging v1
         self.last_update_metrics = {'policy_loss': global_loss.detach().item(), 'kl': d_kl.detach().item()}
+        if history is not None:
+            self.last_update_metrics.update(history.metrics(),history_encoder_grad_norm=history_grad_norm)
+            history.observe(input_pop,sorted)
+            self.history_optimizer_state = sade_optimizer.state_dict()
         if preference is not None:
             preference.finish(self, input_pop, sorted)

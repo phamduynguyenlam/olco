@@ -8,10 +8,12 @@ def format_line(prefix, values):
 
 def config_log_values(config, out):
     values = {'problem':config['problem'],'instance':config.get('instance_id',config.get('instance'))}
+    if config.get('history_context'):
+        values.update({key:config[key] for key in ('history_context','history_window','history_hidden','history_dim')})
     if config['problem']=='bot':
         values.update({key:config[key] for key in ('n','bot_k','bot_modes','raw_optimum','instance_sha256')})
-    if config.get('training_objective')=='grouped-ppo':
-        fields = ('optimizer','optimizer_state','objective_id','group_ppo_mode','ppo_groups','group_refresh',
+    if config.get('training_objective')=='expert-ppo':
+        fields = ('optimizer','objective_id','value_expert_lr','gate_expert_lr',
                   'ratio_scope','reward','policy_arch','latent_dim','hidden','layers','surrogate_clipping',
                   'ppo_clip','ppo_kl_coef','ppo_entropy_coef','ppo_uniform_mix','ppo_epochs','lr','grad_clip',
                   'batch_size','budget')
@@ -27,12 +29,17 @@ def config_log_values(config, out):
                   'kl_estimator','kl_reduction',
                   'actor_surrogate_clipping','teacher_warmup_actor','warmup_kl_direction','policy_arch',
                   'latent_dim','hidden','layers','ppo_uniform_mix','ppo_epochs','lr','grad_clip','ppo_kl_coef',
-                  'teacher_candidates','teacher_prob_floor',
-                  'transfer_samples','transfer_delta','classifier_hidden','classifier_steps',
-                  'classifier_batch_size','classifier_lr','classifier_warmup_fe','batch_size','budget')
-        if config['actor_objective']=='teacher-ppo':
-            fields += ('teacher_actor_samples','teacher_uniform_prob')
+                  'transfer_teacher','transfer_delta','batch_size','budget')
+        if config.get('actor_estimator')=='exact-support-plus-behavior-complement':
+            fields += ('actor_estimator','teacher_actor_samples','teacher_prior','replay_pool_size',
+                       'replay_capacity','replay_selection','replay_temperature','transfer_teacher_normalization',
+                       'transfer_density_lambda','transfer_margin_schedule')
         else:
+            fields += ('teacher_candidates','teacher_prob_floor','transfer_samples','classifier_hidden',
+                       'classifier_steps','classifier_batch_size','classifier_lr','classifier_warmup_fe')
+        if config['actor_objective']=='teacher-ppo' and config['transfer_teacher']=='classifier':
+            fields += ('teacher_actor_samples','teacher_uniform_prob')
+        elif config['actor_objective']=='teacher-nll':
             fields += ('teacher_prior',)
         if config['actor_objective']=='teacher-ppo' or config['teacher_warmup_actor']=='fresh-ppo':
             fields += ('ppo_clip',)
@@ -103,7 +110,7 @@ def train_log_values(row):
     values.update({key:value for key,value in row.items() if key.startswith(('ppo_','advantage_'))})
     values.update({key:row[key] for key in ('fresh_policy_loss',) if key in row})
     values.update({key:value for key,value in row.items()
-                   if key.startswith(('replay_','transfer_','relative_','pairwise_','teacher_','grouped_'))})
+                   if key.startswith(('replay_','transfer_','relative_','pairwise_','teacher_','expert_','history_'))})
     if 'actor_objective' in row:
         values['actor_objective'] = row['actor_objective']
     bot_fields = ('best_normalized','optimal_modes_seen','optimal_mode_coverage','first_optimum_fe','all_optima_fe')
@@ -113,5 +120,5 @@ def train_log_values(row):
 
 def done_log_values(summary):
     fields = ('fe','best','mean_reward','grad_norm','elapsed','out','transfer_effective_coef','transfer_balance_status',
-              'actor_objective','teacher_status','teacher_actor_loss_total','grouped_updates_per_variable')
+              'actor_objective','teacher_status','teacher_actor_loss_total')
     return {key:summary[key] for key in fields if key in summary}

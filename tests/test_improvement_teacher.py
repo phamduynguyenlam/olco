@@ -1,5 +1,6 @@
 import csv
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -27,6 +28,38 @@ def config(**overrides):
 
 def generator(seed=0):
     return torch.Generator().manual_seed(seed)
+
+
+def test_archive_ppo_integrates_signed_mass_on_support():
+    cfg = config(n=2, actor_objective='teacher-ppo', transfer_teacher='empirical', teacher_actor_samples=4)
+    behavior = ConditionalOLCO(cfg,2,'cpu').policy
+    points = torch.tensor([[0,0],[0,1],[1,0],[1,1]])
+    with torch.no_grad():
+        for parameter in behavior.parameters():
+            parameter.zero_()
+    behavior.sample = lambda *args, **kwargs: points
+    panel = SimpleNamespace(solutions=points[:3],weights=torch.tensor([[.25,.75,0.]],dtype=torch.double),
+                            metrics={'transfer_teacher_ess':1.6})
+    context = ImprovementTeacherContext.from_archive(panel,behavior,torch.empty(1,0),cfg,generator())
+    torch.testing.assert_close(context.behavior_samples,points)
+    torch.testing.assert_close(context.advantages,torch.tensor([0.,.5,-.25,-.25],dtype=torch.double))
+    assert context.actor_normalizer==1
+    assert context.metrics['teacher_archive_support']==2
+
+
+def test_empirical_teacher_ppo_uses_past_archive_only():
+    cfg = config(actor_objective='teacher-ppo', transfer_teacher='empirical')
+    assert cfg.transfer_teacher_normalization=='elite-zscore'
+    strategy = ConditionalOLCO(cfg,2,'cpu')
+    assert strategy.classifier is None
+    first = strategy.sample_solutions()
+    initial = strategy.updateDistribution(first,torch.arange(len(first)).float())
+    assert initial['teacher_status']=='empty_archive'
+    second = strategy.sample_solutions()
+    result = strategy.updateDistribution(second,torch.full((len(second),),-1.))
+    assert result['teacher_status']=='active'
+    assert result['transfer_valid_anchors']==len(second)
+    assert result['teacher_actor_samples']==cfg.teacher_actor_samples
 
 
 @pytest.mark.parametrize('uniform', [0.,.5,1.])

@@ -24,6 +24,7 @@ TEACHER_PPO_FIELDS = (
     'teacher_advantage_mean','teacher_advantage_std','teacher_advantage_min','teacher_advantage_max',
     'teacher_actor_samples','teacher_pg_loss_before','teacher_pg_loss_after',
     'teacher_joint_ratio_mean','teacher_joint_ratio_max','teacher_joint_clip_fraction',
+    'teacher_archive_support','teacher_behavior_outside_archive',
 )
 TEACHER_NLL_FIELDS = (
     'teacher_prior','teacher_pool_draws','teacher_pool_unique','teacher_endpoints_per_anchor',
@@ -142,6 +143,33 @@ class ImprovementTeacherContext:
     behavior_samples: torch.Tensor
     behavior_log_probs: torch.Tensor
     advantages: torch.Tensor
+    actor_normalizer: int | None = None
+
+    @classmethod
+    @torch.no_grad()
+    def from_archive(cls, panel, behavior, latents, config, behavior_rng):
+        # Integrate the signed mass exactly on teacher support, and sample
+        # only the behavior contribution outside that support.
+        mass = panel.weights.mean(0)
+        supported = mass > 0
+        support, mass = panel.solutions[supported], mass[supported]
+        samples = behavior.sample(latents.new_empty(config.teacher_actor_samples,0),generator=behavior_rng)
+        outside = ~(samples[:,None,:]==support[None,:,:]).all(-1).any(-1)
+        actor_solutions = torch.cat((support,samples[outside]))
+        old_logs = torch.cat([joint_log_probs(behavior,xs) for xs in
+                              actor_solutions.split(config.likelihood_chunk_size)]).double()
+        if not old_logs.isfinite().all():
+            raise FloatingPointError('Nonfinite behavior likelihood in empirical teacher-PPO')
+        support_count = len(support)
+        signed_mass = mass-old_logs[:support_count].exp()
+        coefficients = torch.cat((signed_mass,old_logs.new_full(
+            (len(actor_solutions)-support_count,), -1/config.teacher_actor_samples)))
+        metrics = dict(teacher_actor_samples=config.teacher_actor_samples,
+                       teacher_archive_support=support_count,
+                       teacher_behavior_outside_archive=len(actor_solutions)-support_count,
+                       teacher_weight_ess=panel.metrics['transfer_teacher_ess'],
+                       teacher_candidate_novel_fraction=0.,teacher_selected_novel_fraction=0.)
+        return cls(support,mass,metrics,actor_solutions,old_logs,coefficients,1)
 
     @classmethod
     @torch.no_grad()

@@ -50,11 +50,11 @@ def run_directory_name(config, started_at=None):
     bot = dict(bot_k=config.bot_k,bot_modes=config.bot_modes) if config.problem=='bot' else {}
     problem = problem_label(config.problem,config.n,config.epistasis,
                             config.instance_source,config.instance,config.seed,**bot)
-    if config.training_objective=='grouped-ppo':
-        fields = (config.ppo_kl_coef,config.ppo_clip,config.resolved_surrogate_clipping,config.ppo_entropy_coef,
+    if config.training_objective=='expert-ppo':
+        fields = (config.value_expert_lr,config.gate_expert_lr,config.ppo_kl_coef,config.ppo_clip,config.resolved_surrogate_clipping,config.ppo_entropy_coef,
                   config.ppo_epochs,config.ppo_uniform_mix,config.lr,config.hidden,config.layers,config.latent_dim)
         tag = hashlib.sha256(repr(fields).encode()).hexdigest()[:6]
-        return experiment_name(f'olco-group-ppo-{config.group_ppo_mode}-k{config.ppo_groups}-{tag}',problem,started_at)
+        return experiment_name(f'olco-expert-ppo-{tag}',problem,started_at)
     if config.uses_teacher_actor:
         fields = ('transfer_samples','transfer_delta','ppo_kl_coef','ppo_uniform_mix',
                   'ppo_epochs','hidden','layers','lr','grad_clip','batch_size')
@@ -62,12 +62,19 @@ def run_directory_name(config, started_at=None):
                          if key in fields or key.startswith(('classifier_','teacher_')) and
                          key!='teacher_order')
         settings += (config.trainer_objective_id,)
+        if config.uses_empirical_teacher_ppo:
+            settings += tuple((key,value) for key,value in config.to_dict().items() if
+                key.startswith(('replay_','transfer_density_','transfer_margin_')) or key=='transfer_teacher_normalization')
+        if config.history_context:
+            settings += (config.history_window,config.history_hidden,config.history_dim)
         if config.actor_objective=='teacher-ppo' or config.teacher_warmup_actor=='fresh-ppo':
             settings += (config.resolved_surrogate_clipping,config.ppo_clip)
         tag = hashlib.sha256(repr(settings).encode()).hexdigest()[:6]
         order = '-random-order' if config.teacher_order=='random' else ''
-        prior = f'-{config.teacher_prior}' if config.actor_objective=='teacher-nll' else ''
-        return experiment_name(f'olco-{config.actor_objective}{order}{prior}-{tag}',problem,started_at)
+        prior = '-empirical' if config.uses_empirical_teacher_ppo else (
+            f'-{config.teacher_prior}' if config.actor_objective=='teacher-nll' else '')
+        history = '-history' if config.history_context else ''
+        return experiment_name(f'olco-{config.actor_objective}{order}{prior}{history}-{tag}',problem,started_at)
     if config.training_objective=='pairwise':
         fields = ('transfer_eta','transfer_scale_mode','transfer_scale_window','transfer_scale_eps',
                   'transfer_scale_fallback','transfer_scale','hidden','layers','ppo_uniform_mix')
@@ -111,6 +118,8 @@ def run_directory_name(config, started_at=None):
 
 def rl_eda_algorithm(config):
     """Compact soft label; digest distinguishes iteration/chunk settings on Windows."""
+    if getattr(config,'history_context',False):
+        return f'rl-eda-history-w{config.history_window}-h{config.history_hidden}-d{config.history_dim}'
     if getattr(config,'replay_coef',0)>0:
         return 'rl-eda-preference-transfer'
     if config.train_pairing!='sinkhorn-soft':

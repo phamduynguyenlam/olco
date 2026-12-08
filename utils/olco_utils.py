@@ -1,7 +1,8 @@
 """Construct the conditional-transfer policy and describe its training context."""
-from main_olco import (GROUPED_OBJECTIVE, OBJECTIVE, PAIRWISE_OBJECTIVE,
+from main_olco import (EXPERT_OBJECTIVE, OBJECTIVE, PAIRWISE_OBJECTIVE,
                        POLICY_ARCH, REPLAY_VARIANT, TEACHER_OBJECTIVE)
 from .continuous_policy import ContinuousARPolicy
+from .expert_policy import ExpertARPolicy
 
 
 ARCHITECTURE = 'continuous-ar-v1'
@@ -16,38 +17,45 @@ def make_policy(config, alphabet_size, device='cpu'):
         action_sizes = (alphabet_size,)*config.n
     elif alphabet_size!=2:
         raise ValueError('This benchmark requires binary actions')
-    return ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
+    policy_class = ExpertARPolicy if config.training_objective==EXPERT_OBJECTIVE else ContinuousARPolicy
+    policy = policy_class(config.n,config.latent_dim,config.hidden,config.layers,
                               config.embedding_dim,uniform_mix=config.ppo_uniform_mix,
-                              conditioning_seed=config.seed,action_sizes=action_sizes).to(device)
+                              conditioning_seed=config.seed,action_sizes=action_sizes)
+    if config.history_context:
+        from history_context import HistoryContext
+        policy.history = HistoryContext(1,config.n,policy.alphabet_size,config.hidden,
+                                        config.history_window,config.history_hidden,config.history_dim)
+    return policy.to(device)
 
 
 def policy_metadata(policy, config):
     counts = policy.parameter_counts()
-    if config.training_objective==GROUPED_OBJECTIVE:
+    if config.training_objective==EXPERT_OBJECTIVE:
         return {
-            'architecture_id':ARCHITECTURE,'policy_arch':POLICY_ARCH,'objective':GROUPED_OBJECTIVE,
+            'architecture_id':ARCHITECTURE,'policy_arch':POLICY_ARCH,'objective':EXPERT_OBJECTIVE,
             'objective_id':config.trainer_objective_id,'optimizer':'adam',
             'parameter_counts':counts,'parameter_count':counts['total'],
             'alphabet_size':policy.alphabet_size,
             **({'action_sizes':list(policy.action_sizes)} if policy.action_sizes is not None else {}),
             'effective_reward':'rank','effective_baseline':'none',
-            'surrogate':'sequential grouped PPO','surrogate_clipping':config.resolved_surrogate_clipping,
-            'ratio_scope':'per-variable' if config.group_ppo_mode=='per-bit' else 'group-factor-product',
-            'kl_direction':'old||live','ppo_groups':config.ppo_groups,'group_ppo_mode':config.group_ppo_mode,
-            'optimizer_state':'persistent-per-variable','group_refresh':'every-population',
+            'surrogate':'two-expert mixture PPO','surrogate_clipping':config.resolved_surrogate_clipping,
+            'ratio_scope':'per-variable-mixture','kl_direction':'old||live',
+            'value_expert_lr':config.value_expert_lr,'gate_expert_lr':config.gate_expert_lr,
             'order':'fixed-natural','input_encoding':policy.input_encoding,
             'combiner_type':policy.combiner_type,'replay_variant':'none',
             'effective_latent_dim':config.latent_dim,
         }
     if config.uses_teacher_actor:
         is_ppo = config.actor_objective=='teacher-ppo'
+        empirical = config.uses_empirical_teacher_ppo
         return {
             'architecture_id':ARCHITECTURE,'policy_arch':POLICY_ARCH,'objective':TEACHER_OBJECTIVE,
             'objective_id':config.trainer_objective_id,'actor_objective':config.actor_objective,
             'optimizer':'adam','parameter_counts':counts,'parameter_count':counts['total'],
             'alphabet_size':policy.alphabet_size,
             **({'action_sizes':list(policy.action_sizes)} if policy.action_sizes is not None else {}),
-            'effective_reward':'smoothed-classifier-event','effective_baseline':'unit' if is_ppo else 'none',
+            'effective_reward':'strict-fitness-improvement' if empirical else 'smoothed-classifier-event',
+            'effective_baseline':'unit' if is_ppo else 'none',
             'surrogate':'joint teacher PPO' if is_ppo else 'joint teacher NLL',
             'actor_surrogate_clipping':config.resolved_surrogate_clipping if is_ppo else 'off',
             'ratio_scope':'joint' if is_ppo else 'none','kl_direction':'behavior||live','teacher_order':config.teacher_order,
@@ -60,7 +68,10 @@ def policy_metadata(policy, config):
             'effective_latent_dim':0,'replay_variant':config.replay_variant,
             'transfer_teacher':config.transfer_teacher,
             'classifier_signal':config.classifier_signal,
-            'teacher_prior':'importance-corrected whole-solution mixture' if is_ppo else config.teacher_prior,
+            'teacher_prior':('finite-elite-archive' if empirical else
+                             'importance-corrected whole-solution mixture' if is_ppo else config.teacher_prior),
+            **({'actor_estimator':'exact-support-plus-behavior-complement',
+                'transfer_teacher_normalization':config.transfer_teacher_normalization} if empirical else {}),
         }
     if config.training_objective=='pairwise':
         return {

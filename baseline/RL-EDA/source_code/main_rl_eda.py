@@ -77,6 +77,10 @@ if __name__ == '__main__':
     parser.add_argument('--modeCritic', action='store_true')
 
     parser.add_argument('--shareParameters', action='store_true')
+    parser.add_argument('--history-context', action='store_true')
+    parser.add_argument('--history-window', type=int, default=16)
+    parser.add_argument('--history-hidden', type=int, default=32)
+    parser.add_argument('--history-dim', type=int, default=16)
 
     parser.add_argument('--mode_gibbs_sampling', action='store_true')
     parser.add_argument('--nb_sampling_gibbs', type=int, default=10, help='nb_train')
@@ -102,6 +106,12 @@ if __name__ == '__main__':
     from environment.bot import add_bot_options, load_bot_instances, run_bot
     add_bot_options(parser)
     args = parser.parse_args()
+    if args.history_context and (
+            args.type_strategy!='RL_EDA' or args.typeModel!='NeuralNet' or args.isUnivariate
+            or args.shareParameters or args.modeCritic or args.learnOrder or args.mode_gibbs_sampling
+            or args.train_pairing!='independent' or args.replay_coef
+            or min(args.history_window,args.history_hidden,args.history_dim,args.nb_train)<1):
+        parser.error('History context requires the independent neural RL-EDA baseline without replay or critic')
     bot_instances = load_bot_instances(parser, args) if args.type_problem == 'BOT' else None
     nasbench = None
     if args.type_problem == 'nasbench101':
@@ -295,6 +305,8 @@ if __name__ == '__main__':
     strategy = factory.createStrategyEA(typeStrategy, dim, lambda_, alpha, beta, device,  typeModel, numberHiddenLayersG, nh, isUnivariate, dropoutGen, dropoutTrain, withoutCausalMaskTraining, dim_variables, learnOrder, 1, modeCritic, shareParameters, nb_train, coeff_dropout, mode_gibbs_sampling, nb_sampling_gibbs)
     strategy.soft_coupling_chunk_size = args.soft_coupling_chunk_size
     strategy.grad_clip = args.grad_clip
+    if args.history_context:
+        strategy.history_settings = (args.history_window,args.history_hidden,args.history_dim)
     if args.replay_coef>0:
         strategy.preference_replay = RLReplay(args)
     from utils.ot_pairing import PopulationPairing
@@ -346,4 +358,13 @@ if __name__ == '__main__':
                 
 
 
+    if args.history_context:
+        generator = strategy.generator
+        torch.save({
+            'generator': generator.state_dict(),
+            # The upstream generator keeps these layers in a plain list.
+            'hidden_layers': [layer.state_dict() for layer in generator.list_hidden_layer],
+            'optimizer': strategy.history_optimizer_state,
+            'config': vars(args),
+        }, run_logger.out/'checkpoint.pt')
     run_logger.finish()

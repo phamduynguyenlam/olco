@@ -9,7 +9,7 @@ from benchmarks.catalog import resolve_instance_source
 # Retain the recorded objective name for historical conditional-transfer artifacts.
 OBJECTIVE = 'continuous-posterior-ppo-replay'
 PAIRWISE_OBJECTIVE = 'pairwise-policy-improvement'
-GROUPED_OBJECTIVE = 'grouped-ppo'
+EXPERT_OBJECTIVE = 'expert-ppo'
 TEACHER_OBJECTIVE = 'teacher-improvement'
 REPLAY_VARIANT = 'conditional-transfer'
 POLICY_ARCH = 'continuous-ar'
@@ -31,9 +31,13 @@ class Config:
     teacher_prior: str = 'behavior'
     teacher_evaluation: str = 'synthetic'
     pairwise_source: str = 'fresh'
-    ppo_groups: int = 4
-    group_ppo_mode: str = 'corrected'
+    value_expert_lr: float = .1
+    gate_expert_lr: float = .1
     latent_dim: int = 0
+    history_context: bool = False
+    history_window: int = 16
+    history_hidden: int = 32
+    history_dim: int = 16
     fresh_ppo_coef: float = 1.
     surrogate_clipping: str = 'auto'
     utility_scale: float = 200.
@@ -49,7 +53,7 @@ class Config:
     replay_coef: float = 1.
     transfer_weight: str = 'fixed'
     transfer_teacher: str = 'empirical'
-    transfer_teacher_normalization: str = 'rank'
+    transfer_teacher_normalization: str | None = None
     transfer_density_lambda: float = 0.
     transfer_density_bandwidth: float = 4.
     classifier_hidden: int = 128
@@ -99,8 +103,10 @@ class Config:
     threads: int = 1
 
     def __post_init__(self):
+        if self.transfer_teacher_normalization is None:
+            self.transfer_teacher_normalization = 'elite-zscore' if self.uses_empirical_teacher_ppo else 'rank'
         if self.ppo_kl_coef is None:
-            self.ppo_kl_coef = 0. if self.training_objective==GROUPED_OBJECTIVE else 1.
+            self.ppo_kl_coef = 0. if self.training_objective==EXPERT_OBJECTIVE else 1.
         if self.transfer_samples is None:
             self.transfer_samples = 1 if self.teacher_evaluation=='verified' else 2
         if self.teacher_candidates is None:
@@ -114,6 +120,8 @@ class Config:
 
     @property
     def trainer_objective_id(self):
+        if self.uses_empirical_teacher_ppo:
+            return 'teacher-ppo-empirical-v1'
         if self.teacher_order=='random':
             return 'teacher-nll-random-order-v3'
         if self.actor_objective=='teacher-nll':
@@ -125,8 +133,8 @@ class Config:
                     else 'hybrid-classifier-sampled-nll-v1')
         if self.training_objective=='pairwise':
             return f'{PAIRWISE_OBJECTIVE}-v1'
-        if self.training_objective==GROUPED_OBJECTIVE:
-            return f'{GROUPED_OBJECTIVE}-{self.group_ppo_mode}-v1'
+        if self.training_objective==EXPERT_OBJECTIVE:
+            return f'{EXPERT_OBJECTIVE}-v1'
         return f'conditional-transfer-{self.transfer_loss}-v1'
 
     @property
@@ -136,7 +144,9 @@ class Config:
 
     @property
     def uses_replay_buffer(self):
-        if self.uses_teacher_actor or self.training_objective==GROUPED_OBJECTIVE:
+        if self.uses_empirical_teacher_ppo:
+            return True
+        if self.uses_teacher_actor or self.training_objective==EXPERT_OBJECTIVE:
             return False
         if self.training_objective=='pairwise':
             return self.pairwise_source=='fresh-replay'
@@ -144,7 +154,9 @@ class Config:
 
     @property
     def replay_variant(self):
-        if self.uses_teacher_actor or self.training_objective==GROUPED_OBJECTIVE:
+        if self.uses_empirical_teacher_ppo:
+            return 'evaluated-elite-teacher'
+        if self.uses_teacher_actor or self.training_objective==EXPERT_OBJECTIVE:
             return 'none'
         if self.training_objective=='pairwise':
             return 'evaluated-elite-pairs' if self.uses_replay_buffer else 'none'
@@ -153,6 +165,10 @@ class Config:
     @property
     def uses_teacher_actor(self):
         return self.actor_objective!='hybrid'
+
+    @property
+    def uses_empirical_teacher_ppo(self):
+        return self.actor_objective=='teacher-ppo' and self.transfer_teacher=='empirical'
 
     @property
     def uses_hybrid_classifier(self):
@@ -176,6 +192,9 @@ class Config:
         return 'rank' if self.reward=='auto' else self.reward
 
     def validate(self):
+        if self.history_context and (self.actor_objective!='teacher-nll' or
+                                     min(self.history_window,self.history_hidden,self.history_dim)<1):
+            raise ValueError('OLCO history context requires teacher-NLL and positive history dimensions')
         for field, options in CHOICES.items():
             if getattr(self,field) not in options:
                 raise ValueError(f'{field} must be one of {options}')
@@ -198,14 +217,14 @@ class Config:
         if not 0<self.ppo_uniform_mix<1:
             raise ValueError('Uniform mixture must be in (0,1)')
         pairwise = self.training_objective=='pairwise'
-        grouped = self.training_objective==GROUPED_OBJECTIVE
-        if grouped:
+        experts = self.training_objective==EXPERT_OBJECTIVE
+        if experts:
             if (self.uses_teacher_actor or self.transfer_teacher!='empirical' or self.fresh_ppo_coef!=1
                     or self.transfer_loss!='nll' or self.transfer_margin_schedule!='fixed'
                     or self.reward not in ('auto','rank')):
-                raise ValueError('Grouped PPO uses fresh signed-rank PPO and requires the default teacher settings')
-            if type(self.ppo_groups) is not int or not 1<=self.ppo_groups<=self.n:
-                raise ValueError('ppo-groups must be an integer between 1 and n')
+                raise ValueError('Expert PPO uses fresh signed-rank PPO and requires the default teacher settings')
+            if not all(math.isfinite(x) and x>=0 for x in (self.value_expert_lr,self.gate_expert_lr)):
+                raise ValueError('Expert learning rates must be finite and nonnegative')
         if self.classifier_signal=='rank':
             if pairwise or self.transfer_teacher!='classifier':
                 raise ValueError('Rank classifier signal requires a classifier teacher')
@@ -224,15 +243,16 @@ class Config:
                 raise ValueError('Verified teacher evaluation requires exactly one endpoint per anchor')
         if self.uses_hybrid_classifier and self.latent_dim!=0:
             raise ValueError('Hybrid sampled classifier teacher requires --latent-dim 0')
-        if (self.uses_hybrid_classifier or self.uses_teacher_actor) and not 0<self.teacher_prob_floor<=1:
+        if self.transfer_teacher=='classifier' and not 0<self.teacher_prob_floor<=1:
             raise ValueError('teacher-prob-floor must lie in (0,1]')
         if self.teacher_order=='random' and self.actor_objective!='teacher-nll':
             raise ValueError('--teacher-order random requires --actor-objective teacher-nll')
         if self.uses_teacher_actor:
             if pairwise or self.latent_dim!=0:
                 raise ValueError('Teacher actors require --training-objective conditional-transfer and --latent-dim 0')
-            if (self.transfer_teacher,self.transfer_loss,self.transfer_weight)!=('classifier','nll','fixed'):
-                raise ValueError('Teacher actors require classifier teacher, NLL transfer and fixed weighting')
+            if ((self.transfer_loss,self.transfer_weight)!=('nll','fixed')
+                    or self.actor_objective=='teacher-nll' and self.transfer_teacher!='classifier'):
+                raise ValueError('Teacher actors require --transfer-loss nll and fixed weighting; teacher-NLL requires a classifier')
             if (self.fresh_ppo_coef,self.replay_coef,self.ppo_entropy_coef)!=(1.,1.,0.):
                 raise ValueError('Teacher actors require fresh-ppo-coef=1, replay-coef=1 and ppo-entropy-coef=0')
             if self.actor_objective=='teacher-ppo' and (
@@ -300,14 +320,16 @@ class Config:
             saved.pop('teacher_uniform_prob')
         else:
             saved.pop('teacher_prior')
+        if self.uses_empirical_teacher_ppo:
+            saved.pop('teacher_uniform_prob')
         if self.classifier_signal=='fitness':
             for key in ('classifier_signal','classifier_rank_window','classifier_rank_rho','classifier_rank_kappa'):
                 saved.pop(key)
         if self.teacher_evaluation=='synthetic':
             saved.pop('teacher_evaluation')
-        if self.training_objective!=GROUPED_OBJECTIVE:
-            saved.pop('ppo_groups')
-            saved.pop('group_ppo_mode')
+        if self.training_objective!=EXPERT_OBJECTIVE:
+            saved.pop('value_expert_lr')
+            saved.pop('gate_expert_lr')
         return saved
 
 
@@ -316,8 +338,7 @@ CHOICES = {
     'classifier_signal': ('fitness','rank'),
     'teacher_prior': ('behavior','uniform'),
     'teacher_order': ('natural','random'),
-    'training_objective': ('conditional-transfer','pairwise',GROUPED_OBJECTIVE),
-    'group_ppo_mode': ('per-bit','group-ratio','corrected'),
+    'training_objective': ('conditional-transfer','pairwise',EXPERT_OBJECTIVE),
     'actor_objective': ('hybrid','teacher-nll','teacher-ppo'),
     'teacher_warmup_actor': ('fresh-ppo','skip'),
     'pairwise_source': ('fresh','fresh-replay'),
@@ -341,9 +362,9 @@ HELP = {
     'classifier_rank_kappa': 'Fraction of remaining percentile headroom allowed as margin',
     'teacher_prior': 'Shared candidate pool prior for sampled classifier teachers',
     'teacher_order': 'Natural order or independent uniform generation and teacher-NLL orders',
-    'training_objective': 'Conditional transfer, joint pairwise policy improvement, or sequential grouped PPO',
-    'ppo_groups': 'Number of disjoint random variable groups in grouped PPO',
-    'group_ppo_mode': 'Per-variable ratios, group ratios, or group ratios with previous-group correction',
+    'training_objective': 'Conditional transfer, joint pairwise policy improvement, or two-expert mixture PPO',
+    'value_expert_lr': 'Per-round statistical action-table learning rate',
+    'gate_expert_lr': 'Per-round expert gate learning rate',
     'actor_objective': 'Hybrid transfer, teacher joint NLL, or teacher joint PPO',
     'teacher_actor_samples': 'Independent behavior draws for the teacher-PPO actor only',
     'teacher_prob_floor': 'Positive additive smoothing mass for classifier event probabilities',
@@ -360,7 +381,7 @@ HELP = {
     'fresh_ppo_coef': 'Fresh PPO weight (0 trains only on eligible transfers)',
     'surrogate_clipping': 'PPO clipping (auto enables it)',
     'utility_scale': 'Raw-fitness leave-one-out advantage scale',
-    'ppo_kl_coef': 'Old-to-live KL coefficient (defaults to 0 for grouped PPO and 1 otherwise)',
+    'ppo_kl_coef': 'Old-to-live KL coefficient (defaults to 0 for expert PPO and 1 otherwise)',
     'ppo_clip': 'PPO ratio clipping epsilon',
     'ppo_entropy_coef': 'Entropy bonus coefficient',
     'ppo_uniform_mix': 'Uniform action mass (default 0.01)',
@@ -372,7 +393,7 @@ HELP = {
     'replay_coef': 'Transfer coefficient or cap in grad mode (0 trains only with fresh PPO)',
     'transfer_weight': 'Fixed coefficient or population-start gradient balance',
     'transfer_teacher': 'Historical empirical teacher or classifier-guided NLL teacher',
-    'transfer_teacher_normalization': 'Empirical teacher scores (rank is the default)',
+    'transfer_teacher_normalization': 'Empirical teacher scores (default elite-zscore for teacher-PPO, rank for hybrid)',
     'transfer_density_lambda': 'Empirical inverse-density exponent (0 disables density weighting)',
     'transfer_density_bandwidth': 'Empirical density kernel bandwidth in differing variables',
     'classifier_hidden': 'Hidden width of both classifier layers',
@@ -380,7 +401,7 @@ HELP = {
     'classifier_batch_size': 'Classifier training pairs per update and held-out pairs per round',
     'classifier_lr': 'Persistent classifier Adam learning rate',
     'classifier_warmup_fe': 'Past evaluated attempts required before fitting the classifier',
-    'teacher_uniform_prob': 'Whole-solution uniform mixture proposal probability for teacher-PPO only',
+    'teacher_uniform_prob': 'Whole-solution uniform mixture proposal probability for classifier teacher-PPO',
     'teacher_candidates': 'Shared pool size for sampled teachers (128), candidates per anchor for teacher-PPO (64)',
     'transfer_grad_ratio': 'Target initial ratio of weighted transfer to PPO actor gradient norms',
     'transfer_delta': 'Strict raw-fitness improvement margin',
@@ -421,6 +442,9 @@ def parser():
                                   formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     for field in fields(Config):
         default = field.default
+        if field.name=='history_context':
+            cli.add_argument('--history-context',action='store_true',help='Condition the policy on past evaluated populations')
+            continue
         value_type = (float if field.name in ('transfer_scale','ppo_kl_coef') else
                       int if field.name in ('teacher_candidates','transfer_samples') else
                       type(default) if default is not None else str)

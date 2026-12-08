@@ -1,8 +1,54 @@
+from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 import torch
 import pytest
 from scripts.rl_eda_pairing import PopulationPairing, sinkhorn
 from scripts.patch_rl_eda_pairing import pairing_edits
+
+
+def test_old_reference_uses_rollout_prefix_after_fitness_sort():
+    # Run against the vendored utils package rather than OLCO's utils package.
+    root = Path(__file__).resolve().parents[1]
+    script = """
+import sys
+import torch
+from eda_strategies.RL_EDA import RL_EDA
+
+torch.manual_seed(13)
+device = sys.argv[1]
+strategy = RL_EDA(
+    N=8, lambda_=4, alpha=1, beta=1, device=device, typeModel="NeuralNet",
+    numberHiddenLayersG=1, nh=5, isUnivariate=0, dropoutGen=0, dropoutTrain=0,
+    withoutCausalMaskTraining=False, dim_variables=None, learnDAG=False,
+    noise_rescale=1, modeCritic=False, shareParameters=False, nb_train=1,
+    coeff_dropout=1, mode_gibbs_sampling=False, nb_sampling_gibbs=10,
+)
+strategy.reset_learned_parameters(1)
+rollout = torch.empty(1, 4, 8, device=device)
+packed = []
+
+def record(_, inputs, probs):
+    probs = -strategy.second_threshold(-strategy.first_threshold(probs.detach()))
+    if len(inputs) == 4:
+        rollout.scatter_(2, inputs[3].unsqueeze(-1), probs.unsqueeze(-1))
+    else:
+        packed.append(probs)
+
+with strategy.generator.register_forward_hook(record):
+    solutions = strategy.sample_solutions()
+    scores = torch.tensor([[3., 1., 4., 2.]], device=device)
+    strategy.updateDistribution(solutions, scores)
+
+expected = rollout.gather(1, scores.argsort(1).unsqueeze(-1).expand_as(rollout))
+torch.testing.assert_close(packed[0], expected, atol=1e-6, rtol=0)
+print("old reference max error", (packed[0] - expected).abs().max().item())
+"""
+    result = subprocess.run([sys.executable, "-c", script, "cpu"],
+                            cwd=root/"baseline/RL-EDA/source_code",
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def strategy():

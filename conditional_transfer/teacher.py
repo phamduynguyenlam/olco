@@ -83,7 +83,7 @@ class ConditionalTransferContext:
     @classmethod
     @torch.no_grad()
     def prepare(cls, fresh_x, fresh_rewards, elites, config, generator, *, prior_diagnostics=None,
-                archive_solutions=None, margin_schedule=None):
+                archive_solutions=None, margin_schedule=None, exact=False):
         """Build a frozen teacher panel and report prior ESS even without eligible anchors."""
         if not elites:
             return None
@@ -128,7 +128,7 @@ class ConditionalTransferContext:
         gap = ((weights*fitness).sum(-1)-rewards[rows]).mean().item()
         if solutions is None:
             solutions = torch.stack([entry['solution'].detach() for entry in elites])
-        if config.transfer_samples:
+        if config.transfer_samples and not exact:
             columns = torch.multinomial(weights,config.transfer_samples,replacement=True,generator=generator)
             row_ids = torch.arange(len(rows))[:,None].expand_as(columns)
         else:
@@ -137,7 +137,7 @@ class ConditionalTransferContext:
             prior_diagnostics['transfer_unique_endpoints'] = columns.unique().numel()
         device = fresh_x.device
         gaps = gaps[rows]
-        if config.transfer_samples:
+        if config.transfer_samples and not exact:
             gaps = gaps.gather(1,columns)
         return cls(config,rows.to(device),solutions.to(device),weights.to(device),eligible.to(device),
                    row_ids.to(device),columns.to(device),gap,fresh_x[rows.to(device)].detach(),

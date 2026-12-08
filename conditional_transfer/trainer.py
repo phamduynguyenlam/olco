@@ -33,6 +33,7 @@ def train_improvement_teacher(policy, optimizer, context, config, *, X, latents,
     is_ppo = config.actor_objective=='teacher-ppo'
     epsilon = config.ppo_clip if is_ppo and config.resolved_surrogate_clipping=='on' else None
     chunk = config.likelihood_chunk_size
+    history = policy.history if config.history_context else None
 
     def nll_batches(solutions, orders=None, mass=None):
         if mass is None:
@@ -50,6 +51,7 @@ def train_improvement_teacher(policy, optimizer, context, config, *, X, latents,
         diagnostic_solutions = context.teacher_solutions
         diagnostic_orders = None
         diagnostic_mass = context.teacher_mass
+        actor_normalizer = context.actor_normalizer or len(context.behavior_samples)
     else:
         indices = context.sample_indices(min(2,config.transfer_samples),diagnostic_rng)
         diagnostic_solutions = context.pool[indices.flatten().to(context.pool.device)]
@@ -78,7 +80,7 @@ def train_improvement_teacher(policy, optimizer, context, config, *, X, latents,
             return metrics
         d,advantage = (torch.cat(parts) for parts in zip(*pg_batches(),strict=True))
         ratio = d.exp()
-        pg = joint_teacher_pg_terms(ratio,advantage,epsilon).mean().item()
+        pg = (joint_teacher_pg_terms(ratio,advantage,epsilon).sum()/actor_normalizer).item()
         ratio_mean,ratio_max = ratio.mean().item(),ratio.max().item()
         if not torch.isfinite(d).all() or not all(map(math.isfinite,(pg,ratio_mean,ratio_max))):
             raise FloatingPointError(f'Nonfinite {config.actor_objective} diagnostics; '
@@ -93,14 +95,20 @@ def train_improvement_teacher(policy, optimizer, context, config, *, X, latents,
             details = '' if log_ratio is None else (
                 f'; joint log-ratio range [{log_ratio.min().item():g}, {log_ratio.max().item():g}]')
             raise FloatingPointError(f'Nonfinite {config.actor_objective} loss at Adam step {epoch}{details}')
-        loss.backward()
+        loss.backward(retain_graph=history is not None)
 
+    if history is not None:
+        with torch.no_grad():
+            history.cached = history()
     before = evaluate()
+    history_grad_norm = 0.
     for epoch in range(1,config.ppo_epochs+1):
         optimizer.zero_grad(set_to_none=True)
+        if history is not None:
+            history.cached = history()
         if is_ppo:
             for d,advantage in pg_batches():
-                loss = joint_teacher_pg_terms(d.exp(),advantage,epsilon).sum()/len(context.behavior_samples)
+                loss = joint_teacher_pg_terms(d.exp(),advantage,epsilon).sum()/actor_normalizer
                 backward(loss,epoch,d.detach())
         else:
             indices = context.sample_indices(config.transfer_samples,endpoint_rng).flatten()
@@ -112,12 +120,22 @@ def train_improvement_teacher(policy, optimizer, context, config, *, X, latents,
                 backward(nll,epoch)
         if config.ppo_kl_coef:
             backward(config.ppo_kl_coef*kl_on_fresh(),epoch)
+        if history is not None:
+            history.cached = None
+            if epoch==config.ppo_epochs:
+                history_grad_norm = history.grad_norm()
         try:
             norm = clip_joint_grad_norm(policy.parameters(),config.grad_clip)
         except FloatingPointError as error:
             raise FloatingPointError(f'{config.actor_objective} Adam step {epoch}: {error}') from error
         optimizer.step()
+    if history is not None:
+        with torch.no_grad():
+            history.cached = history()
     after = evaluate()
+    if history is not None:
+        history.cached = None
+        after['history_encoder_grad_norm'] = history_grad_norm
     kl = after.pop('kl')
     nll = after.pop('nll')
     penalty = config.ppo_kl_coef*kl
@@ -233,6 +251,7 @@ def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, conf
         balance_metrics = dict(transfer_balance_status='fixed',transfer_balance_seconds=0.)
         draws = novel = 0
 
+    history = policy.history if config.history_context else None
     for epoch in range(config.ppo_epochs):
         optimizer.zero_grad(set_to_none=True)
         balance = transfer is not None and epoch==0 and config.transfer_weight=='grad'
@@ -262,8 +281,18 @@ def train_same_generation(policy, optimizer, X, rewards, latents, old_logs, conf
                     transfer.balance(actor[0],aux,policy)
                 aux = transfer.coefficient*aux
             loss = aux if loss is None else loss+aux
-        norm = adam_step(loss,policy,optimizer,config.grad_clip)
+        if history is not None and epoch==config.ppo_epochs-1:
+            if not torch.isfinite(loss):
+                raise FloatingPointError('Nonfinite policy loss')
+            loss.backward()
+            history_grad_norm = history.grad_norm()
+            norm = clip_joint_grad_norm(policy.parameters(),config.grad_clip)
+            optimizer.step()
+        else:
+            norm = adam_step(loss,policy,optimizer,config.grad_clip)
     metrics = {'policy_loss':0.,'grad_norm':norm.item()}
+    if history is not None:
+        metrics['history_encoder_grad_norm'] = history_grad_norm
     if sampled or verified:
         with torch.no_grad():
             nll_after = nll(diagnostic_endpoints).item()

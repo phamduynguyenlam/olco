@@ -19,6 +19,7 @@ class ContinuousARPolicy(nn.Module):
     def __init__(self, dimension, latent_dim=16, hidden=64, layers=2, embedding_dim=16,
                  *, uniform_mix=0., conditioning_seed=0, action_sizes=None):
         super().__init__()
+        self.history = None
         self.dimension, self.latent_dim = dimension, latent_dim
         self.action_sizes = tuple(action_sizes) if action_sizes is not None else None
         if self.action_sizes is not None and (len(self.action_sizes)!=dimension or min(self.action_sizes)<2):
@@ -41,7 +42,8 @@ class ContinuousARPolicy(nn.Module):
         return () if self.latent_weight is None else (self.latent_weight,)
 
     def _logits(self, X, U, visibility, variables, variable_index=None):
-        raw = self.backbone(X,visibility,variables,variable_index=variable_index)
+        bias = None if self.history is None else self.history.biases()[0,variables]
+        raw = self.backbone(X,visibility,variables,variable_index=variable_index,history_bias=bias)
         if self.action_sizes is None:
             latent = 0 if self.latent_weight is None else (self.latent_weight[variables]*U).sum(-1)
             bit_logit = raw[...,1]-raw[...,0]+latent
@@ -56,7 +58,7 @@ class ContinuousARPolicy(nn.Module):
             logs = torch.logaddexp(logs.masked_fill(~valid,0.)+math.log1p(-self.uniform_mix),uniform_mass)
         return logs.masked_fill(~valid,-torch.inf)
 
-    def action_logits(self, X, U, *, order=None, targets=None):
+    def action_logits(self, X, U, *, order=None):
         """Score target variables in their original columns under each row's order."""
         if X.shape != (len(U),self.dimension) or U.shape != (len(X),self.latent_dim):
             raise ValueError('Incompatible continuous solution/latent shapes')
@@ -66,16 +68,14 @@ class ContinuousARPolicy(nn.Module):
         elif not ((X==0)|(X==1)).all():
             raise ValueError('continuous-ar requires binary solutions')
         natural = torch.arange(self.dimension,device=X.device)
-        selected = natural if targets is None else targets
-        variables = selected.expand(len(X),-1)
+        variables = natural.expand(len(X),-1)
         if order is None:
-            prefix = (natural[None,:]<selected[:,None]).expand(len(X),-1,-1)
+            prefix = (natural[None,:]<natural[:,None]).expand(len(X),-1,-1)
         else:
             self._check_order(order,len(X),X.device)
             ranks = order.argsort(dim=1)
-            target_ranks = ranks if targets is None else ranks[:,targets]
-            prefix = ranks[:,None,:]<target_ranks[:,:,None]
-        return self._logits(X,U[:,None,:],prefix,variables,variable_index=targets)
+            prefix = ranks[:,None,:]<ranks[:,:,None]
+        return self._logits(X,U[:,None,:],prefix,variables)
 
     def _check_order(self, order, count, device):
         if order.shape!=(count,self.dimension) or order.device!=device or order.dtype!=torch.long:

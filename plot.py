@@ -72,6 +72,8 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('training_objective')=='expert-ppo':
+        return f"expert-ppo/value={config['value_expert_lr']:g}/gate={config['gate_expert_lr']:g}"
     if config.get('training_objective')=='grouped-ppo':
         return (f"grouped-ppo/{config['group_ppo_mode']}/K={config['ppo_groups']}"
                 f"/clip={config['surrogate_clipping']}/kl={config['ppo_kl_coef']:g}"
@@ -81,6 +83,15 @@ def method(config):
         rank = (f"/classifier-rank={config['classifier_rank_window']}"
                 f"/rho={config['classifier_rank_rho']:g}/kappa={config['classifier_rank_kappa']:g}")
     if config.get('actor_objective','hybrid')!='hybrid':
+        if config.get('objective_id')=='teacher-ppo-empirical-v1':
+            return (f"teacher-ppo/empirical/{config['transfer_teacher_normalization']}"
+                    f"/T={config['replay_temperature']:g}/pool={config['replay_pool_size']}"
+                    f"/capacity={config['replay_capacity']}/selection={config['replay_selection']}"
+                    f"/S={config['teacher_actor_samples']}/margin={config['transfer_margin_schedule']}"
+                    f"/delta={config['transfer_delta']:g}/kl={config['ppo_kl_coef']:g}"
+                    f"/clip={config['actor_surrogate_clipping']}/lr={config['lr']:g}")
+        history = (f"/history={config['history_window']}x{config['history_hidden']}x{config['history_dim']}"
+                   if config.get('history_context') else '')
         actor_samples = f"/S={config['teacher_actor_samples']}" if config['actor_objective']=='teacher-ppo' else ''
         prior = (f"prior={config['teacher_prior']}" if config.get('objective_id','').startswith('teacher-nll')
                  and config['objective_id'].endswith('-v3') else f"proposal-uniform={config['teacher_uniform_prob']:g}")
@@ -89,7 +100,7 @@ def method(config):
                 f"/floor={config['teacher_prob_floor']:g}/draws={config['transfer_samples']}"
                 f"/warmup={config['teacher_warmup_actor']}/kl={config['ppo_kl_coef']:g}"
                 f"/clip={config['actor_surrogate_clipping']}/lr={config['lr']:g}"
-                f"/order={config.get('teacher_order','natural')}/kl-dir={config.get('kl_direction','live||behavior')}{rank}")
+                f"/order={config.get('teacher_order','natural')}/kl-dir={config.get('kl_direction','live||behavior')}{rank}{history}")
     if config.get('training_objective')=='pairwise':
         mode = config['transfer_scale_mode']
         scale = config['transfer_scale'] if mode=='fixed' else config['transfer_scale_window']

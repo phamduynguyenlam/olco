@@ -36,6 +36,11 @@ class BaselineLogger:
             config.update(kl_reference='generation',surrogate='soft context-weighted cross-training; pairwise KL',
                           coupling_mass_convention='Gamma marginals 1/B; alpha row sums 1')
         self.config, self.started = dict(config), perf_counter()
+        self.history_fields = ()
+        if config.get('history_context'):
+            from history_context import HISTORY_FIELDS
+            self.history_fields = HISTORY_FIELDS
+            self.fields = (*self.fields,*HISTORY_FIELDS)
         self.bot = config['type_problem']=='BOT'
         if self.bot:
             from benchmarks.bot import BOT_METRICS
@@ -77,6 +82,8 @@ class BaselineLogger:
                                            'replay_topk','replay_temperature','replay_variant')}
                      if self.preference_replay else {}),
                   **({'grad_clip':config['grad_clip']} if config.get('grad_clip') else {}),
+                  **({k:config[k] for k in ('history_context','history_window','history_hidden','history_dim')}
+                     if self.history_fields else {}),
                   **({'soft_coupling_chunk_size':config.get('soft_coupling_chunk_size',1),
                       'kl_reference':'generation','surrogate':'soft-context-weighted-cross-training'}
                      if config.get('train_pairing')=='sinkhorn-soft' else {}),
@@ -105,6 +112,7 @@ class BaselineLogger:
                    step=step, best=sum(scores)/len(scores), mean_reward=sum(means)/len(means),
                    policy_loss=update.get("policy_loss"), kl=update.get("kl"),
                    generator_updates=step*self.config["nb_train"], elapsed=perf_counter()-self.started)
+        row.update({key:update[key] for key in self.history_fields})
         pairing = getattr(strategy, 'last_pairing_metrics', {})
         if self.bank_pairing:
             row.update({key: pairing[key] for key in self.pairing_fields})

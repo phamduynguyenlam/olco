@@ -1,5 +1,5 @@
 """Read current and historical same-generation conditional-transfer checkpoints."""
-from main_olco import (Config, GROUPED_OBJECTIVE, OBJECTIVE, PAIRWISE_OBJECTIVE,
+from main_olco import (Config, EXPERT_OBJECTIVE, OBJECTIVE, PAIRWISE_OBJECTIVE,
                        POLICY_ARCH, REPLAY_VARIANT, TEACHER_OBJECTIVE)
 from .logging_utils import load_checkpoint_data
 from .olco_utils import ARCHITECTURE, make_policy, policy_metadata
@@ -33,14 +33,16 @@ def _config_from_checkpoint(payload, saved):
     historical = ('transfer_loss' not in saved and
                   payload.get('objective_id')==_HISTORICAL_OBJECTIVE_ID)
     pairwise = saved.get('training_objective')=='pairwise'
-    grouped = saved.get('training_objective')==GROUPED_OBJECTIVE
+    if saved.get('training_objective')=='grouped-ppo':
+        raise _historical_revision('Sequential grouped PPO was replaced by expert mixture PPO')
+    experts = saved.get('training_objective')==EXPERT_OBJECTIVE
     teacher_actor = saved.get('actor_objective','hybrid')!='hybrid'
     expected_objective = TEACHER_OBJECTIVE if teacher_actor else PAIRWISE_OBJECTIVE if pairwise else OBJECTIVE
-    if grouped:
-        expected_objective = GROUPED_OBJECTIVE
+    if experts:
+        expected_objective = EXPERT_OBJECTIVE
     replay_variant = saved.pop('replay_variant',payload.get('replay_variant'))
     if (saved.pop('objective',payload.get('objective'))!=expected_objective
-            or (not (pairwise or teacher_actor or grouped) and replay_variant!=REPLAY_VARIANT)
+            or (not (pairwise or teacher_actor or experts) and replay_variant!=REPLAY_VARIANT)
             or saved.pop('policy_arch',POLICY_ARCH)!=POLICY_ARCH):
         raise _historical_revision('Checkpoint belongs to a removed legacy training path')
 
@@ -74,14 +76,13 @@ def _config_from_checkpoint(payload, saved):
     if teacher_actor and objective_id in ('teacher-nll-v2','teacher-nll-random-order-v2'):
         raise _historical_revision('Teacher-NLL checkpoint predates per-step endpoint sampling')
     config = Config(**saved).validate()
-    if (pairwise or teacher_actor or grouped) and replay_variant!=config.replay_variant:
+    if (pairwise or teacher_actor or experts) and replay_variant!=config.replay_variant:
         raise ValueError('Checkpoint replay variant does not match its config')
     if teacher_actor and (payload.get('objective_id')!=config.trainer_objective_id
                           or payload.get('actor_objective')!=config.actor_objective):
         raise ValueError('Checkpoint actor objective does not match its config')
-    if grouped and (objective_id!=config.trainer_objective_id or
-                    payload.get('ppo_groups')!=config.ppo_groups):
-        raise ValueError('Checkpoint grouped PPO metadata does not match its config')
+    if experts and objective_id!=config.trainer_objective_id:
+        raise ValueError('Checkpoint expert PPO metadata does not match its config')
     if config.uses_sampled_teacher and payload.get('teacher_prior')!=config.teacher_prior:
         raise ValueError('Checkpoint teacher prior does not match its config')
     if payload.get('transfer_teacher',config.transfer_teacher)!=config.transfer_teacher:

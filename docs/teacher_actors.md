@@ -1,9 +1,33 @@
-# Classifier-driven teacher actors
+# Teacher actors
 
 Use `--actor-objective teacher-nll` or `teacher-ppo` with
 `--transfer-teacher classifier --latent-dim 0`. The default `hybrid`
 keeps the existing conditional-transfer path. The pairwise objective is
 available separately.
+
+## Empirical archive teacher for PPO
+
+Select `--actor-objective teacher-ppo --transfer-teacher empirical`. This
+mode uses the elite view from previously evaluated rounds. At the default
+`--transfer-teacher-normalization elite-zscore`, the prior is the softmax of
+elite z-scores divided by `--replay-temperature`. The default fixed margin
+keeps entries with fitness strictly greater than anchor fitness plus
+`--transfer-delta`. Normalize inside each eligible row and average over
+anchors with at least one eligible teacher. When no anchor has a teacher,
+`--teacher-warmup-actor` selects fresh PPO or skipping the update.
+
+Let \(t\) be this mixture and \(q_b\) the frozen behavior. Teacher-PPO uses
+the joint ratio \(q_\theta(x)/q_b(x)\). On the support of \(t\), the signed
+coefficient is exactly \(t(x)-q_b(x)\). Outside that support, estimate the
+remaining negative behavior term using `--teacher-actor-samples` draws from
+\(q_b\), each weighted by \(-1/S\) if it falls outside the support. The PPO
+clip is applied to the joint ratio with those signed coefficients. The
+fresh-prefix behavior-to-live KL is the same as for classifier teacher-PPO.
+Teacher NLL is logged as a diagnostic. Behavior draws use zero additional
+fitness evaluations. Classifier and proposal settings do not control the
+archive teacher.
+
+## Classifier-driven teachers
 
 For each round, freeze the behavior policy and the fresh anchors after
 evaluation. Fit the threshold classifier using supervised BCE on the

@@ -3,12 +3,13 @@ import torch
 from benchmarks import make_benchmark
 from benchmarks.bot import BOT_METRICS, OptimumCoverage
 from conditional_transfer.classifier import CLASSIFIER_FIELDS
-from conditional_transfer.grouped_ppo import GROUPED_PPO_FIELDS
+from utils.expert_policy import EXPERT_FIELDS
 from conditional_transfer.improvement_teacher import TEACHER_FIELDS, TEACHER_NLL_FIELDS, TEACHER_PPO_FIELDS
 from conditional_transfer.strategy import CLASSIFIER_METRICS, VERIFIED_TEACHER_METRICS, ConditionalOLCO, REPLAY_METRICS
 from conditional_transfer.margin import MARGIN_FIELDS
 from conditional_transfer.trainer import PAIRWISE_METRICS
-from main_olco import GROUPED_OBJECTIVE, POLICY_ARCH
+from main_olco import EXPERT_OBJECTIVE, POLICY_ARCH
+from history_context import HISTORY_FIELDS
 from utils.olco_utils import policy_metadata
 from conditional_transfer.teacher import TRANSFER_FIELDS
 from utils.run_naming import run_start_time
@@ -50,23 +51,28 @@ def train_continuous(config):
         'instance_id':benchmark.instance_id,'instance_source':config.instance_source,
         'instance_metadata':benchmark.instance_metadata,
         'full_batch_updates':True,
-        'adam_reset':'never' if config.training_objective==GROUPED_OBJECTIVE else 'once per population',
+        'adam_reset':'once per population',
         'budget_convention':'one evaluation per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
     nas_fields = ('invalid_architectures','invalid_evaluations','invalid_rate') if nasbench else ()
     if config.training_objective=='pairwise':
         objective_fields = (*PAIRWISE_METRICS,'replay_enabled','replay_pool_size','replay_buffer_size')
-    elif config.training_objective==GROUPED_OBJECTIVE:
-        objective_fields = GROUPED_PPO_FIELDS
+    elif config.training_objective==EXPERT_OBJECTIVE:
+        objective_fields = (*EXPERT_FIELDS,*PPO_METRICS)
     elif config.uses_teacher_actor:
         actor_fields = TEACHER_PPO_FIELDS if config.actor_objective=='teacher-ppo' else TEACHER_NLL_FIELDS
         objective_fields = (*CLASSIFIER_FIELDS,*TEACHER_FIELDS,*actor_fields,*PPO_METRICS)
+        if config.uses_empirical_teacher_ppo:
+            objective_fields += ('teacher_archive_unique','transfer_prior_ess','transfer_valid_anchors',
+                                 'transfer_valid_anchor_fraction','transfer_fitness_gap_mean',*MARGIN_FIELDS)
     else:
         teacher_fields = CLASSIFIER_METRICS if config.uses_hybrid_classifier else ()
         margin_fields = MARGIN_FIELDS if config.transfer_margin_schedule=='retained-mass' else ()
         objective_fields = (*REPLAY_METRICS,*TRANSFER_FIELDS,*PPO_METRICS,*teacher_fields,*margin_fields)
     if config.teacher_evaluation=='verified':
         objective_fields = (*objective_fields,*VERIFIED_TEACHER_METRICS)
+    if config.history_context:
+        objective_fields = (*objective_fields,*HISTORY_FIELDS)
     fields = [*counter.state(),*METRICS,*objective_fields,*nas_fields,
               *(BOT_METRICS if coverage is not None else ())]
     logger = CSVLogger(out/'metrics.csv',fields)

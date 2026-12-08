@@ -4,13 +4,13 @@ from time import perf_counter
 
 import torch
 
-from main_olco import GROUPED_OBJECTIVE
+from main_olco import EXPERT_OBJECTIVE
 from utils.continuous_policy import sample_orders
 from utils.elite_replay import EliteReplayBuffer
 from utils.logging_utils import restore_rng_state
+from utils.rewards import rank_advantages
 from utils.olco_utils import make_policy
 from .classifier import CLASSIFIER_FIELDS, ClassifierTeacher
-from .grouped_ppo import GroupedAdam, train_grouped_ppo
 from .improvement_teacher import (TEACHER_NLL_FIELDS, TEACHER_SELECTION_FIELDS,
                                   ImprovementTeacherContext, SampledTeacherContext, VerifiedTeacherEndpoints)
 from .margin import MARGIN_FIELDS, RetainedMassMargin
@@ -32,8 +32,7 @@ class ConditionalOLCO:
     def __init__(self, config, alphabet_size, device):
         self.config,self.device = config,device
         self.policy = make_policy(config,alphabet_size,device)
-        self.optimizer = (GroupedAdam(self.policy,config.lr) if config.training_objective==GROUPED_OBJECTIVE
-                          else torch.optim.Adam(self.policy.parameters(),lr=config.lr))
+        self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         conditional = config.training_objective=='conditional-transfer'
         self.fitness_scale = RecentFitnessScale(config) if config.uses_fitness_scale else None
         self.replay_buffer = (EliteReplayBuffer(config.replay_pool_size,config.replay_capacity,config.replay_topk,
@@ -67,14 +66,13 @@ class ConditionalOLCO:
     def load_round_state(self, payload):
         """Restore the strategy and its RNG at a saved population boundary."""
         saved = payload['resolved_config']
+        if self.config.history_context!=saved.history_context:
+            raise ValueError('Checkpoint history conditioning does not match strategy')
         if (saved.trainer_objective_id,saved.pairwise_source)!=(
                 self.config.trainer_objective_id,self.config.pairwise_source):
             raise ValueError('Checkpoint objective or pairwise source does not match strategy')
         if self.config.uses_sampled_teacher and saved.teacher_prior!=self.config.teacher_prior:
             raise ValueError('Checkpoint teacher prior does not match strategy')
-        if self.config.training_objective==GROUPED_OBJECTIVE and (
-                saved.ppo_groups,saved.ppo_epochs)!=(self.config.ppo_groups,self.config.ppo_epochs):
-            raise ValueError('Checkpoint grouped PPO update schedule does not match strategy')
         if saved.classifier_signal!=self.config.classifier_signal:
             raise ValueError('Checkpoint classifier signal does not match strategy')
         if (saved.transfer_teacher,saved.transfer_margin_schedule)!=(self.config.transfer_teacher,self.config.transfer_margin_schedule):
@@ -99,6 +97,11 @@ class ConditionalOLCO:
         latent = (torch.randn(count,d,generator=self.rng(25)).to(self.device) if d
                   else next(self.policy.parameters()).new_empty(count,0))
         self._behavior = deepcopy(self.policy).eval().requires_grad_(False)
+        if self.config.history_context:
+            self.policy.history.snapshot()
+            self._behavior.history.snapshot()
+            with torch.no_grad():
+                self._behavior.history.cached = self._behavior.history()
         order = None
         if self.config.teacher_order=='random':
             order = sample_orders(count,self.config.n,self.rng(38),latent.device)
@@ -108,7 +111,10 @@ class ConditionalOLCO:
         old = None
         if self.config.training_objective!='pairwise':
             with torch.no_grad():
-                old = self._behavior.action_logits(X,latent,order=order).log_softmax(-1).detach()
+                if self.config.training_objective==EXPERT_OBJECTIVE:
+                    old,self._expert_neural = self._behavior.score_behavior(X,latent)
+                else:
+                    old = self._behavior.action_logits(X,latent,order=order).log_softmax(-1).detach()
         self._rollout = X,latent,old,order
         return X
 
@@ -128,10 +134,13 @@ class ConditionalOLCO:
         evaluated_X,evaluated_rewards = X,rewards
         if self.config.training_objective=='pairwise':
             count,metrics = self._update_pairwise(X,rewards)
-        elif self.config.training_objective==GROUPED_OBJECTIVE:
-            count,metrics = train_grouped_ppo(self.policy,self.optimizer,X,rewards,latent,old,order,
-                                            self.config,self.rng(45))
-            metrics['grouped_updates_per_variable'] = (self.generator_updates+count)//self.config.ppo_groups
+        elif self.config.training_objective==EXPERT_OBJECTIVE:
+            expert_stats = self.policy.update_experts(self._behavior,X,rank_advantages(rewards),
+                old,self._expert_neural,self.config.value_expert_lr,self.config.gate_expert_lr)
+            self._expert_neural = None
+            self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
+            count,metrics = train_same_generation(self.policy,self.optimizer,X,rewards,latent,old,self.config,None)
+            metrics.update(expert_stats)
         elif self.config.uses_teacher_actor:
             count,metrics = self._update_teacher_actor(X,rewards,latent,old,order)
         elif self.config.uses_hybrid_classifier:
@@ -145,6 +154,9 @@ class ConditionalOLCO:
         else:
             count,metrics = self._update_conditional(X,rewards,latent,old)
         self.generator_updates += count
+        if self.config.history_context:
+            metrics.update(self.policy.history.metrics())
+            self.policy.history.observe(evaluated_X.unsqueeze(0),evaluated_rewards.unsqueeze(0))
         if self.replay_buffer is not None:
             self.replay_buffer.add(evaluated_X,evaluated_rewards,latent,self.population)
         self.population += 1
@@ -164,21 +176,39 @@ class ConditionalOLCO:
 
     def _update_teacher_actor(self, X, rewards, latent, old, order):
         config = self.config
-        thresholds,metrics = self._fit_classifier(rewards)
-        metrics.update(actor_objective=config.actor_objective,teacher_warmup_actor=config.teacher_warmup_actor)
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=config.lr)
         started = perf_counter()
         is_ppo = config.actor_objective=='teacher-ppo'
-        if metrics['transfer_classifier_ready']:
+        context,training_args = None,{}
+        if config.uses_empirical_teacher_ppo:
+            metrics = {}
+            elites = self.replay_buffer.select_elites()
+            archive = self.replay_buffer.pool_solutions() if elites and config.transfer_density_lambda else None
+            panel = ConditionalTransferContext.prepare(X,rewards,elites,config,self.rng(33),
+                prior_diagnostics=metrics,archive_solutions=archive,margin_schedule=self.margin_schedule,exact=True)
+            if not elites and self.margin_schedule is not None:
+                metrics.update(self.margin_schedule.advance(len(X)))
+            metrics.update(teacher_archive_unique=len(elites),transfer_valid_anchors=0,
+                           teacher_status='no_eligible_anchors' if elites else 'empty_archive')
+            if panel is not None:
+                context = ImprovementTeacherContext.from_archive(panel,self._behavior,latent,config,self.rng(37,X.device))
+                metrics.update(transfer_valid_anchors=panel.metrics['transfer_valid_anchors'],
+                               transfer_valid_anchor_fraction=panel.metrics['transfer_valid_anchor_fraction'],
+                               transfer_fitness_gap_mean=panel.metrics['transfer_fitness_gap_mean'])
+        else:
+            thresholds,metrics = self._fit_classifier(rewards)
+            metrics['teacher_status'] = metrics['transfer_classifier_status']
+        metrics.update(actor_objective=config.actor_objective,teacher_warmup_actor=config.teacher_warmup_actor)
+        if metrics.get('transfer_classifier_ready'):
             if is_ppo:
                 context = ImprovementTeacherContext.prepare(self.classifier,self._behavior,latent,thresholds,
                     self.rng(31),self.rng(32,X.device),self.rng(33),self.rng(37,X.device))
-                training_args = {}
             else:
                 context = SampledTeacherContext.prepare(self.classifier,self._behavior,latent,thresholds,
                     self.rng(32,X.device),order_rng=self.rng(39) if order is not None else None)
                 training_args = dict(endpoint_rng=self.rng(33),diagnostic_rng=self.rng(41),
                                      order_rng=self.rng(40) if order is not None else None)
+        if context is not None:
             actor_started = perf_counter()
             count,actor = train_improvement_teacher(self.policy,self.optimizer,context,config,
                 X=X,latents=latent,old=old,order=order,**training_args)
@@ -186,8 +216,6 @@ class ConditionalOLCO:
                 metrics['teacher_update_seconds'] = perf_counter()-actor_started
             metrics.update(context.metrics,teacher_status='active')
         else:
-            status = metrics['transfer_classifier_status']
-            metrics['teacher_status'] = status
             if is_ppo:
                 metrics['teacher_actor_samples'] = 0
             if config.teacher_warmup_actor=='fresh-ppo':
@@ -195,7 +223,8 @@ class ConditionalOLCO:
             else:
                 count,actor = 0,{'policy_loss':0.,'grad_norm':0.}
         metrics.update(actor,teacher_actor_seconds=perf_counter()-started)
-        self.classifier.observe(X,rewards)
+        if self.classifier is not None:
+            self.classifier.observe(X,rewards)
         return count,metrics
 
     def _verify_teacher_endpoints(self, context, thresholds, latent, teacher_count, evaluate):

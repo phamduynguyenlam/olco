@@ -15,11 +15,8 @@ class PerVariableLinear(nn.Module):
 
     def forward(self, values, variable_index=None):
         if values.ndim==3:
-            weight,bias = self.weight,self.bias
-            if variable_index is not None:
-                weight,bias = weight[variable_index],bias[variable_index]
-            projected = torch.bmm(values.transpose(0,1),weight.transpose(1,2))
-            return projected.transpose(0,1)+bias
+            projected = torch.bmm(values.transpose(0,1),self.weight.transpose(1,2))
+            return projected.transpose(0,1)+self.bias
         if isinstance(variable_index,torch.Tensor):
             weight = self.weight[variable_index]
             return torch.bmm(weight,values.unsqueeze(-1)).squeeze(-1)+self.bias[variable_index]
@@ -38,7 +35,7 @@ class MaskedConditionalNetwork(nn.Module):
             width = hidden
         self.net = nn.Sequential(*blocks,PerVariableLinear(dimension,width,alphabet_size))
 
-    def forward(self, X, visibility, variable, *, variable_index=None):
+    def forward(self, X, visibility, variable, *, variable_index=None, history_bias=None):
         values = F.one_hot(X.long(), self.alphabet_size).to(self.variable_embedding.weight.dtype)
         if visibility.ndim == 3:
             values = values[:, None]
@@ -48,4 +45,6 @@ class MaskedConditionalNetwork(nn.Module):
         for index in range(len(self.net)-1):
             layer = self.net[index]
             hidden = layer(hidden,variable_index) if isinstance(layer,PerVariableLinear) else layer(hidden)
+            if index==0 and history_bias is not None:
+                hidden = hidden+history_bias
         return self.net[-1](hidden,variable_index)

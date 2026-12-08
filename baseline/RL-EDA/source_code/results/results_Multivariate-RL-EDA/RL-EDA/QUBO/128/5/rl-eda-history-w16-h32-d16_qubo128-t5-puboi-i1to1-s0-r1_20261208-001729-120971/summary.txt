@@ -1,0 +1,18 @@
+fe: 5000
+objective_evaluations: 5000
+total_objective_evaluations: 5000
+step: 500
+best: 790.0
+mean_reward: 467.20001220703125
+policy_loss: -0.03880958180072609
+kl: 0.03478257730603218
+generator_updates: 25000
+elapsed: 262.3237943999993
+history_rounds_available: 16
+history_encoder_parameter_count: 3120
+history_encoder_grad_norm: 0.005777406971901655
+per_run: [{"fe": 5000, "instance": 1, "restart": 0, "seed": 0, "best": 790.0, "mean_reward": 467.20001220703125}]
+out: "C:\\Users\\dauma\\Documents\\HUST\\Research\\code\\onlinelatentco\\baseline\\RL-EDA\\source_code\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda-history-w16-h32-d16_qubo128-t5-puboi-i1to1-s0-r1_20261208-001729-120971"
+requested_budget: 5000
+best_by_fe: {"1000": 576.0, "2000": 644.0, "5000": 790.0}
+budget_exhausted: true

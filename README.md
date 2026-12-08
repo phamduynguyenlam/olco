@@ -36,8 +36,8 @@ from a shared behavior or uniform pool. Teacher PPO uses an
 importance-corrected proposal. Both use categorical KL on fresh rollout
 prefixes. See the [teacher objective and benchmark commands](docs/teacher_actors.md).
 
-Use `--training-objective grouped-ppo` for
-[sequential random-group PPO](docs/grouped_ppo.md).
+Use `--training-objective expert-ppo` for
+[parallel PPO with statistical and neural experts](docs/expert_ppo.md).
 
 For NLL, `--transfer-teacher classifier` adds a threshold classifier and
 proposes teacher endpoints beyond the elite archive. The default remains
@@ -61,6 +61,8 @@ python scripts/patch_rl_eda_io.py
 See [baseline provenance](baseline/RL-EDA/UPSTREAM.md) and
 [RL-EDA permutation pairing](docs/rl_eda_pairing.md). Baseline and Bellman code,
 research logs, checkpoints and comparison reports were preserved during DAG removal.
+
+See [history conditioning](docs/history_context.md) for paired RL-EDA and teacher-NLL commands.
 
 ## Validation
 
