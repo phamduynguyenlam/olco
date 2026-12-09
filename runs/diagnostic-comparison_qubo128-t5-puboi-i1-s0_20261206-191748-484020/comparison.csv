@@ -1,0 +1,4 @@
+name,out,best_1000,best_2000,best_5000,best_10000,elapsed,duplicate_rate
+nll-control,runs\olco-pv-replay-conditional-transfer-d16-bd174b_qubo128-t5-puboi-i1-s0_20261206-191748-485309,622.0,768.0,844.0,880.0,403.75709159998223,0.7059
+nll-density,runs\olco-pv-ct-nll-density-d16-85ad9c_qubo128-t5-puboi-i1-s0_20261206-192433-513488,686.0,828.0,870.0,888.0,475.84389339992777,0.7234
+relative,runs\olco-pv-ct-relative-d16-d75524_qubo128-t5-puboi-i1-s0_20261206-193229-479098,600.0,600.0,612.0,664.0,440.22673210012726,0.0

@@ -20,7 +20,7 @@ nasbench101 = ["protobuf>=4.25"]
 py-modules = ["main_olco", "run", "plot", "history_context"]
 
 [tool.setuptools.packages.find]
-include = ["environment*", "utils*", "benchmarks*", "conditional_transfer*"]
+include = ["environment*", "utils*", "benchmarks*", "conditional_transfer*", "quadratic_transfer*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
