@@ -41,6 +41,7 @@ class Config:
     reward: str = 'rank'
     utility_scale: float = 200.
     grad_clip: float = 10.
+    profile_updates: bool = False
     replay_pool_size: int = 512
     replay_capacity: int = 128
     replay_topk: int = 64
@@ -107,6 +108,8 @@ class Config:
         return resolve_instance_source(self)
 
     def validate(self):
+        if self.profile_updates and self.algorithm!='replay-ct-nll':
+            raise ValueError('--profile-updates currently supports replay-ct-nll')
         if self.replay_latent_sampling=='uniform-batch' and (self.algorithm!='replay-ct-nll' or self.latent_dim<1):
             raise ValueError('Uniform batch replay latents require replay-ct-nll and positive latent-dim')
         if self.cross_training=='prior' and (self.algorithm!='replay-ct-nll' or self.latent_dim<1):
