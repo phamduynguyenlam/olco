@@ -10,7 +10,7 @@ from conditional_transfer.classifier import CLASSIFIER_FIELDS
 from conditional_transfer.margin import MARGIN_FIELDS
 from conditional_transfer.strategy import AUDIT_FIELDS, TEACHER_FIELDS, ConditionalOLCO
 from conditional_transfer.teacher import REPLAY_FIELDS
-from conditional_transfer.trainer import LOSS_FIELDS
+from conditional_transfer.trainer import LOSS_FIELDS, SEQUENTIAL_KL_FIELDS
 from utils.benchmark_protocol import REPORT_FES
 from utils.checkpoints import SCHEMA_VERSION
 from utils.console_logging import progress_fields
@@ -61,7 +61,8 @@ def train_continuous(config, resume=None):
         'instance_metadata':benchmark.instance_metadata,'adam_reset':'once per population',
         'budget_convention':'one FE per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
-    columns = [*counter.state(),*METRICS,*LOSS_FIELDS,'sequential_ppo_updates','sequential_nll_updates']
+    columns = [*counter.state(),*METRICS,*LOSS_FIELDS,*SEQUENTIAL_KL_FIELDS,
+               'sequential_ppo_updates','sequential_nll_updates']
     if config.debug and config.algorithm=='replay-ct-nll':
         columns += PROFILE_FIELDS
     if strategy.classifier is None:

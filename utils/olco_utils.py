@@ -22,7 +22,8 @@ def policy_metadata(policy, config):
     replay = config.algorithm=='replay-ct-nll'
     hybrid = config.algorithm in ('classifier-ct-nll','sequential-ct-nll')
     result = dict(architecture_id=ARCHITECTURE,policy_arch='continuous-ar',
-        algorithm=config.algorithm,objective=config.algorithm,objective_id=config.algorithm+'-v2',
+        algorithm=config.algorithm,objective=config.algorithm,
+        objective_id=config.algorithm+('-v3' if config.algorithm=='sequential-ct-nll' else '-v2'),
         parameter_count=policy.parameter_counts()['total'],action_sizes=policy.action_sizes,
         ratio_scope='per-variable' if replay or hybrid else 'none',kl_direction='behavior||live',
         kl_reduction='mean-variables-mean-batch' if replay or hybrid else 'sum-variables-mean-batch',

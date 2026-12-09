@@ -151,7 +151,12 @@ class ConditionalOLCO:
         if not len(panel.anchor_indices):
             return first,{**metrics,**ppo,'teacher_status':'no-valid-teacher',
                           'sequential_ppo_updates':first,'sequential_nll_updates':0}
-        second,nll = train_sequential_nll(self.policy,self.optimizer,panel,config,self.rng(33))
+        with torch.no_grad():
+            reg_latent = next(post_ppo.parameters()).new_empty(config.sequential_kl_samples,0)
+            reg_solutions = post_ppo.sample(reg_latent,generator=self.rng(50,X.device))
+            reg_old_logs = post_ppo.action_logits(reg_solutions,reg_latent).log_softmax(-1).detach().clone()
+        second,nll = train_sequential_nll(self.policy,self.optimizer,panel,config,self.rng(33),
+                                          reg_solutions,reg_old_logs)
         if self.audit_evaluate is not None and config.sequential_teacher=='classifier':
             metrics.update(self._audit_teacher(panel,X,rewards,thresholds))
         return first+second,{**metrics,**ppo,**nll,

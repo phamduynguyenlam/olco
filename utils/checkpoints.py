@@ -16,6 +16,8 @@ def load_checkpoint(path, device='cpu'):
     if payload.get('schema_version')!=SCHEMA_VERSION or payload.get('architecture_id')!=ARCHITECTURE:
         raise ValueError('Unsupported OLCO checkpoint schema. Use the Git revision that produced it.')
     saved = dict(payload['config'])
+    if saved.get('algorithm')=='sequential-ct-nll' and 'sequential_kl_samples' not in saved:
+        raise ValueError('Sequential checkpoint predates NLL-phase KL; resume with its original Git revision')
     if 'profile_updates' in saved:
         saved.setdefault('debug',saved.pop('profile_updates'))
     # Preserve the margin semantics of older checkpoints instead of silently halving them.

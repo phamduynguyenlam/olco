@@ -84,6 +84,7 @@ class Config:
     teacher_warmup_actor: str = 'fresh-ppo'
     teacher_audit: bool = True
     sequential_teacher: str = 'classifier'
+    sequential_kl_samples: int = 10
     seed: int = 0
     device: str = 'auto'
     log_every: int = 1
@@ -139,7 +140,7 @@ class Config:
             if getattr(self,name) not in choices:
                 raise ValueError(f'{name} must be one of {choices}')
         for name in ('n','hidden','layers','embedding_dim','likelihood_chunk_size','budget','batch_size',
-                     'ppo_epochs','log_every','save_every','threads','transfer_samples'):
+                     'ppo_epochs','log_every','save_every','threads','transfer_samples','sequential_kl_samples'):
             if type(getattr(self,name)) is not int or getattr(self,name)<1:
                 raise ValueError(f'{name} must be a positive integer')
         for name in ('lr','utility_scale'):
@@ -234,6 +235,7 @@ class Config:
                     settings.pop(name)
         if self.algorithm!='sequential-ct-nll':
             settings.pop('sequential_teacher')
+            settings.pop('sequential_kl_samples')
         if settings.get('reward')!='raw':
             settings.pop('utility_scale',None)
         if self.problem!='bot':

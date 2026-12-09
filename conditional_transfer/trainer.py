@@ -18,6 +18,9 @@ LOSS_FIELDS = ('policy_loss','grad_norm','fresh_policy_loss','ppo_actor_loss','f
     'teacher_fresh_prefix_kl_after','teacher_train_endpoints','teacher_train_endpoints_unique',
     'teacher_selected_novel_count','teacher_selected_novel_fraction','teacher_selected_score_mean',
     'teacher_resampling_seconds','actor_update_seconds','latent_refreshes','training_latent_l2')
+SEQUENTIAL_KL_FIELDS = ('sequential_nll_kl_before','sequential_nll_kl_after',
+                        'sequential_nll_kl_penalty','sequential_kl_samples',
+                        'sequential_kl_entropy_before','sequential_kl_entropy_after')
 
 
 def _step(loss, policy, optimizer, clip, profile=None):
@@ -190,8 +193,19 @@ def train_teacher(policy, optimizer, panel, X, latents, old, config, endpoint_rn
            if config.debug else {}))
 
 
-def train_sequential_nll(policy, optimizer, panel, config, endpoint_rng):
-    """Second phase: only sampled endpoint NLL, starting from post-PPO weights."""
+def train_sequential_nll(policy, optimizer, panel, config, endpoint_rng, reg_solutions, reg_old_logs):
+    """Second phase: sampled endpoint NLL and KL to the frozen post-PPO policy."""
+    reg_old_logs = reg_old_logs.detach()
+    reg_latent = next(policy.parameters()).new_empty(len(reg_solutions),0)
+
+    def regularizer():
+        live = policy.action_logits(reg_solutions,reg_latent).log_softmax(-1)
+        kl = fresh_prefix_kl(live,reg_old_logs,sum_variables=False)
+        entropy = -(live.exp()*live.masked_fill(live.isneginf(),0.)).sum(-1).mean()
+        return kl,entropy
+
+    with torch.no_grad():
+        kl_before,entropy_before = regularizer()
     draws = 0
     before = after = 0.
     for epoch in range(config.ppo_epochs):
@@ -199,12 +213,19 @@ def train_sequential_nll(policy, optimizer, panel, config, endpoint_rng):
         endpoints = panel.pool[indices.flatten().to(panel.pool.device)]
         optimizer.zero_grad(set_to_none=True)
         loss = sampled_endpoint_nll(joint_log_probs(policy,endpoints),dimension=endpoints.shape[1])
+        kl,_ = regularizer()
         if epoch==0:
             before = loss.item()
-        norm = _step(config.replay_coef*loss,policy,optimizer,config.grad_clip)
+        norm = _step(config.replay_coef*loss+config.ppo_kl_coef*kl,policy,optimizer,config.grad_clip)
         draws += indices.numel()
     with torch.no_grad():
         after = sampled_endpoint_nll(joint_log_probs(policy,endpoints),dimension=endpoints.shape[1]).item()
+        kl_after,entropy_after = regularizer()
     return config.ppo_epochs,dict(transfer_nll_before=before,transfer_nll_after=after,
         transfer_loss_weighted=config.replay_coef*after,teacher_train_endpoints=draws,
-        grad_norm=norm.item(),policy_loss=config.replay_coef*after)
+        grad_norm=norm.item(),policy_loss=config.replay_coef*after+config.ppo_kl_coef*kl_after.item(),
+        sequential_nll_kl_before=kl_before.item(),sequential_nll_kl_after=kl_after.item(),
+        sequential_nll_kl_penalty=config.ppo_kl_coef*kl_after.item(),
+        sequential_kl_samples=len(reg_solutions),
+        sequential_kl_entropy_before=entropy_before.item(),
+        sequential_kl_entropy_after=entropy_after.item())
