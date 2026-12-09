@@ -32,3 +32,17 @@ with replacement for every replay endpoint at every Adam step. The pool is
 the full current training batch, including anchors without eligible replay.
 With cross-training disabled, this is the generation-latent batch. With prior
 cross-training enabled, this is the refreshed Gaussian training batch.
+
+Use `--profile-updates` on a short replay run to log accumulated wall and CUDA
+milliseconds over the Adam steps in each population. Fresh timing includes
+the fresh forward and actor/KL/entropy calculation. Replay timing measures the
+replay forward and NLL calculation. Backward, gradient clipping and Adam are
+measured separately. The FP64 norm, norm finite check and scaling timings are
+subcomponents of clipping. CUDA events resolve once after the update loop.
+Final post-update diagnostics are excluded from these stage totals.
+
+GPU utilization and SM/memory clocks are polled through nvidia-smi about every
+0.5 seconds. These readings describe the whole GPU, including concurrent runs.
+Telemetry can be unavailable on a device or absent in a very short update.
+Profiling adds event and polling overhead. It keeps the loss and gradient
+norm calculation intact and is disabled by default.

@@ -1,4 +1,5 @@
 """Loss updates on frozen-generation prefixes and sampled replay endpoints."""
+from contextlib import nullcontext
 from time import perf_counter
 
 import torch
@@ -6,6 +7,7 @@ import torch
 from utils.loss import fresh_actor_terms, fresh_prefix_kl, sampled_endpoint_nll
 from utils.optim import clip_joint_grad_norm
 from utils.rewards import rank_advantages
+from utils.update_profile import UpdateProfile
 from .improvement_teacher import joint_log_probs
 
 
@@ -18,12 +20,17 @@ LOSS_FIELDS = ('policy_loss','grad_norm','fresh_policy_loss','ppo_actor_loss','f
     'teacher_resampling_seconds','actor_update_seconds','latent_refreshes','training_latent_l2')
 
 
-def _step(loss, policy, optimizer, clip):
-    if not torch.isfinite(loss):
-        raise FloatingPointError('Nonfinite policy loss')
-    loss.backward()
-    norm = clip_joint_grad_norm(policy.parameters(),clip)
-    optimizer.step()
+def _step(loss, policy, optimizer, clip, profile=None):
+    with profile.stage('loss_finite_check') if profile else nullcontext():
+        if not torch.isfinite(loss):
+            raise FloatingPointError('Nonfinite policy loss')
+    with profile.stage('backward') if profile else nullcontext():
+        loss.backward()
+    with profile.stage('grad_clip') if profile else nullcontext():
+        norm = (clip_joint_grad_norm(policy.parameters(),clip,profile=profile) if profile else
+                clip_joint_grad_norm(policy.parameters(),clip))
+    with profile.stage('adam') if profile else nullcontext():
+        optimizer.step()
     return norm
 
 
@@ -40,38 +47,48 @@ def train_replay(policy, optimizer, X, rewards, latents, old, config, transfer=N
 
     train_latents = latents
     refreshes = 0
+    profile = None
 
     def losses():
-        live = policy.action_logits(X,train_latents).log_softmax(-1)
-        actor,entropy,ratio,clip_fraction = fresh_actor_terms(live,old,X,advantages,
-            config.ppo_clip if config.surrogate_clipping=='on' else None,config.ppo_entropy_coef)
-        kl = fresh_prefix_kl(live,old,sum_variables=False)
-        fresh = actor_coef*actor+config.ppo_kl_coef*kl
-        if config.ppo_entropy_coef:
-            fresh = fresh-config.ppo_entropy_coef*entropy
-        nll = transfer.loss(policy) if transfer is not None else None
+        with profile.stage('fresh_forward') if profile else nullcontext():
+            live = policy.action_logits(X,train_latents).log_softmax(-1)
+            actor,entropy,ratio,clip_fraction = fresh_actor_terms(live,old,X,advantages,
+                config.ppo_clip if config.surrogate_clipping=='on' else None,config.ppo_entropy_coef)
+            kl = fresh_prefix_kl(live,old,sum_variables=False)
+            fresh = actor_coef*actor+config.ppo_kl_coef*kl
+            if config.ppo_entropy_coef:
+                fresh = fresh-config.ppo_entropy_coef*entropy
+        with profile.stage('replay_forward') if profile and transfer is not None else nullcontext():
+            nll = transfer.loss(policy) if transfer is not None else None
         return fresh,actor,entropy,kl,ratio,clip_fraction,nll
 
     if not (actor_coef or config.ppo_kl_coef or config.ppo_entropy_coef or transfer is not None):
         return 0,dict(policy_loss=0.,grad_norm=0.)
     started = perf_counter()
-    for epoch in range(config.ppo_epochs):
-        if config.cross_training=='prior' and epoch%config.latent_refresh_every==0:
-            if latent_rng is None:
-                raise ValueError('Prior cross-training needs an independent latent RNG')
-            train_latents = torch.randn(latents.shape,generator=latent_rng,dtype=latents.dtype).to(latents.device)
-            if transfer is not None:
-                transfer.anchor_latents = train_latents[transfer.anchor_rows].detach()
-            refreshes += 1
-        if transfer is not None and config.replay_latent_sampling=='uniform-batch':
-            if replay_latent_rng is None:
-                raise ValueError('Uniform batch replay latents need an independent RNG')
-            indices = torch.randint(len(train_latents),(transfer.columns.numel(),),generator=replay_latent_rng)
-            transfer.endpoint_latents = train_latents[indices.to(train_latents.device)].detach()
-        optimizer.zero_grad(set_to_none=True)
-        fresh,_,_,_,_,_,nll = losses()
-        loss = fresh if nll is None else fresh+config.replay_coef*nll
-        norm = _step(loss,policy,optimizer,config.grad_clip)
+    if config.profile_updates:
+        profile = UpdateProfile(X.device)
+    try:
+        for epoch in range(config.ppo_epochs):
+            if config.cross_training=='prior' and epoch%config.latent_refresh_every==0:
+                if latent_rng is None:
+                    raise ValueError('Prior cross-training needs an independent latent RNG')
+                train_latents = torch.randn(latents.shape,generator=latent_rng,dtype=latents.dtype).to(latents.device)
+                if transfer is not None:
+                    transfer.anchor_latents = train_latents[transfer.anchor_rows].detach()
+                refreshes += 1
+            if transfer is not None and config.replay_latent_sampling=='uniform-batch':
+                if replay_latent_rng is None:
+                    raise ValueError('Uniform batch replay latents need an independent RNG')
+                indices = torch.randint(len(train_latents),(transfer.columns.numel(),),generator=replay_latent_rng)
+                transfer.endpoint_latents = train_latents[indices.to(train_latents.device)].detach()
+            optimizer.zero_grad(set_to_none=True)
+            fresh,_,_,_,_,_,nll = losses()
+            loss = fresh if nll is None else fresh+config.replay_coef*nll
+            norm = _step(loss,policy,optimizer,config.grad_clip,profile)
+            if profile:
+                profile.steps += 1
+    finally:
+        profile_metrics = profile.finish() if profile else {}
     with torch.no_grad():
         fresh,actor,entropy,kl,ratio,clip_fraction,nll = losses()
         weighted = 0. if nll is None else config.replay_coef*nll.item()
@@ -87,7 +104,7 @@ def train_replay(policy, optimizer, X, rewards, latents, old, config, transfer=N
         if nll is not None:
             metrics.update(transfer_nll_before=transfer.old_nll,transfer_nll_after=nll.item(),
                            transfer_loss_weighted=weighted)
-    return config.ppo_epochs,metrics
+    return config.ppo_epochs,{**metrics,**profile_metrics}
 
 
 def train_teacher(policy, optimizer, panel, X, latents, old, config, endpoint_rng, diagnostic_rng):

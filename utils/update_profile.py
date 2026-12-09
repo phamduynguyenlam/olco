@@ -38,6 +38,8 @@ class UpdateProfile:
             index = self.device.index if self.device.index is not None else torch.cuda.current_device()
             self.gpu_id = str(identity) if identity else (
                 visible.split(',')[index].strip() if visible else str(index))
+            if identity and not self.gpu_id.startswith(('GPU-','MIG-')):
+                self.gpu_id = 'GPU-'+self.gpu_id
             self.telemetry_status = 'pending'
             self.thread = Thread(target=self._monitor,daemon=True)
             self.thread.start()

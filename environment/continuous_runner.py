@@ -18,6 +18,7 @@ from utils.logging_utils import (CSVLogger, EvaluationCounter, line, output_dire
                                  resolve_device, rng_state, save_checkpoint, seed_all, write_json)
 from utils.olco_utils import policy_metadata
 from utils.run_naming import run_start_time
+from utils.update_profile import PROFILE_FIELDS
 
 
 METRICS = ('policy_arch','step','best','mean_reward','generator_updates','population_unique_fraction','elapsed',
@@ -61,6 +62,8 @@ def train_continuous(config, resume=None):
         'budget_convention':'one FE per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
     columns = [*counter.state(),*METRICS,*LOSS_FIELDS]
+    if config.profile_updates:
+        columns += PROFILE_FIELDS
     if strategy.classifier is None:
         columns += [*REPLAY_FIELDS,*MARGIN_FIELDS]
     else:
