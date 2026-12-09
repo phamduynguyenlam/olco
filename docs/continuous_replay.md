@@ -1,5 +1,35 @@
 # Replay CT-NLL
 
+`--algorithm sequential-ct-nll` performs two ordered phases per evaluated
+population. First it takes `ppo_epochs` fresh PPO+KL steps under a frozen
+generation behavior snapshot. It then snapshots the updated policy `q_new`,
+samples one candidate panel from `q_new`, and takes another `ppo_epochs` NLL
+steps starting from the post-PPO weights. The second phase has no PPO or KL;
+both phases share the same Adam state within the population. Total updates are
+up to `2*ppo_epochs`, so runtime and update count differ from the simultaneous
+mode. In classifier mode, a classifier trained only on previous rounds scores
+the panel using the existing exponential weighting and fresh anchors. In
+empirical mode, only panel draws whose fitness is already known in history can
+receive nonzero weight, with exact condition `f(candidate)>=f(anchor)`.
+Unknown draws are discarded, so this mode can skip NLL when the policy mostly
+generates novel solutions. Neither panel nor fresh anchor fitness is added to
+classifier history until both phases finish; only the fresh batch costs FE.
+
+`--algorithm classifier-ct-nll` combines evaluated fresh PPO with sampled
+classifier teacher NLL. At each population, the frozen behavior policy
+generates and evaluates the fresh batch; the classifier is fitted only on
+previously evaluated solutions. With the default behavior prior and proposal,
+the frozen candidate panel has per-anchor weights
+`softmax_m(teacher_score_power * classifier_probability[i,m])`. The default
+score transform is exponential, beta is 10 and probability smoothing is zero.
+Every Adam update resamples two endpoints per anchor from that fixed panel.
+The total loss is fresh per-bit PPO plus coefficient 1 times endpoint joint
+NLL divided by the problem dimension, plus coefficient 1 times the exact
+behavior-to-live categorical KL on fresh prefixes, averaged over variables.
+The KL appears once. Fresh PPO continues during classifier warmup. The
+classifier only sees the current evaluated batch after the actor update.
+No classifier credibility cutoff is applied to the exponential target.
+
 At the start of a round, freeze the behavior policy and evaluate its fresh
 population. Draw a fixed set of replay endpoints from previously evaluated
 elites. The teacher conditions an elite prior on strict raw-fitness
@@ -33,7 +63,7 @@ the full current training batch, including anchors without eligible replay.
 With cross-training disabled, this is the generation-latent batch. With prior
 cross-training enabled, this is the refreshed Gaussian training batch.
 
-Use `--profile-updates` on a short replay run to log accumulated wall and CUDA
+Use `--debug` on a short replay run to log accumulated wall and CUDA
 milliseconds over the Adam steps in each population. Fresh timing includes
 the fresh forward and actor/KL/entropy calculation. Replay timing measures the
 replay forward and NLL calculation. Backward, gradient clipping and Adam are
@@ -46,3 +76,17 @@ GPU utilization and SM/memory clocks are polled through nvidia-smi about every
 Telemetry can be unavailable on a device or absent in a very short update.
 Profiling adds event and polling overhead. It keeps the loss and gradient
 norm calculation intact and is disabled by default.
+
+Without `--debug`, the runtime records overall `elapsed` only. Component
+timers, timing-only CUDA synchronizations, CUDA profiling events and GPU
+telemetry polling run only in debug mode. The former `--profile-updates`
+CLI option is replaced by `--debug`; existing checkpoints migrate the setting
+when loaded.
+
+
+Replay now defaults to the same positive warmup-range margin as classifier
+teachers: k decreases from 0.05 to 0.01, tau=max(1e-8,k*R0). Only prior-round
+observations determine R0 and progress; the range is frozen after the first
+200 evaluations. Equality at fitness=anchor+tau remains ineligible. The old
+fixed and retained-mass schedules are explicit ablations, with a positive
+floor by default. New checkpoints save margin scale and replay warmup extrema.

@@ -54,11 +54,15 @@ class ConditionalTransferContext:
         diagnostics['transfer_prior_ess'] = logits.softmax(0).square().sum().reciprocal().item()
         reward = rewards.detach().double().cpu()
         if margin_schedule is None:
-            eligible = fitness[None,:]>reward[:,None]+config.transfer_delta
+            margin = max(config.margin_floor,config.transfer_delta)
+            diagnostics['transfer_margin'] = margin
+            eligible = fitness[None,:]>reward[:,None]+margin
         else:
             gaps = fitness[None,:]-reward[:,None]
             diagnostics.update(margin_schedule.advance(len(reward),gaps,logits))
-            eligible = gaps>margin_schedule.margin
+            margin = max(config.margin_floor,margin_schedule.margin)
+            diagnostics['transfer_margin'] = margin
+            eligible = gaps>margin
         eligible &= logits.isfinite()
         rows = eligible.any(1).nonzero(as_tuple=True)[0]
         if not len(rows):

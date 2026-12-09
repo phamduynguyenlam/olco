@@ -57,10 +57,32 @@ class SampledTeacherContext:
 
     @classmethod
     @torch.no_grad()
+    def from_known_fitness(cls, classifier, policy, anchors, rewards, pool_rng):
+        """Exact indicator on already evaluated q_new draws; unknown draws carry zero mass."""
+        size = classifier.config.teacher_candidates
+        pool = policy.sample(next(policy.parameters()).new_empty(size,0),generator=pool_rng)
+        keys = solution_keys(pool)
+        known = classifier.known_fitness
+        fitness = torch.tensor([known.get(key,float('-inf')) for key in keys],dtype=torch.double)
+        gaps = fitness[None,:]-rewards.detach().double().cpu()[:,None]
+        eligible = gaps>=0
+        rows = eligible.any(1).nonzero(as_tuple=True)[0]
+        weights = eligible[rows].double()
+        weights = weights/weights.sum(1,keepdim=True)
+        metrics = dict(teacher_pool_draws=size,teacher_pool_unique=len(set(keys)),
+                       teacher_valid_anchors=len(rows),teacher_archive_unique=len(known),
+                       teacher_candidate_novel_fraction=sum(key not in known for key in keys)/size,
+                       teacher_weight_ess=weights.square().sum(1).reciprocal().mean().item() if len(rows) else None,
+                       teacher_max_weight=weights.max().item() if len(rows) else None)
+        return cls(pool,weights,torch.tensor([key not in known for key in keys]),metrics,rows,
+                   eligible[rows].double())
+
+    @classmethod
+    @torch.no_grad()
     def prepare(cls, classifier, behavior, anchors, thresholds, pool_rng, component_rng):
         config = classifier.config
         size,device = config.teacher_candidates,anchors.device
-        started = perf_counter()
+        started = perf_counter() if config.debug else None
         latent = next(behavior.parameters()).new_empty(size,0)
         if config.teacher_proposal=='behavior':
             pool = behavior.sample(latent,generator=pool_rng)
@@ -75,10 +97,10 @@ class SampledTeacherContext:
                 pool[uniform] = _uniform_solutions(uniform_count,classifier.action_sizes,device,pool_rng)
             if uniform_count<size:
                 pool[~uniform] = behavior.sample(latent[~uniform],generator=pool_rng)
-        if pool.is_cuda:
+        if config.debug and pool.is_cuda:
             torch.cuda.synchronize(device)
-        sampling_seconds = perf_counter()-started
-        started = perf_counter()
+        sampling_seconds = perf_counter()-started if config.debug else None
+        started = perf_counter() if config.debug else None
         if config.classifier_type=='pairwise':
             logits = classifier.model.panel_logits(pool,anchors,classifier.margin/classifier.s0)
         else:
@@ -98,7 +120,8 @@ class SampledTeacherContext:
                 proposal = whole_solution_mixture(log_behavior,log_uniform,config.teacher_uniform_prob)
             else:
                 proposal = log_uniform if config.teacher_proposal=='uniform' else log_behavior
-        credible = (logits>=0).any(1) if classifier.adaptive_margin else None
+        credible = ((logits>=0).any(1) if classifier.adaptive_margin and
+                    config.algorithm not in ('classifier-ct-nll','sequential-ct-nll') else None)
         rows,weights = normalized_teacher_weights(log_score,target,proposal,credible)
         keys = solution_keys(pool)
         novel = torch.tensor([key not in classifier.known_fitness for key in keys])
@@ -106,8 +129,9 @@ class SampledTeacherContext:
         weights,rows = weights.cpu(),rows.cpu()
         metrics = dict(teacher_pool_draws=size,teacher_pool_unique=len(set(keys)),
                        teacher_valid_anchors=len(rows),teacher_archive_unique=len(classifier.known_fitness),
-                       teacher_pool_seconds=sampling_seconds,teacher_pool_scoring_seconds=perf_counter()-started,
                        teacher_candidate_novel_fraction=novel.double().mean().item(),
                        teacher_weight_ess=weights.square().sum(1).reciprocal().mean().item() if len(rows) else None,
                        teacher_max_weight=weights.max().item() if len(rows) else None)
+        if config.debug:
+            metrics.update(teacher_pool_seconds=sampling_seconds,teacher_pool_scoring_seconds=perf_counter()-started)
         return cls(pool,weights,novel,metrics,rows,scores)

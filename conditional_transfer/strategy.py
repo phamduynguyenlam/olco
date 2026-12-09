@@ -9,9 +9,9 @@ from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
 from .classifier import ClassifierTeacher, PairwiseClassifierTeacher
 from .improvement_teacher import SampledTeacherContext
-from .margin import RetainedMassMargin
+from .margin import RetainedMassMargin, WarmupRangeMargin
 from .teacher import ConditionalTransferContext
-from .trainer import train_replay, train_teacher
+from .trainer import train_replay, train_teacher, train_sequential_nll
 
 
 TEACHER_FIELDS = ('teacher_pool_draws','teacher_pool_unique','teacher_valid_anchors','teacher_archive_unique',
@@ -32,8 +32,9 @@ class ConditionalOLCO:
         classifier_type = PairwiseClassifierTeacher if config.classifier_type=='pairwise' else ClassifierTeacher
         action_sizes = self.policy.action_sizes or (alphabet_size,)*config.n
         self.classifier = classifier_type(config,action_sizes,device) if not replay else None
-        self.margin_schedule = (RetainedMassMargin(config) if self.replay_buffer is not None and
-                                config.transfer_margin_schedule=='retained-mass' else None)
+        schedules = {'retained-mass':RetainedMassMargin,'warmup-range':WarmupRangeMargin}
+        self.margin_schedule = (schedules[config.transfer_margin_schedule](config) if self.replay_buffer is not None
+                                and config.transfer_margin_schedule in schedules else None)
         self.population = self.generator_updates = 0
         self._rollout = self._behavior = None
         self.audit_evaluate = None
@@ -63,6 +64,11 @@ class ConditionalOLCO:
             count,metrics = self._replay_update(X,rewards,latent,old)
             if self.replay_buffer is not None:
                 self.replay_buffer.add(X,rewards,latent,self.population)
+            if isinstance(self.margin_schedule,WarmupRangeMargin):
+                self.margin_schedule.observe(rewards)
+        elif self.config.algorithm=='sequential-ct-nll':
+            count,metrics = self._sequential_update(X,rewards,latent,old)
+            self.classifier.observe(X,rewards)
         else:
             count,metrics = self._teacher_update(X,rewards,latent,old)
             self.classifier.observe(X,rewards)
@@ -74,7 +80,7 @@ class ConditionalOLCO:
 
     def _replay_update(self, X, rewards, latent, old):
         config,buffer = self.config,self.replay_buffer
-        started = perf_counter()
+        started = perf_counter() if config.debug else None
         elites = buffer.select_elites() if buffer is not None else ()
         diagnostics = dict(replay_pool_size=len(buffer) if buffer is not None else 0,
                            replay_buffer_size=len(elites),transfer_valid_anchors=0,transfer_teacher_samples=0)
@@ -88,8 +94,9 @@ class ConditionalOLCO:
                   else 'no-valid-teacher' if elites else 'empty-archive')
         diagnostics.update(teacher_status=status,replay_enabled=transfer is not None,
             replay_batch_size=diagnostics['transfer_teacher_samples'] or 0,
-            transfer_effective_coef=config.replay_coef if transfer is not None else 0.,
-            replay_sampling_seconds=perf_counter()-started)
+            transfer_effective_coef=config.replay_coef if transfer is not None else 0.)
+        if config.debug:
+            diagnostics['replay_sampling_seconds'] = perf_counter()-started
         count,metrics = train_replay(self.policy,self.optimizer,X,rewards,latent,old,config,transfer,
                                    latent_rng=self.rng(48) if config.cross_training=='prior' else None,
                                    replay_latent_rng=self.rng(49) if config.replay_latent_sampling=='uniform-batch' else None)
@@ -109,7 +116,7 @@ class ConditionalOLCO:
             metrics.update(panel.metrics)
             if len(panel.anchor_indices):
                 count,actor = train_teacher(self.policy,self.optimizer,panel,X,latent,old,config,
-                                            self.rng(33),self.rng(41))
+                                            self.rng(33),self.rng(41),rewards)
                 metrics.update(actor,teacher_status='active')
                 if self.audit_evaluate is not None:
                     metrics.update(self._audit_teacher(panel,X,rewards,thresholds))
@@ -121,6 +128,34 @@ class ConditionalOLCO:
         else:
             count,actor = 0,dict(policy_loss=0.,grad_norm=0.)
         return count,{**metrics,**actor}
+
+    def _sequential_update(self, X, rewards, latent, old):
+        config,classifier = self.config,self.classifier
+        thresholds,metrics = classifier.thresholds(rewards) if config.classifier_type=='threshold' else (None,{})
+        if config.sequential_teacher=='classifier':
+            metrics.update(classifier.fit(thresholds,self.rng(30),self.rng(34)))
+        first,ppo = train_replay(self.policy,self.optimizer,X,rewards,latent,old,config,warmup=True)
+        # The proposal is the policy after PPO, frozen throughout the NLL phase.
+        post_ppo = deepcopy(self.policy).eval().requires_grad_(False)
+        ready = config.sequential_teacher=='empirical' or metrics['transfer_classifier_ready']
+        if not ready:
+            return first,{**metrics,**ppo,'teacher_status':'classifier-warmup',
+                          'sequential_ppo_updates':first,'sequential_nll_updates':0}
+        if config.sequential_teacher=='empirical':
+            panel = SampledTeacherContext.from_known_fitness(classifier,post_ppo,X,rewards,self.rng(32,X.device))
+        else:
+            panel = SampledTeacherContext.prepare(classifier,post_ppo,X,thresholds,
+                                                   self.rng(32,X.device),self.rng(39))
+        metrics.update(panel.metrics)
+        if not len(panel.anchor_indices):
+            return first,{**metrics,**ppo,'teacher_status':'no-valid-teacher',
+                          'sequential_ppo_updates':first,'sequential_nll_updates':0}
+        second,nll = train_sequential_nll(self.policy,self.optimizer,panel,config,self.rng(33))
+        if self.audit_evaluate is not None and config.sequential_teacher=='classifier':
+            metrics.update(self._audit_teacher(panel,X,rewards,thresholds))
+        return first+second,{**metrics,**ppo,**nll,
+            'policy_loss':ppo['policy_loss']+nll['policy_loss'],
+            'teacher_status':'active','sequential_ppo_updates':first,'sequential_nll_updates':second}
 
     @torch.no_grad()
     def _audit_teacher(self, panel, anchors, rewards, thresholds):
@@ -151,7 +186,7 @@ class ConditionalOLCO:
     def load_round_state(self, payload):
         saved = payload['resolved_config'].to_dict()
         current = self.config.to_dict()
-        for key in ('out','device','threads','log_every','save_every'):
+        for key in ('out','device','threads','log_every','save_every','debug'):
             saved.pop(key,None)
             current.pop(key,None)
         if saved!=current:

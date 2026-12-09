@@ -11,7 +11,7 @@ def test_cpu_profile_preserves_updates_and_measures_each_stage():
     reference = None
     for enabled in (False,True):
         torch.manual_seed(17)
-        strategy = ConditionalOLCO(replace(cfg,profile_updates=enabled),2,'cpu')
+        strategy = ConditionalOLCO(replace(cfg,debug=enabled),2,'cpu')
         strategy.replay_buffer.add(torch.zeros(1,4,dtype=torch.long),torch.tensor([100.]),torch.empty(1,0),0)
         X = strategy.sample_solutions(3)
         metrics = strategy.updateDistribution(X,torch.arange(3).float())
@@ -27,3 +27,16 @@ def test_cpu_profile_preserves_updates_and_measures_each_stage():
                 assert metrics[f'profile_{stage}_wall_ms']>0
                 assert metrics[f'profile_{stage}_cuda_ms'] is None
             assert metrics['profile_gpu_telemetry_status']=='cpu'
+
+
+def test_default_updates_do_not_call_component_timers(monkeypatch):
+    from conditional_transfer import strategy as strategy_module, trainer
+    def unexpected():
+        raise AssertionError('Component timer used without --debug')
+    monkeypatch.setattr(strategy_module,'perf_counter',unexpected)
+    monkeypatch.setattr(trainer,'perf_counter',unexpected)
+    config = Config(n=4,hidden=5,ppo_epochs=2)
+    strategy = ConditionalOLCO(config,2,'cpu')
+    X = strategy.sample_solutions(3)
+    metrics = strategy.updateDistribution(X,torch.arange(3).float())
+    assert not any(key.endswith('_seconds') or key.startswith('profile_') for key in metrics)

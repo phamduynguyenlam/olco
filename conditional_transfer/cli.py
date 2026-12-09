@@ -17,8 +17,8 @@ def main():
         from utils.checkpoints import load_checkpoint
         from utils.logging_utils import resolve_device
         supplied = {arg.split('=',1)[0] for arg in sys.argv[1:] if arg.startswith('--')}
-        runtime_flags = ('out','device','threads','log_every','save_every')
-        allowed = {'--resume',*('--'+name.replace('_','-') for name in runtime_flags)}
+        runtime_flags = ('out','device','threads','log_every','save_every','debug')
+        allowed = {'--resume','--no-debug',*('--'+name.replace('_','-') for name in runtime_flags)}
         if supplied-allowed:
             raise ValueError('--resume takes training settings from the checkpoint')
         _,payload = load_checkpoint(resume_path,resolve_device(options['device']))
@@ -26,7 +26,7 @@ def main():
         config.out = options['out']
         config.device = options['device']
         for name in runtime_flags[2:]:
-            if '--'+name.replace('_','-') in supplied:
+            if '--'+name.replace('_','-') in supplied or name=='debug' and '--no-debug' in supplied:
                 setattr(config,name,options[name])
         train(config,payload)
     except (ValueError, FileNotFoundError, FileExistsError) as error:

@@ -24,11 +24,11 @@ def test_default_classifier_margin_freezes_first_warmup_range():
     teacher = ClassifierTeacher(cfg,(2,)*3,'cpu')
     teacher.observe(torch.tensor([[0,0,0],[0,0,1],[0,1,0],[0,1,1],[1,0,0]]),
                     torch.tensor([0.,.8,.85,.9,1.]))
-    assert teacher.margin==pytest.approx(.009)
+    assert teacher.margin==pytest.approx(.0045)
     teacher.observe(torch.tensor([[1,0,1],[1,1,0],[1,1,1]]),torch.tensor([.2,.6,.8]))
-    assert teacher.margin==pytest.approx(.006)
+    assert teacher.margin==pytest.approx(.003)
     thresholds,_ = teacher.thresholds(torch.tensor([.85]))
-    assert thresholds.item()==pytest.approx(.856)
+    assert thresholds.item()==pytest.approx(.853)
     restored = ClassifierTeacher(cfg,(2,)*3,'cpu')
     restored.load_state_dict(teacher.state_dict())
     assert restored.margin==teacher.margin

@@ -61,8 +61,8 @@ def train_continuous(config, resume=None):
         'instance_metadata':benchmark.instance_metadata,'adam_reset':'once per population',
         'budget_convention':'one FE per attempted solution'}
     write_json(out/'config.json',run_config,text_copy=True)
-    columns = [*counter.state(),*METRICS,*LOSS_FIELDS]
-    if config.profile_updates:
+    columns = [*counter.state(),*METRICS,*LOSS_FIELDS,'sequential_ppo_updates','sequential_nll_updates']
+    if config.debug and config.algorithm=='replay-ct-nll':
         columns += PROFILE_FIELDS
     if strategy.classifier is None:
         columns += [*REPLAY_FIELDS,*MARGIN_FIELDS]
@@ -74,6 +74,8 @@ def train_continuous(config, resume=None):
         columns += ['invalid_architectures','invalid_evaluations','invalid_rate']
     if coverage is not None:
         columns += BOT_METRICS
+    if not config.debug:
+        columns = [key for key in columns if not key.endswith('_seconds')]
     logger = CSVLogger(out/'metrics.csv',list(dict.fromkeys(('fe','best','mean_reward',*columns))))
     terminal = out/'metrics.txt'
     line('CONFIG',run_config,path=terminal)
@@ -92,16 +94,16 @@ def train_continuous(config, resume=None):
     try:
         while counter.remaining:
             state['step'] += 1
-            sampling_started = perf_counter()
+            sampling_started = perf_counter() if config.debug else None
             X = strategy.sample_solutions(min(config.batch_size,counter.remaining))
-            if X.is_cuda:
+            if config.debug and X.is_cuda:
                 torch.cuda.synchronize(X.device)
-            evaluation_started = perf_counter()
+            evaluation_started = perf_counter() if config.debug else None
             old_fe = counter.queries
             rewards = counter.evaluate(X)
-            if X.is_cuda:
+            if config.debug and X.is_cuda:
                 torch.cuda.synchronize(X.device)
-            evaluation_seconds = perf_counter()-evaluation_started
+            evaluation_seconds = perf_counter()-evaluation_started if config.debug else None
             for milestone in REPORT_FES:
                 if old_fe<milestone<=counter.queries:
                     state['best_by_fe'][str(milestone)] = max(state['best'],rewards[:milestone-old_fe].max().item())
@@ -116,8 +118,11 @@ def train_continuous(config, resume=None):
                 update['teacher_audit_oracle_evaluations_total'] = state['audit_total']
             state['elapsed'] = previous_elapsed+perf_counter()-started
             row = {**counter.state(),**update,'policy_arch':'continuous-ar','step':state['step'],
-                   'best':state['best'],'mean_reward':rewards.mean().item(),'elapsed':state['elapsed'],
-                   'sampling_seconds':evaluation_started-sampling_started,'evaluation_seconds':evaluation_seconds}
+                   'best':state['best'],'mean_reward':rewards.mean().item(),'elapsed':state['elapsed']}
+            if config.debug:
+                row.update(sampling_seconds=evaluation_started-sampling_started,evaluation_seconds=evaluation_seconds)
+            else:
+                row = {key:value for key,value in row.items() if not key.endswith('_seconds')}
             if coverage is not None:
                 row.update(coverage.observe(X,rewards,old_fe,state['best']))
             if nasbench:

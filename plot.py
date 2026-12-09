@@ -1,12 +1,14 @@
 """Aggregate continuous OLCO logs with hierarchical instance/seed bootstrap intervals."""
 import argparse
 import json
+import math
 from pathlib import Path
 import numpy as np
 import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter
 # Historical identifiers are read only to keep plotting archived results.
 DIFFUSION_POSTERIOR_OBJECTIVES = ('diffusion-posterior-ppo','diffusion-posterior-ppo-replay')
 POSTERIOR_OBJECTIVES = ('continuous-posterior-ppo','continuous-posterior-ppo-replay',*DIFFUSION_POSTERIOR_OBJECTIVES)
@@ -48,7 +50,24 @@ def read_runs(inputs):
             paths.update(path.rglob('config.json'))
     runs, legacy = [], 0
     for path in sorted(paths):
-        config = json.loads(path.read_text(encoding='utf-8'))
+        config = json.loads(path.read_text(encoding='utf-8-sig'))
+        baseline = config.get('type_strategy')=='RL_EDA' and 'type_problem' in config
+        if baseline:
+            config.update(problem=config['type_problem'].lower(),n=config['dim'],
+                          epistasis=config['type_instance'],objective='rl-eda',
+                          objective_id='rl-eda-baseline',policy_arch='rl-eda-baseline',
+                          instance=config.get('instance',config.get('first_instance',0)),
+                          instance_source='baseline',
+                          hidden=config.get('nh'),layers=config.get('numberHiddenLayersG'),
+                          ppo_epochs=config.get('nb_train'),batch_size=config.get('lambda_'))
+            config.setdefault('instance_id',config['instance_metadata'].get('source',path.parent.name)
+                              if config.get('instance_metadata') else path.parent.name)
+            if not (path.parent/'metrics.csv').is_file():
+                continue
+            frame = pd.read_csv(path.parent/'metrics.csv')
+            if not frame.empty:
+                runs.append({'config':config,'metrics':frame,'path':path.parent})
+            continue
         architecture = config.get('architecture_id',config.get('architecture'))
         if architecture not in ('continuous-ar-v1','masked-diffusion-v1','unconditional-ar-v1'):
             legacy += 1
@@ -72,6 +91,12 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('objective_id')=='rl-eda-baseline':
+        return (f"RL-EDA/{config.get('train_pairing','independent')}"
+                f"/h={config.get('hidden')}/L={config.get('layers')}"
+                f"/instances={config.get('nb_instances_test')}/restarts={config.get('nb_restarts')}"
+                f"/replay={config.get('replay_coef',0)}/history={config.get('history_context',False)}"
+                f"/fitness={config.get('instance_metadata',{}).get('fitness','default')}")
     if config.get('algorithm')=='replay-ct-nll':
         return (f"replay-ct-nll/h={config['hidden']}/layers={config['layers']}/d={config['latent_dim']}"
                 f"/prior={config['transfer_teacher_normalization']}/T={config['replay_temperature']:g}"
@@ -226,6 +251,55 @@ def method(config):
     return label
 
 
+def algorithm_name(config):
+    """Short algorithm name for figure legends, independent of grouping."""
+    algorithm = config.get('algorithm')
+    actor = config.get('actor_objective')
+    objective = config.get('objective','')
+    if algorithm=='teacher-nll' or actor=='teacher-nll':
+        return 'Teacher-NLL'
+    if algorithm=='replay-ct-nll' or config.get('replay_variant')=='conditional-transfer':
+        return 'CT-NLL' if config.get('transfer_loss','nll')=='nll' else 'CT-Relative'
+    names = {'teacher-ppo':'Teacher-PPO','acquisition-ppo':'Acquisition-PPO',
+             'variational-nll':'Variational-NLL'}
+    if actor in names:
+        return names[actor]
+    if objective=='rl-eda' or config.get('type_strategy') in ('RL_EDA','RL-EDA'):
+        fitness = config.get('instance_metadata',{}).get('fitness','')
+        return 'RL-EDA (mean 3 repeats)' if 'mean' in fitness and 'repeat' in fitness else 'RL-EDA'
+    if config.get('training_objective')=='expert-ppo':
+        return 'Expert-PPO'
+    if config.get('training_objective')=='grouped-ppo':
+        return 'Grouped-PPO'
+    return {'continuous-posterior-ppo':'Posterior-PPO',
+            'continuous-posterior-ppo-replay':'Posterior-PPO + replay',
+            'joint-ratio':'Joint-ratio','prior-ppo':'Prior-PPO'}.get(objective,objective or algorithm or 'OLCO')
+
+
+def legend_labels(groups):
+    """Keep method grouping intact while distinguishing short-name collisions."""
+    families = {}
+    for key,runs in groups.items():
+        families.setdefault(algorithm_name(runs[0]['config']),[]).append(key)
+    labels = {}
+    fields = (('hidden','h'),('layers','L'),('latent_dim','z'),
+              ('classifier_type','classifier'),('teacher_order','order'),
+              ('teacher_score_power','beta'),('transfer_density_lambda','density'),
+              ('fresh_ppo_coef','PPO'),('transfer_teacher','teacher'))
+    for name,keys in families.items():
+        varying = [(field,title) for field,title in fields if len({
+            str(groups[key][0]['config'].get(field)) for key in keys})>1]
+        candidates = {}
+        for key in keys:
+            config = groups[key][0]['config']
+            suffix = ', '.join(f'{title}={config.get(field,"default")}' for field,title in varying)
+            candidates[key] = f'{name} ({suffix})' if suffix else name
+        for index,key in enumerate(keys,1):
+            label = candidates[key]
+            labels[key] = f'{label} [v{index}]' if list(candidates.values()).count(label)>1 else label
+    return labels
+
+
 def problem_group(config):
     keys=('problem','n','epistasis','instance_source','instance_seed','budget','batch_size','lr','grad_clip',
           'ppo_epochs','ppo_kl_coef','latent_dim','hidden','layers','embedding_dim','reward','adam_state','objective_id')
@@ -255,7 +329,9 @@ def problem_group(config):
     return json.dumps([(k,config.get(k,defaults.get(k))) for k in keys],sort_keys=True)
 
 
-def curves(runs, table, x, y, out, prefix, bootstrap_samples):
+def curves(runs, table, x, y, out, prefix, bootstrap_samples, *, show=False, y_min=None):
+    if show and matplotlib.get_backend().lower()=='agg':
+        plt.switch_backend('TkAgg')
     groups = {}
     for run in runs:
         frame = run[table]
@@ -263,6 +339,7 @@ def curves(runs, table, x, y, out, prefix, bootstrap_samples):
             groups.setdefault(method(run['config']),[]).append(run)
     if not groups:
         return False
+    labels_by_method = legend_labels(groups)
     fig, ax = plt.subplots(figsize=(7.4,4.6))
     for label, selected in sorted(groups.items()):
         frames = [r[table][[x,y]].dropna().groupby(x)[y].mean().sort_index() for r in selected]
@@ -276,7 +353,7 @@ def curves(runs, table, x, y, out, prefix, bootstrap_samples):
         values=[f.reindex(f.index.union(grid)).sort_index().ffill().reindex(grid).to_numpy() for f in frames]
         center,low,high=bootstrap_interval(values,[r['config']['instance_id'] for r in selected],
             [r['config']['seed'] for r in selected],samples=bootstrap_samples)
-        line,=ax.step(grid,center,where='post',label=label,linewidth=1.5)
+        line,=ax.step(grid,center,where='post',label=labels_by_method[label],linewidth=1.5)
         ax.fill_between(grid,low,high,step='post',color=line.get_color(),alpha=.17,linewidth=0)
     if not ax.lines:
         plt.close(fig)
@@ -288,16 +365,33 @@ def curves(runs, table, x, y, out, prefix, bootstrap_samples):
             'duplicate_rate':'Cumulative duplicate rate'}
     ax.set_xlabel(labels.get(x,x.replace('_',' ')))
     ax.set_ylabel(labels.get(y,y.replace('_',' ')))
+    if y_min is not None:
+        ax.set_ylim(bottom=y_min)
+    if y in ('best','mean_reward') and all(
+            run['config'].get('problem')=='nasbench101' for run in runs):
+        bottom = .945 if y_min is None else y_min
+        step = .0005
+        highest = max(float(run[table][y].max()) for group in groups.values() for run in group)
+        top = max(.95,(math.floor(highest/step+1e-9)+1)*step,bottom+step)
+        ticks = np.arange(math.ceil(bottom/step-1e-9),round(top/step)+1)*step
+        ax.set_yticks(ticks)
+        ax.set_ylim(bottom=bottom,top=top)
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda value,_:f'{value:.4f}'.rstrip('0').rstrip('.')))
+        if x=='fe':
+            ax.xaxis.set_major_formatter(FuncFormatter(
+                lambda value,_:f'{value/1000:g}k' if value>=1000 else f'{value:g}'))
     ax.grid(alpha=.2)
     ax.legend(fontsize=6,frameon=False)
     fig.tight_layout()
     for extension in ('png','pdf'):
         fig.savefig(out/f'{prefix}-{y}-vs-{x}.{extension}',dpi=300,bbox_inches='tight')
+    if show:
+        plt.show(block=True)
     plt.close(fig)
     return True
 
 
-def aggregate(inputs,out,bootstrap_samples=1000):
+def aggregate(inputs,out,bootstrap_samples=1000, *, show=False):
     runs=read_runs(inputs)
     out=Path(out)
     out.mkdir(parents=True,exist_ok=False)
@@ -311,8 +405,8 @@ def aggregate(inputs,out,bootstrap_samples=1000):
     for index,(key,selected) in enumerate(sorted(groups.items())):
         config=selected[0]['config']
         prefix=f"{config['problem']}-n{config['n']}-t{config['epistasis']}-group{index}"
-        for metric in metrics:curves(selected,'metrics','fe',metric,out,prefix,bootstrap_samples)
-        curves(selected,'metrics','elapsed','best',out,prefix,bootstrap_samples)
+        for metric in metrics:curves(selected,'metrics','fe',metric,out,prefix,bootstrap_samples,show=show)
+        curves(selected,'metrics','elapsed','best',out,prefix,bootstrap_samples,show=show)
         manifest.append({'prefix':prefix,'group_key':json.loads(key),'runs':[str(r['path']) for r in selected],
                          'methods':sorted({method(r['config']) for r in selected})})
     (out/'manifest.json').write_text(json.dumps({'groups':manifest,'ci':'95% hierarchical instance/seed bootstrap',
@@ -325,11 +419,12 @@ def main():
     p.add_argument('inputs',nargs='+')
     p.add_argument('--out',default='figures')
     p.add_argument('--bootstrap-samples',type=int,default=1000)
+    p.add_argument('--show',action='store_true',help='Open each plot in an interactive window; close it to continue')
     args=p.parse_args()
     if args.bootstrap_samples<1:
         p.error('bootstrap-samples must be positive')
     try:
-        out=aggregate(args.inputs,args.out,args.bootstrap_samples)
+        out=aggregate(args.inputs,args.out,args.bootstrap_samples,show=args.show)
     except (ValueError,FileExistsError) as error:
         p.error(str(error))
     print(f'PLOTS out={out}')

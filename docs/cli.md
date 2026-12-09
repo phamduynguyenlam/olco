@@ -6,6 +6,9 @@ Use `python -u run.py --help` for the available arguments.
 | --- | --- |
 | `--algorithm replay-ct-nll` | Fresh PPO and sampled empirical replay NLL |
 | `--algorithm teacher-nll` | Sampled classifier endpoints and prefix KL |
+| `--algorithm classifier-ct-nll` | Fresh PPO, exponential classifier endpoint NLL and one fresh-prefix KL |
+| `--algorithm sequential-ct-nll` | PPO phase, then a separate NLL phase using a post-PPO candidate panel |
+| `--sequential-teacher classifier\|empirical` | Weight post-PPO candidates by classifier or exact known-fitness indicator |
 | `--classifier-type threshold\|pairwise` | Classifier inputs for teacher NLL |
 | `--teacher-prior behavior\|uniform` | Target prior |
 | `--teacher-proposal behavior\|uniform\|mixture` | Source of the frozen panel |
@@ -17,7 +20,27 @@ Use `python -u run.py --help` for the available arguments.
 | `--fresh-ppo-coef`, `--replay-coef`, `--ppo-kl-coef` | Independent loss coefficients for replay |
 | `--latent-dim` | Optional replay latent shared with the fresh anchor |
 | `--resume` | Resume a schema-2 population checkpoint into a new run directory |
+| `--debug` | Enable detailed timing and replay update/GPU profiling; disabled by default |
 
 Target and proposal both default to behavior. The mixture proposal uses
 `--teacher-uniform-prob` at the whole-solution level. This setting is
 independent of the categorical policy's `--ppo-uniform-mix`.
+
+
+Margin defaults (all new runs): classifier and empirical replay use a frozen
+warmup fitness range R0 and tau = max(1e-8, k R0), with k decreasing linearly
+from 0.05 to 0.01 after warmup until the FE budget is exhausted. This halves
+the previous classifier range scale (0.10 to 0.02); replay previously used zero.
+Warmup/no-range/constant-range margins use the positive floor, not zero. NAS
+invalid zero rewards do not contribute to R0. The current round never changes
+its own reference range or margin. Replay uses strict fitness > anchor + tau;
+pairwise classifiers keep their >= label convention.
+
+`--margin-start-fraction`, `--margin-end-fraction` and `--margin-floor` configure
+the shared scale. `--transfer-margin-schedule warmup-range|fixed|retained-mass`
+controls replay; `--classifier-margin-schedule warmup-range|fixed` controls the
+classifier. Existing fixed/retained-mass schedules remain selectable; the
+positive floor applies to their effective cutoff as well. Explicit
+`--margin-floor 0` allows zero-margin ablations. Old schema-2 checkpoints load
+with their previous scale and zero floor, rather than changing objectives
+silently; start a new run to use the new defaults.

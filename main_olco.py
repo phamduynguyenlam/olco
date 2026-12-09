@@ -41,7 +41,7 @@ class Config:
     reward: str = 'rank'
     utility_scale: float = 200.
     grad_clip: float = 10.
-    profile_updates: bool = False
+    debug: bool = False
     replay_pool_size: int = 512
     replay_capacity: int = 128
     replay_topk: int = 64
@@ -51,14 +51,17 @@ class Config:
     transfer_teacher_normalization: str = 'rank'
     transfer_density_lambda: float = 0.
     transfer_density_bandwidth: float = 4.
-    transfer_margin_schedule: str = 'fixed'
+    transfer_margin_schedule: str = 'auto'
     transfer_margin_retain: float = .8
     transfer_margin_anchor_fraction: float = .8
     transfer_margin_rise: float = .2
     transfer_margin_warmup_fe: int = 200
+    margin_start_fraction: float = .05
+    margin_end_fraction: float = .01
+    margin_floor: float = 1e-8
     transfer_delta: float = 0.
     transfer_samples: int = 2
-    classifier_type: str = 'threshold'
+    classifier_type: str | None = None
     classifier_hidden: int = 128
     classifier_steps: int = 50
     classifier_batch_size: int = 128
@@ -72,12 +75,13 @@ class Config:
     teacher_prior: str | None = None
     teacher_proposal: str | None = None
     teacher_uniform_prob: float = .1
-    teacher_score_transform: str = 'identity'
+    teacher_score_transform: str | None = None
     teacher_score_power: float | None = None
     teacher_prob_floor: float | None = None
     teacher_candidates: int = 128
     teacher_warmup_actor: str = 'fresh-ppo'
     teacher_audit: bool = True
+    sequential_teacher: str = 'classifier'
     seed: int = 0
     device: str = 'auto'
     log_every: int = 1
@@ -87,19 +91,25 @@ class Config:
 
     def __post_init__(self):
         if self.hidden is None:
-            self.hidden = 20 if self.algorithm=='replay-ct-nll' else 64
+            self.hidden = 20 if self.algorithm in ('replay-ct-nll','classifier-ct-nll','sequential-ct-nll') else 64
         if self.layers is None:
-            self.layers = 1 if self.algorithm=='replay-ct-nll' else 2
+            self.layers = 1 if self.algorithm in ('replay-ct-nll','classifier-ct-nll','sequential-ct-nll') else 2
         if self.instance is None:
             self.instance = '1' if self.problem=='qubo' and self.instance_source!='generated' else '0'
         if self.teacher_prior is None:
             self.teacher_prior = 'behavior'
         if self.teacher_proposal is None:
             self.teacher_proposal = 'behavior'
+        if self.classifier_type is None:
+            self.classifier_type = 'pairwise' if self.algorithm in ('classifier-ct-nll','sequential-ct-nll') else 'threshold'
+        if self.teacher_score_transform is None:
+            self.teacher_score_transform = 'exponential' if self.algorithm in ('classifier-ct-nll','sequential-ct-nll') else 'identity'
         if self.teacher_score_power is None:
             self.teacher_score_power = 10. if self.teacher_score_transform=='exponential' else 1.
         if self.teacher_prob_floor is None:
-            self.teacher_prob_floor = .0001 if self.classifier_type=='threshold' else 0.
+            self.teacher_prob_floor = (.0001 if self.classifier_type=='threshold' else 0.) if self.algorithm=='teacher-nll' else 0.
+        if self.transfer_margin_schedule=='auto':
+            self.transfer_margin_schedule = 'fixed' if self.transfer_delta else 'warmup-range'
         if self.classifier_margin_schedule=='auto':
             self.classifier_margin_schedule = 'fixed' if self.transfer_delta else 'warmup-range'
 
@@ -108,8 +118,13 @@ class Config:
         return resolve_instance_source(self)
 
     def validate(self):
-        if self.profile_updates and self.algorithm!='replay-ct-nll':
-            raise ValueError('--profile-updates currently supports replay-ct-nll')
+        if (not all(math.isfinite(x) for x in (self.margin_start_fraction,self.margin_end_fraction,self.margin_floor))
+                or not 0 < self.margin_end_fraction <= self.margin_start_fraction or self.margin_floor<0):
+            raise ValueError('Invalid positive margin scale')
+        if self.transfer_margin_warmup_fe<0:
+            raise ValueError('Margin warmup FE must be nonnegative')
+        if self.transfer_margin_schedule=='warmup-range' and self.transfer_delta:
+            raise ValueError('Use fixed replay margin schedule with nonzero transfer delta')
         if self.replay_latent_sampling=='uniform-batch' and (self.algorithm!='replay-ct-nll' or self.latent_dim<1):
             raise ValueError('Uniform batch replay latents require replay-ct-nll and positive latent-dim')
         if self.cross_training=='prior' and (self.algorithm!='replay-ct-nll' or self.latent_dim<1):
@@ -154,7 +169,13 @@ class Config:
                 raise ValueError('Invalid retained-mass margin settings')
         else:
             if self.latent_dim:
-                raise ValueError('Teacher NLL requires --latent-dim 0')
+                raise ValueError('Classifier teacher requires --latent-dim 0')
+            if self.algorithm=='sequential-ct-nll' and (self.teacher_prior!='behavior' or self.teacher_proposal!='behavior'):
+                raise ValueError('Sequential teacher samples from the post-PPO policy; prior and proposal must be behavior')
+            if self.algorithm=='sequential-ct-nll' and self.replay_coef<=0:
+                raise ValueError('Sequential NLL requires positive replay-coef')
+            if self.algorithm=='classifier-ct-nll' and self.teacher_warmup_actor!='fresh-ppo':
+                raise ValueError('classifier-ct-nll keeps fresh PPO during classifier warmup')
             if self.classifier_type=='pairwise' and self.classifier_signal!='fitness':
                 raise ValueError('Pairwise classifier uses raw-fitness labels')
             if self.classifier_margin_schedule=='warmup-range' and self.transfer_delta:
@@ -184,15 +205,19 @@ class Config:
                 settings.pop('replay_topk')
             if not self.transfer_density_lambda:
                 settings.pop('transfer_density_bandwidth')
-            if self.transfer_margin_schedule=='fixed':
-                for name in ('transfer_margin_retain','transfer_margin_anchor_fraction',
-                             'transfer_margin_rise','transfer_margin_warmup_fe'):
+            if self.transfer_margin_schedule!='retained-mass':
+                for name in ('transfer_margin_retain','transfer_margin_anchor_fraction','transfer_margin_rise'):
                     settings.pop(name)
+            if self.transfer_margin_schedule=='fixed':
+                settings.pop('transfer_margin_warmup_fe')
         else:
             for name in tuple(settings):
-                if name.startswith(('replay_','transfer_density_','transfer_margin_')) or name in (
-                        'fresh_ppo_coef','transfer_teacher_normalization'):
+                if (name.startswith(('replay_','transfer_density_','transfer_margin_'))
+                        and not (self.algorithm in ('classifier-ct-nll','sequential-ct-nll') and name=='replay_coef')) or name in (
+                        'transfer_teacher_normalization',):
                     settings.pop(name)
+            if self.algorithm=='teacher-nll':
+                settings.pop('fresh_ppo_coef')
             if self.teacher_proposal!='mixture':
                 settings.pop('teacher_uniform_prob')
             if self.teacher_score_transform=='identity':
@@ -200,9 +225,11 @@ class Config:
             if self.classifier_signal!='rank':
                 for name in ('classifier_rank_window','classifier_rank_rho','classifier_rank_kappa'):
                     settings.pop(name)
-            if self.teacher_warmup_actor=='skip':
+            if self.teacher_warmup_actor=='skip' and self.algorithm=='teacher-nll':
                 for name in ('ppo_clip','ppo_entropy_coef','surrogate_clipping','reward','utility_scale'):
                     settings.pop(name)
+        if self.algorithm!='sequential-ct-nll':
+            settings.pop('sequential_teacher')
         if settings.get('reward')!='raw':
             settings.pop('utility_scale',None)
         if self.problem!='bot':
@@ -214,13 +241,14 @@ class Config:
 CHOICES = {
     'replay_latent_sampling': ('anchor','uniform-batch'),
     'cross_training': ('none','prior'),
-    'algorithm': ('replay-ct-nll','teacher-nll'),
+    'algorithm': ('replay-ct-nll','teacher-nll','classifier-ct-nll','sequential-ct-nll'),
+    'sequential_teacher': ('classifier','empirical'),
     'problem': ('qubo','nk','nk3','bot','nasbench101'),
     'surrogate_clipping': ('on','off'),
     'reward': ('rank','raw'),
     'replay_selection': ('top','diverse'),
     'transfer_teacher_normalization': ('rank','elite-zscore','raw'),
-    'transfer_margin_schedule': ('fixed','retained-mass'),
+    'transfer_margin_schedule': ('auto','fixed','retained-mass','warmup-range'),
     'classifier_type': ('threshold','pairwise'),
     'classifier_signal': ('fitness','rank'),
     'classifier_margin_schedule': ('auto','warmup-range','fixed'),

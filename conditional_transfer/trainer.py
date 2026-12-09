@@ -64,8 +64,8 @@ def train_replay(policy, optimizer, X, rewards, latents, old, config, transfer=N
 
     if not (actor_coef or config.ppo_kl_coef or config.ppo_entropy_coef or transfer is not None):
         return 0,dict(policy_loss=0.,grad_norm=0.)
-    started = perf_counter()
-    if config.profile_updates:
+    started = perf_counter() if config.debug else None
+    if config.debug and config.algorithm=='replay-ct-nll':
         profile = UpdateProfile(X.device)
     try:
         for epoch in range(config.ppo_epochs):
@@ -97,7 +97,9 @@ def train_replay(policy, optimizer, X, rewards, latents, old, config, transfer=N
             ppo_entropy=entropy.item(),entropy_bonus=config.ppo_entropy_coef*entropy.item(),
             kl=kl.item(),kl_penalty=config.ppo_kl_coef*kl.item(),
             grad_norm=norm.item(),ratio_mean=ratio.mean().item(),ratio_max=ratio.max().item(),
-            ppo_clip_fraction=clip_fraction.item(),actor_update_seconds=perf_counter()-started)
+            ppo_clip_fraction=clip_fraction.item())
+        if config.debug:
+            metrics['actor_update_seconds'] = perf_counter()-started
         if config.cross_training=='prior':
             metrics.update(latent_refreshes=refreshes,
                            training_latent_l2=(train_latents-latents).norm(dim=-1).mean().item())
@@ -107,48 +109,102 @@ def train_replay(policy, optimizer, X, rewards, latents, old, config, transfer=N
     return config.ppo_epochs,{**metrics,**profile_metrics}
 
 
-def train_teacher(policy, optimizer, panel, X, latents, old, config, endpoint_rng, diagnostic_rng):
+def train_teacher(policy, optimizer, panel, X, latents, old, config, endpoint_rng, diagnostic_rng, rewards=None):
+    hybrid = config.algorithm=='classifier-ct-nll'
+    if hybrid:
+        if rewards is None:
+            raise ValueError('classifier-ct-nll requires evaluated fresh rewards')
+        if config.reward=='rank':
+            advantages = rank_advantages(rewards)
+        elif len(rewards)>1:
+            fitness = rewards.detach().double()
+            advantages = (fitness-fitness.mean())*(len(fitness)/((len(fitness)-1)*config.utility_scale))
+        else:
+            advantages = torch.zeros_like(rewards)
     def chunks(endpoints):
         for xs in endpoints.split(config.likelihood_chunk_size):
-            yield sampled_endpoint_nll(joint_log_probs(policy,xs),endpoint_count=len(endpoints))
+            yield sampled_endpoint_nll(joint_log_probs(policy,xs),endpoint_count=len(endpoints),
+                                       dimension=X.shape[1] if hybrid else 1)
 
-    def kl():
-        return fresh_prefix_kl(policy.action_logits(X,latents).log_softmax(-1),old)
+    def fresh_terms():
+        live = policy.action_logits(X,latents).log_softmax(-1)
+        regularizer = fresh_prefix_kl(live,old,sum_variables=not hybrid)
+        if not hybrid:
+            return regularizer,None,None,None,None
+        actor,entropy,ratio,clip_fraction = fresh_actor_terms(live,old,X,advantages,
+            config.ppo_clip if config.surrogate_clipping=='on' else None,config.ppo_entropy_coef)
+        return regularizer,actor,entropy,ratio,clip_fraction
 
     diagnostic = panel.sample_indices(min(2,config.transfer_samples),diagnostic_rng)
     fixed = panel.pool[diagnostic.flatten().to(panel.pool.device)]
     with torch.no_grad():
-        before,kl_before = sum(chunks(fixed)).item(),kl().item()
+        before,kl_before = sum(chunks(fixed)).item(),fresh_terms()[0].item()
     used = torch.zeros(len(panel.pool),dtype=torch.bool)
     draws = novel = 0
     score_sum = resampling = 0.
-    started = perf_counter()
+    started = perf_counter() if config.debug else None
     for _ in range(config.ppo_epochs):
-        draw_started = perf_counter()
+        draw_started = perf_counter() if config.debug else None
         indices = panel.sample_indices(config.transfer_samples,endpoint_rng)
         used[indices] = True
         draws += indices.numel()
         novel += panel.novel[indices].sum().item()
         score_sum += panel.scores.gather(1,indices).sum().item()
         endpoints = panel.pool[indices.flatten().to(panel.pool.device)]
-        resampling += perf_counter()-draw_started
+        if config.debug:
+            resampling += perf_counter()-draw_started
         optimizer.zero_grad(set_to_none=True)
         for loss in chunks(endpoints):
             if not torch.isfinite(loss):
                 raise FloatingPointError('Nonfinite teacher NLL')
-            loss.backward()
-        if config.ppo_kl_coef:
-            (config.ppo_kl_coef*kl()).backward()
+            (config.replay_coef*loss if hybrid else loss).backward()
+        regularizer,actor,entropy,_,_ = fresh_terms()
+        fresh = config.ppo_kl_coef*regularizer
+        if hybrid:
+            fresh = fresh+config.fresh_ppo_coef*actor-config.ppo_entropy_coef*entropy
+        if fresh.requires_grad:
+            fresh.backward()
         norm = clip_joint_grad_norm(policy.parameters(),config.grad_clip)
         optimizer.step()
     with torch.no_grad():
-        after,kl_after = sum(chunks(fixed)).item(),kl().item()
+        after,kl_after = sum(chunks(fixed)).item(),fresh_terms()[0].item()
+        if hybrid:
+            _,actor,entropy,ratio,clip_fraction = fresh_terms()
         unique = len(panel.pool[used.to(panel.pool.device)].unique(dim=0))
     penalty = config.ppo_kl_coef*kl_after
-    return config.ppo_epochs,dict(policy_loss=after+penalty,grad_norm=norm.item(),kl=kl_after,
+    extra = (dict(ppo_actor_loss=actor.item(),fresh_actor_weighted=config.fresh_ppo_coef*actor.item(),
+                  ppo_entropy=entropy.item(),entropy_bonus=config.ppo_entropy_coef*entropy.item(),
+                  ppo_clip_fraction=clip_fraction.item(),ratio_mean=ratio.mean().item(),
+                  ratio_max=ratio.max().item(),fresh_policy_loss=config.fresh_ppo_coef*actor.item()+penalty-
+                  config.ppo_entropy_coef*entropy.item(),transfer_nll_before=before,transfer_nll_after=after,
+                  transfer_loss_weighted=config.replay_coef*after) if hybrid else {})
+    return config.ppo_epochs,dict(policy_loss=(config.replay_coef*after+penalty+
+        config.fresh_ppo_coef*actor.item()-config.ppo_entropy_coef*entropy.item()) if hybrid else after+penalty,
+        grad_norm=norm.item(),kl=kl_after,
         kl_penalty=penalty,teacher_nll_joint_before=before,teacher_nll_joint_after=after,
         teacher_fresh_prefix_kl_before=kl_before,teacher_fresh_prefix_kl_after=kl_after,
         teacher_train_endpoints=draws,teacher_train_endpoints_unique=unique,
         teacher_selected_novel_count=novel,teacher_selected_novel_fraction=novel/draws,
-        teacher_selected_score_mean=score_sum/draws,teacher_resampling_seconds=resampling,
-        actor_update_seconds=perf_counter()-started-resampling)
+        teacher_selected_score_mean=score_sum/draws,**extra,
+        **(dict(teacher_resampling_seconds=resampling,actor_update_seconds=perf_counter()-started-resampling)
+           if config.debug else {}))
+
+
+def train_sequential_nll(policy, optimizer, panel, config, endpoint_rng):
+    """Second phase: only sampled endpoint NLL, starting from post-PPO weights."""
+    draws = 0
+    before = after = 0.
+    for epoch in range(config.ppo_epochs):
+        indices = panel.sample_indices(config.transfer_samples,endpoint_rng)
+        endpoints = panel.pool[indices.flatten().to(panel.pool.device)]
+        optimizer.zero_grad(set_to_none=True)
+        loss = sampled_endpoint_nll(joint_log_probs(policy,endpoints),dimension=endpoints.shape[1])
+        if epoch==0:
+            before = loss.item()
+        norm = _step(config.replay_coef*loss,policy,optimizer,config.grad_clip)
+        draws += indices.numel()
+    with torch.no_grad():
+        after = sampled_endpoint_nll(joint_log_probs(policy,endpoints),dimension=endpoints.shape[1]).item()
+    return config.ppo_epochs,dict(transfer_nll_before=before,transfer_nll_after=after,
+        transfer_loss_weighted=config.replay_coef*after,teacher_train_endpoints=draws,
+        grad_norm=norm.item(),policy_loss=config.replay_coef*after)

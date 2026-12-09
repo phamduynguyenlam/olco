@@ -5,6 +5,8 @@ from hashlib import blake2b
 import math
 from time import perf_counter
 
+from .margin import warmup_range_margin
+
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -117,12 +119,9 @@ class ClassifierTeacher:
     @property
     def margin(self):
         if not self.adaptive_margin:
-            return self.config.transfer_delta
-        warmup = self.config.classifier_warmup_fe
-        if self.past_fe<warmup or self.warmup_min is None:
-            return 0.
-        progress = min(1.,(self.past_fe-warmup)/max(1,self.config.budget-warmup))
-        return (.02+.08*(1-progress))*(self.warmup_max-self.warmup_min)
+            return max(self.config.margin_floor,self.config.transfer_delta)
+        return warmup_range_margin(self.config,self.past_fe,self.config.classifier_warmup_fe,
+                                   self.warmup_min,self.warmup_max)
 
     def thresholds(self, rewards):
         fitness = rewards.detach().double().cpu()
@@ -178,8 +177,7 @@ class ClassifierTeacher:
         if anchor_count<count:
             history_rows = torch.randint(len(training_fitness),(count-anchor_count,),generator=generator)
             history_thresholds = training_fitness[history_rows]
-            if self.adaptive_margin:
-                history_thresholds = history_thresholds+self.margin
+            history_thresholds = history_thresholds+self.margin
             thresholds = torch.cat((thresholds,history_thresholds))
         labels = improvement_labels(torch.tensor(fitness,dtype=torch.double),thresholds).to(self.device)
         return xs,thresholds,labels
@@ -193,7 +191,7 @@ class ClassifierTeacher:
         return self.bce(logits,labels),brier,accuracy
 
     def fit(self, anchor_thresholds, generator, validation_generator):
-        started = perf_counter()
+        started = perf_counter() if self.config.debug else None
         status = self._start()
         metrics = dict.fromkeys(CLASSIFIER_FIELDS)
         metrics.update(transfer_classifier_ready=status=='ready',transfer_classifier_status=status,
@@ -229,7 +227,8 @@ class ClassifierTeacher:
                 metrics.update(transfer_classifier_validation_bce=bce.item(),
                                transfer_classifier_validation_brier=brier.item(),
                                transfer_classifier_validation_accuracy=accuracy.item())
-        metrics['transfer_classifier_fit_seconds'] = perf_counter()-started
+        if self.config.debug:
+            metrics['transfer_classifier_fit_seconds'] = perf_counter()-started
         return metrics
 
     def state_dict(self):

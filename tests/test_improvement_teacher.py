@@ -105,12 +105,13 @@ def test_population_budget_and_resampling(tmp_path,monkeypatch,classifier_type):
     assert payload['restored_classifier'].past_fe==16
 
 
-@pytest.mark.parametrize('algorithm',['replay-ct-nll','teacher-nll'])
+@pytest.mark.parametrize('algorithm',['replay-ct-nll','teacher-nll','classifier-ct-nll','sequential-ct-nll'])
 def test_runner_resume_reproduces_uninterrupted_rounds(tmp_path,monkeypatch,algorithm):
     import environment.continuous_runner as runner
     cfg = Config(algorithm=algorithm,n=6,epistasis=1,budget=13,batch_size=4,hidden=5,
         ppo_epochs=2,classifier_steps=2,classifier_warmup_fe=4,classifier_batch_size=6,teacher_candidates=12,
-        classifier_margin_schedule='fixed',save_every=2,device='cpu',out=str(tmp_path/'reference'))
+        classifier_margin_schedule='warmup-range',transfer_margin_warmup_fe=4,
+        save_every=2,device='cpu',out=str(tmp_path/'reference'))
     reference = train(cfg)
     save = runner.save_checkpoint
     def interrupt(path,payload):
@@ -131,3 +132,37 @@ def test_runner_resume_reproduces_uninterrupted_rounds(tmp_path,monkeypatch,algo
         torch.testing.assert_close(left,right,rtol=0,atol=0)
     with (tmp_path/'resumed'/'metrics.csv').open() as f:
         assert [row['fe'] for row in csv.DictReader(f)]==['12','13']
+
+
+def test_classifier_ct_nll_combines_fresh_ppo_and_sampled_teacher(tmp_path):
+    cfg = Config(algorithm='classifier-ct-nll',classifier_type='pairwise',n=8,epistasis=1,
+        hidden=5,layers=1,classifier_warmup_fe=4,classifier_steps=2,classifier_batch_size=8,
+        teacher_candidates=16,budget=20,batch_size=4,ppo_epochs=2,teacher_audit=False,
+        device='cpu',out=str(tmp_path/'hybrid'))
+    assert cfg.teacher_prior==cfg.teacher_proposal=='behavior'
+    assert cfg.teacher_score_transform=='exponential' and cfg.teacher_prob_floor==0
+    result = train(cfg)
+    assert result['fe']==result['objective_evaluations']==20
+    rows = list(csv.DictReader((tmp_path/'hybrid'/'metrics.csv').open()))
+    active = [row for row in rows if row['teacher_status']=='active']
+    assert active and all(float(row['teacher_train_endpoints'])>0 for row in active)
+    assert all(row['ppo_actor_loss'] and row['transfer_loss_weighted'] and row['kl'] for row in active)
+    _,payload = load_checkpoint(tmp_path/'hybrid'/'checkpoint.pt')
+    assert payload['restored_classifier'].past_fe==20
+
+
+@pytest.mark.parametrize('source',['classifier','empirical'])
+def test_sequential_teacher_uses_post_ppo_panel_and_separate_updates(tmp_path,source):
+    cfg = Config(algorithm='sequential-ct-nll',sequential_teacher=source,n=4,epistasis=1,
+        hidden=5,layers=1,classifier_warmup_fe=4,classifier_steps=2,classifier_batch_size=8,
+        teacher_candidates=128,budget=16,batch_size=4,ppo_epochs=2,teacher_audit=False,
+        device='cpu',out=str(tmp_path/source))
+    result = train(cfg)
+    rows = list(csv.DictReader((tmp_path/source/'metrics.csv').open()))
+    assert result['fe']==result['objective_evaluations']==16
+    active = [row for row in rows if row['teacher_status']=='active']
+    assert active
+    assert all(int(row['sequential_ppo_updates'])==2 and int(row['sequential_nll_updates'])==2 for row in active)
+    assert all(float(row['transfer_nll_after'])>0 for row in active)
+    _,payload = load_checkpoint(tmp_path/source/'checkpoint.pt')
+    assert payload['restored_classifier'].past_fe==16

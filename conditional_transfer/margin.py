@@ -74,3 +74,47 @@ class RetainedMassMargin:
                        transfer_margin_protected_fraction=int((achieved>=log_required).sum())/count,
                        transfer_margin_retained_mean=achieved.exp().mean().item())
         return metrics
+
+
+def warmup_range_margin(config, past_fe, warmup_fe, low, high):
+    """Frozen historical range; strictly positive by default, including degenerate ranges."""
+    progress = min(1.,max(0.,(past_fe-warmup_fe)/max(1,config.budget-warmup_fe)))
+    fraction = config.margin_end_fraction+(config.margin_start_fraction-config.margin_end_fraction)*(1-progress)
+    span = 0. if low is None else max(0.,high-low)
+    return max(config.margin_floor,fraction*span) if past_fe>=warmup_fe else config.margin_floor
+
+
+class WarmupRangeMargin:
+    """Replay margin computed before a round, observed only after its actor update."""
+    def __init__(self, config):
+        self.config = config
+        self.fe = 0
+        self.low = self.high = None
+
+    @property
+    def margin(self):
+        return warmup_range_margin(self.config,self.fe,self.config.transfer_margin_warmup_fe,self.low,self.high)
+
+    def advance(self, batch_size, gaps=None, logits=None):
+        return dict(transfer_margin=self.margin,transfer_margin_target=self.margin,
+                    transfer_margin_status='warmup' if self.fe<self.config.transfer_margin_warmup_fe else 'active')
+
+    def observe(self, rewards):
+        values = rewards.detach().double().cpu().tolist()
+        remaining = max(0,self.config.transfer_margin_warmup_fe-self.fe)
+        for value in values[:remaining]:
+            if self.config.problem=='nasbench101' and value==0:
+                continue
+            self.low = value if self.low is None else min(self.low,value)
+            self.high = value if self.high is None else max(self.high,value)
+        self.fe += len(values)
+
+    def state_dict(self):
+        return dict(fe=self.fe,low=self.low,high=self.high)
+
+    def load_state_dict(self, state):
+        low,high = state.get('low'),state.get('high')
+        if (type(state.get('fe')) is not int or state['fe']<0 or (low is None)!=(high is None)
+                or (low is not None and (not math.isfinite(low) or not math.isfinite(high) or low>high))):
+            raise ValueError('Invalid warmup-range margin checkpoint state')
+        self.fe,self.low,self.high = state['fe'],low,high
