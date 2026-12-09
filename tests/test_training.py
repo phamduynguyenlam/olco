@@ -63,7 +63,7 @@ def test_invalid_configuration(changes):
 
 
 @pytest.mark.parametrize('flag', [
-    '--objective','--policy-arch','--replay-variant','--cross-training','--fresh-latent',
+    '--objective','--policy-arch','--replay-variant','--fresh-latent',
     '--ratio-reference','--kl-reference','--latent-pairing','--posterior-mh-steps',
     '--trajectory-training','--diffusion-steps','--prior-mode','--instance-source',
     '--graph-mode','--gamma-mode','--posterior-perm-moves','--diag-every',

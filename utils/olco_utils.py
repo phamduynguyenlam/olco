@@ -31,4 +31,10 @@ def policy_metadata(policy, config):
         effective_baseline='none',
         warmup_kl_reduction='mean-variables-mean-batch' if not replay and config.teacher_warmup_actor=='fresh-ppo' else None,
         order='fixed-natural',effective_latent_dim=config.latent_dim)
+    if replay:
+        result.update(training_latent=config.cross_training,
+                      ratio_reference='generation',kl_reference='generation',
+                      replay_latent=('uniform-training-batch-per-endpoint-per-step'
+                                     if config.replay_latent_sampling=='uniform-batch' else
+                                     'training-anchor' if config.cross_training=='prior' else 'generation-anchor'))
     return result

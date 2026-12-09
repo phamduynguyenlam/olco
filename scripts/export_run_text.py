@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from utils.logging_utils import write_readable_text
-from utils.console_logging import config_log_values, train_log_values, done_log_values, format_line
+from utils.console_logging import config_log_values, train_log_values, done_log_values, format_line, progress_fields
 
 
 def numeric_row(row):
@@ -62,10 +62,10 @@ def export_run(directory):
                 if step % config.get("log_every", 1) == 0 or (summary is not None and index == len(rows)-1):
                     values = train_log_values(row) if conditional else row
                     if current:
-                        values = {key:value for key,value in values.items() if value is not None}
+                        values = progress_fields({key:value for key,value in values.items() if value is not None})
                     output.write(format_line("TRAIN", values) + "\n")
             if summary is not None:
-                values = ({key:value for key,value in summary.items() if key!='best_solution'}
+                values = (progress_fields({key:value for key,value in summary.items() if key!='best_solution'})
                           if current else done_log_values(summary))
                 output.write(format_line("DONE", values) + "\n")
     print(f"EXPORTED {destination if source.exists() else directory}")

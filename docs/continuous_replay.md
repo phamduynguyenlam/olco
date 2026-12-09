@@ -18,3 +18,17 @@ The archive retains a pool of 512 unique encodings with a top-128 elite view.
 Each eligible anchor draws two endpoints once per round. The current
 population is inserted into the archive after updates. Repeated evaluations
 continue to follow the selected benchmark's oracle semantics.
+
+Use `--latent-dim 16 --cross-training prior --latent-refresh-every 5` for
+cross-latent training. Generation always draws from the original Gaussian.
+Fresh PPO and replay endpoints share each anchor's new training latent,
+refreshed every five Adam steps. The ratio denominator and KL reference
+remain the frozen probabilities at the generation latent. Replay endpoint
+indices remain fixed through the population. The independent training RNG
+is derived from the run seed and population index.
+
+`--replay-latent-sampling uniform-batch` draws a latent index uniformly
+with replacement for every replay endpoint at every Adam step. The pool is
+the full current training batch, including anchors without eligible replay.
+With cross-training disabled, this is the generation-latent batch. With prior
+cross-training enabled, this is the refreshed Gaussian training batch.

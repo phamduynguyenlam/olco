@@ -21,6 +21,9 @@ class Config:
     instance_path: str | None = None
     instance_seed: int = 123
     latent_dim: int = 0
+    cross_training: str = 'none'
+    latent_refresh_every: int = 5
+    replay_latent_sampling: str = 'anchor'
     hidden: int | None = None
     layers: int | None = None
     embedding_dim: int = 16
@@ -104,6 +107,12 @@ class Config:
         return resolve_instance_source(self)
 
     def validate(self):
+        if self.replay_latent_sampling=='uniform-batch' and (self.algorithm!='replay-ct-nll' or self.latent_dim<1):
+            raise ValueError('Uniform batch replay latents require replay-ct-nll and positive latent-dim')
+        if self.cross_training=='prior' and (self.algorithm!='replay-ct-nll' or self.latent_dim<1):
+            raise ValueError('Prior cross-training requires replay-ct-nll with positive latent-dim')
+        if self.latent_refresh_every<1:
+            raise ValueError('latent-refresh-every must be positive')
         for name, choices in CHOICES.items():
             if getattr(self,name) not in choices:
                 raise ValueError(f'{name} must be one of {choices}')
@@ -162,6 +171,8 @@ class Config:
 
     def to_dict(self):
         settings = asdict(self)
+        if self.cross_training=='none':
+            settings.pop('latent_refresh_every')
         if self.algorithm=='replay-ct-nll':
             for name in tuple(settings):
                 if name.startswith(('teacher_','classifier_')):
@@ -198,6 +209,8 @@ class Config:
 
 
 CHOICES = {
+    'replay_latent_sampling': ('anchor','uniform-batch'),
+    'cross_training': ('none','prior'),
     'algorithm': ('replay-ct-nll','teacher-nll'),
     'problem': ('qubo','nk','nk3','bot','nasbench101'),
     'surrogate_clipping': ('on','off'),

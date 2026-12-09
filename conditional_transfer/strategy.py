@@ -90,7 +90,9 @@ class ConditionalOLCO:
             replay_batch_size=diagnostics['transfer_teacher_samples'] or 0,
             transfer_effective_coef=config.replay_coef if transfer is not None else 0.,
             replay_sampling_seconds=perf_counter()-started)
-        count,metrics = train_replay(self.policy,self.optimizer,X,rewards,latent,old,config,transfer)
+        count,metrics = train_replay(self.policy,self.optimizer,X,rewards,latent,old,config,transfer,
+                                   latent_rng=self.rng(48) if config.cross_training=='prior' else None,
+                                   replay_latent_rng=self.rng(49) if config.replay_latent_sampling=='uniform-batch' else None)
         return count,{**diagnostics,**metrics}
 
     def _teacher_update(self, X, rewards, latent, old):

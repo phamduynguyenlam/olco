@@ -13,6 +13,7 @@ from conditional_transfer.teacher import REPLAY_FIELDS
 from conditional_transfer.trainer import LOSS_FIELDS
 from utils.benchmark_protocol import REPORT_FES
 from utils.checkpoints import SCHEMA_VERSION
+from utils.console_logging import progress_fields
 from utils.logging_utils import (CSVLogger, EvaluationCounter, line, output_directory, perf_counter,
                                  resolve_device, rng_state, save_checkpoint, seed_all, write_json)
 from utils.olco_utils import policy_metadata
@@ -70,7 +71,7 @@ def train_continuous(config, resume=None):
         columns += ['invalid_architectures','invalid_evaluations','invalid_rate']
     if coverage is not None:
         columns += BOT_METRICS
-    logger = CSVLogger(out/'metrics.csv',list(dict.fromkeys(columns)))
+    logger = CSVLogger(out/'metrics.csv',list(dict.fromkeys(('fe','best','mean_reward',*columns))))
     terminal = out/'metrics.txt'
     line('CONFIG',run_config,path=terminal)
     started = perf_counter()
@@ -122,7 +123,7 @@ def train_continuous(config, resume=None):
                            invalid_rate=state['invalid_evaluations']/counter.queries)
             logger.write(row)
             if state['step']%config.log_every==0 or not counter.remaining:
-                line('TRAIN',row,path=terminal)
+                line('TRAIN',progress_fields(row),path=terminal)
             if state['step']%config.save_every==0:
                 checkpoint()
         checkpoint()
@@ -133,7 +134,7 @@ def train_continuous(config, resume=None):
             summary.update(teacher_audit_pairs_total=state['audit_pairs'],
                            teacher_audit_accuracy_overall=state['audit_correct']/state['audit_pairs'])
         write_json(out/'summary.json',summary,text_copy=True)
-        line('DONE',{key:value for key,value in summary.items() if key!='best_solution'},path=terminal)
+        line('DONE',progress_fields({key:value for key,value in summary.items() if key!='best_solution'}),path=terminal)
         return summary
     finally:
         logger.close()
