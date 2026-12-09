@@ -29,17 +29,15 @@ def test_retained_mass_warmup_strict_grid_smoothing_and_reset():
 def test_teacher_reuses_actual_prior_and_counts_unique_endpoints():
     cfg = Config(transfer_margin_schedule='retained-mass',transfer_margin_warmup_fe=0,
                  transfer_margin_rise=1.,transfer_teacher_normalization='raw',replay_temperature=10.,
-                 transfer_samples=0).validate()
+                 transfer_samples=32).validate()
     # Middle and high fitness dominate the low endpoint under the actual prior.
     X = torch.tensor([[0,0],[0,1],[1,0]])
     elites = [dict(solution=x,fitness=f) for x,f in zip(X,[1.,100.,101.],strict=True)]
     diagnostics = {}
-    teacher = ConditionalTransferContext.prepare(X[:2],torch.tensor([0.,101.]),elites,cfg,
-        torch.Generator(),prior_diagnostics=diagnostics,margin_schedule=RetainedMassMargin(cfg))
+    teacher = ConditionalTransferContext.prepare(torch.tensor([0.,101.]),torch.empty(2,0),elites,cfg,
+        torch.Generator().manual_seed(7),diagnostics,margin_schedule=RetainedMassMargin(cfg))
     assert diagnostics['transfer_margin_base_anchors']==1
     assert diagnostics['transfer_margin']==1
     assert diagnostics['transfer_unique_endpoints']==2
-    assert teacher.eligible.tolist()==[[False,True,True]]
+    assert set(teacher.columns.flatten().tolist())=={1,2}
     assert replace(cfg,transfer_margin_schedule='fixed',transfer_delta=2.).validate().transfer_delta==2.
-    with pytest.raises(ValueError,match='requires --transfer-teacher empirical'):
-        replace(cfg,transfer_teacher='classifier').validate()

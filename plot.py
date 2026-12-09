@@ -72,6 +72,19 @@ def read_runs(inputs):
 
 
 def method(config):
+    if config.get('algorithm')=='replay-ct-nll':
+        return (f"replay-ct-nll/h={config['hidden']}/layers={config['layers']}/d={config['latent_dim']}"
+                f"/prior={config['transfer_teacher_normalization']}/T={config['replay_temperature']:g}"
+                f"/density={config['transfer_density_lambda']:g}/margin={config['transfer_margin_schedule']}"
+                f"/selection={config['replay_selection']}/capacity={config['replay_capacity']}"
+                f"/delta={config['transfer_delta']:g}/replay={config['replay_coef']:g}"
+                f"/fresh={config['fresh_ppo_coef']:g}/kl={config['ppo_kl_coef']:g}")
+    if config.get('algorithm')=='teacher-nll':
+        return (f"teacher-nll/{config['classifier_type']}/{config['teacher_score_transform']}"
+                f"/power={config.get('teacher_score_power',1):g}/prior={config['teacher_prior']}"
+                f"/proposal={config['teacher_proposal']}/margin={config['classifier_margin_schedule']}"
+                f"/M={config['teacher_candidates']}/K={config['transfer_samples']}"
+                f"/h={config['hidden']}/layers={config['layers']}/kl={config['ppo_kl_coef']:g}")
     margin_label = '/tau=warmup-range' if config.get('classifier_margin_schedule')=='warmup-range' else ''
     power = config.get('teacher_score_power',1.)
     power_label = f'/power={power:g}' if power!=1 else ''

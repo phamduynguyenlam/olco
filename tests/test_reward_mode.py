@@ -28,10 +28,10 @@ def test_reward_cli_and_validation():
     config = Config(**vars(parser().parse_args([]))).validate()
     assert (config.problem,config.n,config.epistasis,config.instance_source,config.instance)==(
         'qubo',128,5,'rl-eda','1')
-    assert (config.budget,config.batch_size,config.ppo_epochs,config.lr,config.resolved_reward)==(
+    assert (config.budget,config.batch_size,config.ppo_epochs,config.lr,config.reward)==(
         10000,10,50,.001,'rank')
     assert (config.ppo_kl_coef,config.ppo_entropy_coef,config.grad_clip)==(1,0,10)
-    assert Config(reward='raw').validate().resolved_reward=='raw'
+    assert Config(reward='raw').validate().reward=='raw'
     with pytest.raises(ValueError,match='reward'):Config(reward='invalid').validate()
 
 
@@ -42,7 +42,7 @@ def test_rank_training_logs_checkpoints_and_raw_scores(tmp_path,problem,capsys,m
     out=tmp_path/'rank'
     result=train(Config(problem=problem,n=4,epistasis=1,budget=7,batch_size=4,ppo_epochs=2,device='cpu',out=str(out)))
     terminal=capsys.readouterr().out
-    assert 'reward=rank baseline=none' in terminal
+    assert 'reward=rank' in terminal and 'effective_baseline=none' in terminal
     assert (out/'metrics.txt').read_text()==terminal
     _,payload=load_checkpoint(out/'checkpoint.pt')
     assert payload['resolved_config'].reward=='rank' and payload['effective_baseline']=='none'

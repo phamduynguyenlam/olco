@@ -35,7 +35,7 @@ class MaskedConditionalNetwork(nn.Module):
             width = hidden
         self.net = nn.Sequential(*blocks,PerVariableLinear(dimension,width,alphabet_size))
 
-    def forward(self, X, visibility, variable, *, variable_index=None, history_bias=None):
+    def forward(self, X, visibility, variable, *, variable_index=None):
         values = F.one_hot(X.long(), self.alphabet_size).to(self.variable_embedding.weight.dtype)
         if visibility.ndim == 3:
             values = values[:, None]
@@ -45,6 +45,4 @@ class MaskedConditionalNetwork(nn.Module):
         for index in range(len(self.net)-1):
             layer = self.net[index]
             hidden = layer(hidden,variable_index) if isinstance(layer,PerVariableLinear) else layer(hidden)
-            if index==0 and history_bias is not None:
-                hidden = hidden+history_bias
         return self.net[-1](hidden,variable_index)

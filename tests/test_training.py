@@ -39,9 +39,9 @@ def test_determinism(tmp_path):
     a = train(config)
     b = train(replace(config,out=str(tmp_path/'b')))
     assert a['best_solution']==b['best_solution']
-    times = ['elapsed','replay_seconds','transfer_balance_seconds']
-    pd.testing.assert_frame_equal(pd.read_csv(tmp_path/'a/metrics.csv').drop(columns=times),
-                                  pd.read_csv(tmp_path/'b/metrics.csv').drop(columns=times))
+    a_csv,b_csv = (pd.read_csv(tmp_path/f'{name}/metrics.csv') for name in ('a','b'))
+    times = [key for key in a_csv if key=='elapsed' or key.endswith('_seconds')]
+    pd.testing.assert_frame_equal(a_csv.drop(columns=times),b_csv.drop(columns=times))
 
 
 def test_caching_repeats_and_budget():
@@ -87,7 +87,7 @@ def test_removed_cli_flags(flag,capsys):
 def test_removed_checkpoints_require_historical_revision(tmp_path,architecture,saved,policy):
     old = tmp_path/'old.pt'
     torch.save({'architecture':architecture,'config':saved,'policy':policy},old)
-    with pytest.raises(ValueError,match='historical OLCO revision'):
+    with pytest.raises(ValueError,match='Git revision that produced it'):
         load_checkpoint(old)
 
 
@@ -98,9 +98,9 @@ def test_checkpoint_rejects_unknown_and_active_retired_options(tmp_path):
     payload = torch.load(tmp_path/'run/checkpoint.pt',weights_only=False)
     path = tmp_path/'unsupported.pt'
     for extra,message in (
-        ({'unknown_future_option':1},'Unknown continuous checkpoint config'),
-        ({'cross_training':'posterior','fresh_latent':'posterior'},'historical OLCO revision'),
-        ({'latent_conditioning':'bilinear'},'historical OLCO revision'),
+        ({'unknown_future_option':1},'unexpected keyword'),
+        ({'cross_training':'posterior','fresh_latent':'posterior'},'unexpected keyword'),
+        ({'latent_conditioning':'bilinear'},'unexpected keyword'),
     ):
         torch.save({**payload,'config':{**payload['config'],**extra}},path)
         with pytest.raises(ValueError,match=message):

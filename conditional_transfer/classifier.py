@@ -308,10 +308,6 @@ class PairwiseImprovementClassifier(nn.Module):
 class PairwiseClassifierTeacher(ClassifierTeacher):
     model_type = PairwiseImprovementClassifier
 
-    def __init__(self, config, action_sizes, device):
-        super().__init__(config,action_sizes,device)
-        self.fitness_history = []
-
     def _start(self):
         if self.past_fe<self.config.classifier_warmup_fe:
             return 'warmup'
@@ -334,24 +330,3 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
         logits = self.model(x,y,margin/self.s0)
         probs = logits.detach().sigmoid()
         return self.bce(logits,labels),(probs-labels).square().mean(),((probs>=.5)==labels.bool()).float().mean()
-
-    def observe(self, solutions, rewards):
-        super().observe(solutions,rewards)
-        self.fitness_history.extend(rewards.detach().double().cpu().tolist())
-
-    def rank_rewards(self, rewards):
-        reference = torch.tensor(self.fitness_history,dtype=torch.double).sort().values
-        fitness = rewards.detach().double().cpu()
-        left = torch.searchsorted(reference,fitness)
-        right = torch.searchsorted(reference,fitness,right=True)
-        return ((left+right).double()/len(reference)-1).to(rewards.device)
-
-    def state_dict(self):
-        return {**super().state_dict(),'fitness_history':list(self.fitness_history)}
-
-    def load_state_dict(self, state):
-        super().load_state_dict(state)
-        history = state.get('fitness_history')
-        if not isinstance(history,list) or len(history)!=self.past_fe or not all(map(math.isfinite,history)):
-            raise ValueError('Invalid acquisition classifier fitness history')
-        self.fitness_history = list(history)
