@@ -96,3 +96,38 @@ def test_replay_default_filters_using_same_positive_margin_for_every_anchor():
     assert metrics['transfer_margin']==5.
     assert context.anchor_rows.tolist()==[0]
     assert context.columns.unique().tolist()==[1]  # gap equal to tau is excluded
+
+
+@pytest.mark.parametrize('mode,expected', [('positive',5.),('zero',0.),('negative-after-fe',-5.)])
+def test_margin_modes_share_frozen_scale_and_switch_at_configured_fe(mode,expected):
+    from conditional_transfer.margin import WarmupRangeMargin
+    cfg = Config(n=2,budget=4000,transfer_margin_warmup_fe=2,classifier_warmup_fe=2,
+                 margin_mode=mode,margin_negative_start_fe=2000).validate()
+    schedule = WarmupRangeMargin(cfg)
+    schedule.observe(torch.tensor([0.,100.]))
+    assert schedule.margin==(0. if mode=='zero' else 5.)
+    schedule.observe(torch.zeros(1998))
+    assert schedule.fe==2000
+    positive = .01+(.05-.01)*(1-(2000-2)/(4000-2))
+    assert schedule.margin==pytest.approx(0. if mode=='zero' else
+        (-1 if mode=='negative-after-fe' else 1)*positive*100)
+
+
+def test_sequential_empirical_indicator_uses_configured_margin_and_inclusive_comparison():
+    from conditional_transfer.improvement_teacher import SampledTeacherContext
+    from conditional_transfer.classifier import ClassifierTeacher
+    from utils.olco_utils import make_policy
+    cfg = Config(algorithm='sequential-ct-nll',n=2,budget=4000,classifier_warmup_fe=2,
+                 margin_mode='negative-after-fe',margin_negative_start_fe=2000).validate()
+    classifier = ClassifierTeacher(cfg,(2,2),'cpu')
+    classifier.observe(torch.tensor([[0,0],[1,1]]),torch.tensor([0.,100.]))
+    classifier.past_fe = 2000
+    policy = make_policy(cfg,2)
+    candidates = torch.tensor([[0,0],[1,1]])
+    policy.sample = lambda latent,generator=None: candidates
+    classifier.known_fitness[b'\x00\x00'] = 0.
+    classifier.known_fitness[b'\x01\x01'] = 100.
+    panel = SampledTeacherContext.from_known_fitness(classifier,policy,
+        torch.tensor([[0,0]]),torch.tensor([-classifier.margin],dtype=torch.double),torch.Generator())
+    assert panel.anchor_indices.tolist()==[0]
+    assert panel.weights[0,0]>0  # f=0 equals f(anchor)+negative tau

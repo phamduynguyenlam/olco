@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import torch
 
 from utils.loss import sampled_endpoint_nll
+from .margin import signed_margin
 
 
 REPLAY_FIELDS = ('replay_enabled','replay_pool_size','replay_buffer_size','replay_batch_size',
@@ -54,13 +55,15 @@ class ConditionalTransferContext:
         diagnostics['transfer_prior_ess'] = logits.softmax(0).square().sum().reciprocal().item()
         reward = rewards.detach().double().cpu()
         if margin_schedule is None:
-            margin = max(config.margin_floor,config.transfer_delta)
+            margin = signed_margin(config,max(config.margin_floor,config.transfer_delta),0)
             diagnostics['transfer_margin'] = margin
             eligible = fitness[None,:]>reward[:,None]+margin
         else:
             gaps = fitness[None,:]-reward[:,None]
             diagnostics.update(margin_schedule.advance(len(reward),gaps,logits))
-            margin = max(config.margin_floor,margin_schedule.margin)
+            margin = (signed_margin(config,max(config.margin_floor,margin_schedule.margin),
+                                    margin_schedule.fe-len(reward)) if
+                      config.transfer_margin_schedule=='retained-mass' else margin_schedule.margin)
             diagnostics['transfer_margin'] = margin
             eligible = gaps>margin
         eligible &= logits.isfinite()

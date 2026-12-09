@@ -5,7 +5,7 @@ from hashlib import blake2b
 import math
 from time import perf_counter
 
-from .margin import warmup_range_margin
+from .margin import warmup_range_margin, signed_margin
 
 import torch
 from torch import nn
@@ -119,9 +119,11 @@ class ClassifierTeacher:
     @property
     def margin(self):
         if not self.adaptive_margin:
-            return max(self.config.margin_floor,self.config.transfer_delta)
-        return warmup_range_margin(self.config,self.past_fe,self.config.classifier_warmup_fe,
-                                   self.warmup_min,self.warmup_max)
+            positive = max(self.config.margin_floor,self.config.transfer_delta)
+        else:
+            positive = warmup_range_margin(self.config,self.past_fe,self.config.classifier_warmup_fe,
+                                           self.warmup_min,self.warmup_max)
+        return signed_margin(self.config,positive,self.past_fe)
 
     def thresholds(self, rewards):
         fitness = rewards.detach().double().cpu()

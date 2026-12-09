@@ -9,6 +9,7 @@ Use `python -u run.py --help` for the available arguments.
 | `--algorithm classifier-ct-nll` | Fresh PPO, exponential classifier endpoint NLL and one fresh-prefix KL |
 | `--algorithm sequential-ct-nll` | PPO phase, then a separate NLL phase using a post-PPO candidate panel |
 | `--sequential-teacher classifier\|empirical` | Weight post-PPO candidates by classifier or exact known-fitness indicator |
+| `--margin-mode positive\|zero\|negative-after-fe` | Shared teacher margin, with negative mode starting at `--margin-negative-start-fe` (default 2000) |
 | `--classifier-type threshold\|pairwise` | Classifier inputs for teacher NLL |
 | `--teacher-prior behavior\|uniform` | Target prior |
 | `--teacher-proposal behavior\|uniform\|mixture` | Source of the frozen panel |

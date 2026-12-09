@@ -11,6 +11,37 @@ MARGIN_FIELDS = (
 )
 
 
+def signed_margin(config, positive, past_fe):
+    if config.margin_mode=='zero':
+        return 0.
+    if config.margin_mode=='negative-after-fe' and past_fe>=config.margin_negative_start_fe:
+        return -positive
+    return positive
+
+
+class FixedMargin:
+    def __init__(self, config):
+        self.config,self.fe = config,0
+
+    @property
+    def margin(self):
+        return signed_margin(self.config,max(self.config.margin_floor,self.config.transfer_delta),self.fe)
+
+    def advance(self, batch_size, gaps=None, logits=None):
+        return dict(transfer_margin=self.margin,transfer_margin_status='fixed')
+
+    def observe(self, rewards):
+        self.fe += len(rewards)
+
+    def state_dict(self):
+        return {'fe':self.fe}
+
+    def load_state_dict(self, state):
+        if type(state.get('fe')) is not int or state['fe']<0:
+            raise ValueError('Invalid fixed margin checkpoint state')
+        self.fe = state['fe']
+
+
 class RetainedMassMargin:
     def __init__(self, config):
         self.config = config
@@ -93,7 +124,8 @@ class WarmupRangeMargin:
 
     @property
     def margin(self):
-        return warmup_range_margin(self.config,self.fe,self.config.transfer_margin_warmup_fe,self.low,self.high)
+        positive = warmup_range_margin(self.config,self.fe,self.config.transfer_margin_warmup_fe,self.low,self.high)
+        return signed_margin(self.config,positive,self.fe)
 
     def advance(self, batch_size, gaps=None, logits=None):
         return dict(transfer_margin=self.margin,transfer_margin_target=self.margin,

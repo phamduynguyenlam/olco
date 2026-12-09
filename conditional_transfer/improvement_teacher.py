@@ -65,7 +65,7 @@ class SampledTeacherContext:
         known = classifier.known_fitness
         fitness = torch.tensor([known.get(key,float('-inf')) for key in keys],dtype=torch.double)
         gaps = fitness[None,:]-rewards.detach().double().cpu()[:,None]
-        eligible = gaps>=0
+        eligible = gaps>=classifier.margin
         rows = eligible.any(1).nonzero(as_tuple=True)[0]
         weights = eligible[rows].double()
         weights = weights/weights.sum(1,keepdim=True)

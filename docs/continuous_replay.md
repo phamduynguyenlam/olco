@@ -10,10 +10,18 @@ up to `2*ppo_epochs`, so runtime and update count differ from the simultaneous
 mode. In classifier mode, a classifier trained only on previous rounds scores
 the panel using the existing exponential weighting and fresh anchors. In
 empirical mode, only panel draws whose fitness is already known in history can
-receive nonzero weight, with exact condition `f(candidate)>=f(anchor)`.
+receive nonzero weight, with exact condition `f(candidate)>=f(anchor)+tau_r`.
 Unknown draws are discarded, so this mode can skip NLL when the policy mostly
 generates novel solutions. Neither panel nor fresh anchor fitness is added to
 classifier history until both phases finish; only the fresh batch costs FE.
+
+`--margin-mode positive` uses the current warmup-range schedule. `zero` uses
+tau=0. `negative-after-fe` uses the positive schedule up to 2,000 solver FE,
+then its exact negative at each round boundary. The switch FE is configurable
+with `--margin-negative-start-fe`. These three modes apply to classifier
+labels, classifier teacher scoring, replay eligibility and the sequential
+empirical indicator. The margin is frozen for the PPO and NLL phases of each
+round and logged as `transfer_classifier_tau` or `transfer_margin`.
 
 `--algorithm classifier-ct-nll` combines evaluated fresh PPO with sampled
 classifier teacher NLL. At each population, the frozen behavior policy

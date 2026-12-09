@@ -9,7 +9,7 @@ from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
 from .classifier import ClassifierTeacher, PairwiseClassifierTeacher
 from .improvement_teacher import SampledTeacherContext
-from .margin import RetainedMassMargin, WarmupRangeMargin
+from .margin import RetainedMassMargin, WarmupRangeMargin, FixedMargin
 from .teacher import ConditionalTransferContext
 from .trainer import train_replay, train_teacher, train_sequential_nll
 
@@ -32,7 +32,7 @@ class ConditionalOLCO:
         classifier_type = PairwiseClassifierTeacher if config.classifier_type=='pairwise' else ClassifierTeacher
         action_sizes = self.policy.action_sizes or (alphabet_size,)*config.n
         self.classifier = classifier_type(config,action_sizes,device) if not replay else None
-        schedules = {'retained-mass':RetainedMassMargin,'warmup-range':WarmupRangeMargin}
+        schedules = {'retained-mass':RetainedMassMargin,'warmup-range':WarmupRangeMargin,'fixed':FixedMargin}
         self.margin_schedule = (schedules[config.transfer_margin_schedule](config) if self.replay_buffer is not None
                                 and config.transfer_margin_schedule in schedules else None)
         self.population = self.generator_updates = 0
@@ -64,7 +64,7 @@ class ConditionalOLCO:
             count,metrics = self._replay_update(X,rewards,latent,old)
             if self.replay_buffer is not None:
                 self.replay_buffer.add(X,rewards,latent,self.population)
-            if isinstance(self.margin_schedule,WarmupRangeMargin):
+            if isinstance(self.margin_schedule,(WarmupRangeMargin,FixedMargin)):
                 self.margin_schedule.observe(rewards)
         elif self.config.algorithm=='sequential-ct-nll':
             count,metrics = self._sequential_update(X,rewards,latent,old)
@@ -132,6 +132,7 @@ class ConditionalOLCO:
     def _sequential_update(self, X, rewards, latent, old):
         config,classifier = self.config,self.classifier
         thresholds,metrics = classifier.thresholds(rewards) if config.classifier_type=='threshold' else (None,{})
+        metrics['transfer_classifier_tau'] = classifier.margin
         if config.sequential_teacher=='classifier':
             metrics.update(classifier.fit(thresholds,self.rng(30),self.rng(34)))
         first,ppo = train_replay(self.policy,self.optimizer,X,rewards,latent,old,config,warmup=True)
@@ -198,7 +199,12 @@ class ConditionalOLCO:
         if self.replay_buffer is not None:
             self.replay_buffer.load_state_dict(payload['replay_buffer'])
         if self.margin_schedule is not None:
-            self.margin_schedule.load_state_dict(payload['margin_schedule'])
+            if 'margin_schedule' in payload:
+                self.margin_schedule.load_state_dict(payload['margin_schedule'])
+            elif isinstance(self.margin_schedule,FixedMargin):
+                self.margin_schedule.fe = payload['counter'].evaluations
+            else:
+                raise ValueError('Checkpoint is missing margin schedule state')
         self.population,self.generator_updates = payload['population'],payload['generator_updates']
         self._rollout = self._behavior = None
         restore_rng_state(payload)

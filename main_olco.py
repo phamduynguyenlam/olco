@@ -59,6 +59,8 @@ class Config:
     margin_start_fraction: float = .05
     margin_end_fraction: float = .01
     margin_floor: float = 1e-8
+    margin_mode: str = 'positive'
+    margin_negative_start_fe: int = 2000
     transfer_delta: float = 0.
     transfer_samples: int = 2
     classifier_type: str | None = None
@@ -118,6 +120,8 @@ class Config:
         return resolve_instance_source(self)
 
     def validate(self):
+        if type(self.margin_negative_start_fe) is not int or self.margin_negative_start_fe<0:
+            raise ValueError('margin-negative-start-fe must be nonnegative')
         if (not all(math.isfinite(x) for x in (self.margin_start_fraction,self.margin_end_fraction,self.margin_floor))
                 or not 0 < self.margin_end_fraction <= self.margin_start_fraction or self.margin_floor<0):
             raise ValueError('Invalid positive margin scale')
@@ -239,6 +243,7 @@ class Config:
 
 
 CHOICES = {
+    'margin_mode': ('positive','zero','negative-after-fe'),
     'replay_latent_sampling': ('anchor','uniform-batch'),
     'cross_training': ('none','prior'),
     'algorithm': ('replay-ct-nll','teacher-nll','classifier-ct-nll','sequential-ct-nll'),
