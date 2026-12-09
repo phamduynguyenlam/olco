@@ -91,11 +91,9 @@ class Config:
     save_every: int = 100
     out: str | None = None
     threads: int = 1
-    sequential_nll_epochs: int | None = None
+    sequential_nll_epochs: int = 20
 
     def __post_init__(self):
-        if self.sequential_nll_epochs is None:
-            self.sequential_nll_epochs = self.ppo_epochs
         if self.hidden is None:
             self.hidden = 20 if self.algorithm in ('replay-ct-nll','classifier-ct-nll','sequential-ct-nll') else 64
         if self.layers is None:
@@ -111,7 +109,10 @@ class Config:
         if self.teacher_score_transform is None:
             self.teacher_score_transform = 'exponential' if self.algorithm in ('classifier-ct-nll','sequential-ct-nll') else 'identity'
         if self.teacher_score_power is None:
-            self.teacher_score_power = 10. if self.teacher_score_transform=='exponential' else 1.
+            if self.teacher_score_transform=='exponential':
+                self.teacher_score_power = 5. if self.algorithm=='sequential-ct-nll' else 10.
+            else:
+                self.teacher_score_power = 1.
         if self.teacher_prob_floor is None:
             self.teacher_prob_floor = (.0001 if self.classifier_type=='threshold' else 0.) if self.algorithm=='teacher-nll' else 0.
         if self.transfer_margin_schedule=='auto':

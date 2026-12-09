@@ -9,7 +9,7 @@ Use `python -u run.py --help` for the available arguments.
 | `--algorithm classifier-ct-nll` | Fresh PPO, exponential classifier endpoint NLL and one fresh-prefix KL |
 | `--algorithm sequential-ct-nll` | PPO phase, then a separate NLL phase using a post-PPO candidate panel |
 | `--sequential-teacher classifier\|empirical` | Weight post-PPO candidates by classifier or exact known-fitness indicator |
-| `--sequential-nll-epochs` | NLL-phase optimizer updates; defaults to `--ppo-epochs` |
+| `--sequential-nll-epochs` | NLL-phase optimizer updates (default 20) |
 | `--sequential-kl-samples` | Fixed post-PPO samples used for prefix-KL regularization in the NLL phase (default 10) |
 | `--ppo-kl-coef` | KL coefficient for PPO/teacher regularization and sequential NLL |
 | `--margin-mode positive\|zero\|negative-after-fe` | Shared teacher margin, with negative mode starting at `--margin-negative-start-fe` (default 2000) |
@@ -29,6 +29,8 @@ Use `python -u run.py --help` for the available arguments.
 Target and proposal both default to behavior. The mixture proposal uses
 `--teacher-uniform-prob` at the whole-solution level. This setting is
 independent of the categorical policy's `--ppo-uniform-mix`.
+For `sequential-ct-nll`, the default exponential teacher score power is 5;
+other algorithms retain their existing default of 10.
 
 
 Margin defaults (all new runs): classifier and empirical replay use a frozen

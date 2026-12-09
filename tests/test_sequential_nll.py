@@ -55,9 +55,9 @@ def test_sequential_nll_uses_frozen_post_ppo_prefix_kl():
         20. * regularized['sequential_nll_kl_after'])
 
 
-def test_sequential_nll_epochs_are_independent_and_default_to_ppo_epochs():
+def test_sequential_nll_epochs_are_independent_and_default_to_twenty():
     default_config = Config(algorithm='sequential-ct-nll', n=2, ppo_epochs=7)
-    assert default_config.sequential_nll_epochs == 7
+    assert default_config.sequential_nll_epochs == 20
 
     args = parser().parse_args([
         '--algorithm', 'sequential-ct-nll', '--ppo-epochs', '8',
@@ -72,5 +72,15 @@ def test_sequential_nll_epochs_are_independent_and_default_to_ppo_epochs():
 def test_sequential_kl_samples_default_and_metadata():
     config = Config(algorithm='sequential-ct-nll', n=2).validate()
     model = make_policy(config, alphabet_size=2)
+    assert config.sequential_nll_epochs == 20
     assert config.sequential_kl_samples == 10
+    assert config.teacher_score_power == 5.
     assert policy_metadata(model, config)['nll_phase_kl'] == 'frozen-post-ppo-sampled-prefixes'
+
+
+def test_sequential_teacher_score_power_default_is_scoped_to_algorithm():
+    sequential = Config(algorithm='sequential-ct-nll')
+    classifier = Config(algorithm='classifier-ct-nll')
+    assert sequential.teacher_score_power == 5.
+    assert Config(algorithm='sequential-ct-nll', teacher_score_power=7.).teacher_score_power == 7.
+    assert classifier.teacher_score_power == 10.

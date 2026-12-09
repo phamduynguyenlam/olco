@@ -5,7 +5,7 @@ population. First it takes `ppo_epochs` fresh PPO+KL steps under a frozen
 generation behavior snapshot. It then snapshots the updated policy `q_new`,
 samples one candidate panel from `q_new`, and takes
 `--sequential-nll-epochs` NLL steps starting from the post-PPO weights (default:
-the same value as `--ppo-epochs`). During this second phase, a separate batch
+20, independently of `--ppo-epochs`). During this second phase, a separate batch
 of `--sequential-kl-samples` solutions (default 10) is drawn once from `q_new`;
 its prefixes and categorical probabilities are frozen for the whole NLL phase.
 Each step minimizes endpoint NLL plus `--ppo-kl-coef` times the mean
@@ -14,9 +14,10 @@ per-variable, per-solution
 evaluate fitness. Both phases share the same Adam state within the population.
 Total updates are up to `ppo_epochs + sequential_nll_epochs`, so runtime and
 update count differ from the simultaneous mode. In classifier mode, a
-classifier trained only on
-previous rounds scores the panel using the existing exponential weighting and
-fresh anchors. In empirical mode, only panel draws whose fitness is already
+classifier trained only on previous rounds scores the panel using the existing
+exponential weighting and fresh anchors. Its default exponential score power
+is 5 (override with `--teacher-score-power`). In empirical mode, only panel
+draws whose fitness is already
 known in history can receive nonzero weight, with exact condition
 `f(candidate)>=f(anchor)+tau_r`. Unknown draws are discarded, so this mode can
 skip NLL when the policy mostly generates novel solutions. Neither panel nor

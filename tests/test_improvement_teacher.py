@@ -155,7 +155,8 @@ def test_classifier_ct_nll_combines_fresh_ppo_and_sampled_teacher(tmp_path):
 def test_sequential_teacher_uses_post_ppo_panel_and_separate_updates(tmp_path,source):
     cfg = Config(algorithm='sequential-ct-nll',sequential_teacher=source,n=4,epistasis=1,
         hidden=5,layers=1,classifier_warmup_fe=4,classifier_steps=2,classifier_batch_size=8,
-        teacher_candidates=128,budget=16,batch_size=4,ppo_epochs=2,teacher_audit=False,
+        teacher_candidates=128,budget=16,batch_size=4,ppo_epochs=2,sequential_nll_epochs=2,
+        teacher_audit=False,
         device='cpu',out=str(tmp_path/source))
     result = train(cfg)
     rows = list(csv.DictReader((tmp_path/source/'metrics.csv').open()))

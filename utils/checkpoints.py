@@ -18,6 +18,8 @@ def load_checkpoint(path, device='cpu'):
     saved = dict(payload['config'])
     if saved.get('algorithm')=='sequential-ct-nll' and 'sequential_kl_samples' not in saved:
         raise ValueError('Sequential checkpoint predates NLL-phase KL; resume with its original Git revision')
+    if saved.get('algorithm')=='sequential-ct-nll' and 'sequential_nll_epochs' not in saved:
+        saved['sequential_nll_epochs'] = saved['ppo_epochs']
     if 'profile_updates' in saved:
         saved.setdefault('debug',saved.pop('profile_updates'))
     # Preserve the margin semantics of older checkpoints instead of silently halving them.
