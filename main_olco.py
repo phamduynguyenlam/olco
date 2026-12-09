@@ -91,8 +91,11 @@ class Config:
     save_every: int = 100
     out: str | None = None
     threads: int = 1
+    sequential_nll_epochs: int | None = None
 
     def __post_init__(self):
+        if self.sequential_nll_epochs is None:
+            self.sequential_nll_epochs = self.ppo_epochs
         if self.hidden is None:
             self.hidden = 20 if self.algorithm in ('replay-ct-nll','classifier-ct-nll','sequential-ct-nll') else 64
         if self.layers is None:
@@ -140,7 +143,8 @@ class Config:
             if getattr(self,name) not in choices:
                 raise ValueError(f'{name} must be one of {choices}')
         for name in ('n','hidden','layers','embedding_dim','likelihood_chunk_size','budget','batch_size',
-                     'ppo_epochs','log_every','save_every','threads','transfer_samples','sequential_kl_samples'):
+                     'ppo_epochs','sequential_nll_epochs','log_every','save_every','threads',
+                     'transfer_samples','sequential_kl_samples'):
             if type(getattr(self,name)) is not int or getattr(self,name)<1:
                 raise ValueError(f'{name} must be a positive integer')
         for name in ('lr','utility_scale'):
@@ -236,6 +240,7 @@ class Config:
         if self.algorithm!='sequential-ct-nll':
             settings.pop('sequential_teacher')
             settings.pop('sequential_kl_samples')
+            settings.pop('sequential_nll_epochs')
         if settings.get('reward')!='raw':
             settings.pop('utility_scale',None)
         if self.problem!='bot':
@@ -274,7 +279,7 @@ def parser():
         if isinstance(field.default,bool):
             cli.add_argument(flag,action=argparse.BooleanOptionalAction,default=field.default)
             continue
-        kind = int if field.name in ('hidden','layers') else float if field.name in ('teacher_score_power','teacher_prob_floor') else (
+        kind = int if field.name in ('hidden','layers','sequential_nll_epochs') else float if field.name in ('teacher_score_power','teacher_prob_floor') else (
             str if field.default is None else type(field.default))
         cli.add_argument(flag,type=kind,default=field.default,choices=CHOICES.get(field.name))
     return cli

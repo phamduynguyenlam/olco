@@ -3,17 +3,25 @@
 `--algorithm sequential-ct-nll` performs two ordered phases per evaluated
 population. First it takes `ppo_epochs` fresh PPO+KL steps under a frozen
 generation behavior snapshot. It then snapshots the updated policy `q_new`,
-samples one candidate panel from `q_new`, and takes another `ppo_epochs` NLL
-steps starting from the post-PPO weights. The second phase has no PPO or KL;
-both phases share the same Adam state within the population. Total updates are
-up to `2*ppo_epochs`, so runtime and update count differ from the simultaneous
-mode. In classifier mode, a classifier trained only on previous rounds scores
-the panel using the existing exponential weighting and fresh anchors. In
-empirical mode, only panel draws whose fitness is already known in history can
-receive nonzero weight, with exact condition `f(candidate)>=f(anchor)+tau_r`.
-Unknown draws are discarded, so this mode can skip NLL when the policy mostly
-generates novel solutions. Neither panel nor fresh anchor fitness is added to
-classifier history until both phases finish; only the fresh batch costs FE.
+samples one candidate panel from `q_new`, and takes
+`--sequential-nll-epochs` NLL steps starting from the post-PPO weights (default:
+the same value as `--ppo-epochs`). During this second phase, a separate batch
+of `--sequential-kl-samples` solutions (default 10) is drawn once from `q_new`;
+its prefixes and categorical probabilities are frozen for the whole NLL phase.
+Each step minimizes endpoint NLL plus `--ppo-kl-coef` times the mean
+per-variable, per-solution
+`KL(q_new(.|prefix) || q_theta(.|prefix))`. This regularization batch does not
+evaluate fitness. Both phases share the same Adam state within the population.
+Total updates are up to `ppo_epochs + sequential_nll_epochs`, so runtime and
+update count differ from the simultaneous mode. In classifier mode, a
+classifier trained only on
+previous rounds scores the panel using the existing exponential weighting and
+fresh anchors. In empirical mode, only panel draws whose fitness is already
+known in history can receive nonzero weight, with exact condition
+`f(candidate)>=f(anchor)+tau_r`. Unknown draws are discarded, so this mode can
+skip NLL when the policy mostly generates novel solutions. Neither panel nor
+fresh anchor fitness is added to classifier history until both phases finish;
+only the fresh batch costs FE.
 
 `--margin-mode positive` uses the current warmup-range schedule. `zero` uses
 tau=0. `negative-after-fe` uses the positive schedule up to 2,000 solver FE,

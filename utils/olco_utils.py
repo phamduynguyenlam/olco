@@ -47,7 +47,8 @@ def policy_metadata(policy, config):
                       kl_scope='once-on-fresh-generation-prefixes')
     if config.algorithm=='sequential-ct-nll':
         result.update(training_phases='ppo-then-nll',teacher_source=config.sequential_teacher,
-                      teacher_proposal_snapshot='post-ppo',nll_phase_kl='none',
+                      teacher_proposal_snapshot='post-ppo',
+                      nll_phase_kl='frozen-post-ppo-sampled-prefixes',
                       teacher_target=('post-ppo-times-classifier-score' if config.sequential_teacher=='classifier'
                                       else 'post-ppo-restricted-to-known-nondecreasing-fitness'))
     return result

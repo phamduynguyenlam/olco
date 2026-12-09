@@ -9,6 +9,9 @@ Use `python -u run.py --help` for the available arguments.
 | `--algorithm classifier-ct-nll` | Fresh PPO, exponential classifier endpoint NLL and one fresh-prefix KL |
 | `--algorithm sequential-ct-nll` | PPO phase, then a separate NLL phase using a post-PPO candidate panel |
 | `--sequential-teacher classifier\|empirical` | Weight post-PPO candidates by classifier or exact known-fitness indicator |
+| `--sequential-nll-epochs` | NLL-phase optimizer updates; defaults to `--ppo-epochs` |
+| `--sequential-kl-samples` | Fixed post-PPO samples used for prefix-KL regularization in the NLL phase (default 10) |
+| `--ppo-kl-coef` | KL coefficient for PPO/teacher regularization and sequential NLL |
 | `--margin-mode positive\|zero\|negative-after-fe` | Shared teacher margin, with negative mode starting at `--margin-negative-start-fe` (default 2000) |
 | `--classifier-type threshold\|pairwise` | Classifier inputs for teacher NLL |
 | `--teacher-prior behavior\|uniform` | Target prior |
@@ -18,7 +21,7 @@ Use `python -u run.py --help` for the available arguments.
 | `--teacher-prob-floor` | Additive classifier smoothing mass |
 | `--transfer-samples` | Endpoints per eligible anchor, with replacement |
 | `--teacher-warmup-actor fresh-ppo\|skip` | Action before a valid classifier teacher is available |
-| `--fresh-ppo-coef`, `--replay-coef`, `--ppo-kl-coef` | Independent loss coefficients for replay |
+| `--fresh-ppo-coef`, `--replay-coef` | Independent coefficients for fresh PPO actor and endpoint NLL |
 | `--latent-dim` | Optional replay latent shared with the fresh anchor |
 | `--resume` | Resume a schema-2 population checkpoint into a new run directory |
 | `--debug` | Enable detailed timing and replay update/GPU profiling; disabled by default |

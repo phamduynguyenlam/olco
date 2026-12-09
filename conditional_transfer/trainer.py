@@ -208,7 +208,7 @@ def train_sequential_nll(policy, optimizer, panel, config, endpoint_rng, reg_sol
         kl_before,entropy_before = regularizer()
     draws = 0
     before = after = 0.
-    for epoch in range(config.ppo_epochs):
+    for epoch in range(config.sequential_nll_epochs):
         indices = panel.sample_indices(config.transfer_samples,endpoint_rng)
         endpoints = panel.pool[indices.flatten().to(panel.pool.device)]
         optimizer.zero_grad(set_to_none=True)
@@ -221,7 +221,7 @@ def train_sequential_nll(policy, optimizer, panel, config, endpoint_rng, reg_sol
     with torch.no_grad():
         after = sampled_endpoint_nll(joint_log_probs(policy,endpoints),dimension=endpoints.shape[1]).item()
         kl_after,entropy_after = regularizer()
-    return config.ppo_epochs,dict(transfer_nll_before=before,transfer_nll_after=after,
+    return config.sequential_nll_epochs,dict(transfer_nll_before=before,transfer_nll_after=after,
         transfer_loss_weighted=config.replay_coef*after,teacher_train_endpoints=draws,
         grad_norm=norm.item(),policy_loss=config.replay_coef*after+config.ppo_kl_coef*kl_after.item(),
         sequential_nll_kl_before=kl_before.item(),sequential_nll_kl_after=kl_after.item(),
