@@ -86,6 +86,7 @@ class Config:
     sequential_teacher: str = 'classifier'
     sequential_kl_samples: int = 10
     teacher_prior_temperature: float = 1.
+    sequential_latent: str = 'anchor'
     seed: int = 0
     device: str = 'auto'
     log_every: int = 1
@@ -139,6 +140,10 @@ class Config:
             raise ValueError('Margin warmup FE must be nonnegative')
         if self.transfer_margin_schedule=='warmup-range' and self.transfer_delta:
             raise ValueError('Use fixed replay margin schedule with nonzero transfer delta')
+        if self.sequential_latent!='anchor' and (self.algorithm!='sequential-ct-nll' or self.latent_dim<1):
+            raise ValueError('Panel sequential latents require sequential-ct-nll and positive latent-dim')
+        if self.algorithm=='sequential-ct-nll' and self.latent_dim and self.teacher_prior_temperature!=1:
+            raise ValueError('teacher-prior-temperature below 1 needs the marginal post-PPO density; use --latent-dim 0')
         if self.replay_latent_sampling=='uniform-batch' and (self.algorithm!='replay-ct-nll' or self.latent_dim<1):
             raise ValueError('Uniform batch replay latents require replay-ct-nll and positive latent-dim')
         if self.cross_training=='prior' and (self.algorithm!='replay-ct-nll' or self.latent_dim<1):
@@ -183,8 +188,8 @@ class Config:
                     (self.transfer_margin_retain,self.transfer_margin_anchor_fraction,self.transfer_margin_rise))):
                 raise ValueError('Invalid retained-mass margin settings')
         else:
-            if self.latent_dim:
-                raise ValueError('Classifier teacher requires --latent-dim 0')
+            if self.latent_dim and self.algorithm!='sequential-ct-nll':
+                raise ValueError('Classifier teacher requires --latent-dim 0 outside sequential-ct-nll')
             if self.algorithm=='sequential-ct-nll' and (self.teacher_prior!='behavior' or self.teacher_proposal!='behavior'):
                 raise ValueError('Sequential teacher samples from the post-PPO policy; prior and proposal must be behavior')
             if self.algorithm=='sequential-ct-nll' and self.replay_coef<=0:
@@ -246,6 +251,9 @@ class Config:
             if self.teacher_warmup_actor=='skip' and self.algorithm=='teacher-nll':
                 for name in ('ppo_clip','ppo_entropy_coef','surrogate_clipping','reward','utility_scale'):
                     settings.pop(name)
+        if self.algorithm!='sequential-ct-nll' or not self.latent_dim:
+            # Only latent-conditioned sequential runs choose endpoint latents.
+            settings.pop('sequential_latent')
         if self.algorithm!='sequential-ct-nll':
             settings.pop('sequential_teacher')
             settings.pop('sequential_kl_samples')
@@ -264,6 +272,7 @@ CHOICES = {
     'cross_training': ('none','prior'),
     'algorithm': ('replay-ct-nll','teacher-nll','classifier-ct-nll','sequential-ct-nll'),
     'sequential_teacher': ('classifier','empirical'),
+    'sequential_latent': ('anchor','panel'),
     'problem': ('qubo','nk','nk3','bot','nasbench101'),
     'surrogate_clipping': ('on','off'),
     'reward': ('rank','raw'),

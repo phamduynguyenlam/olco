@@ -10,9 +10,21 @@ from .classifier import solution_keys
 from .classifier_panel import _uniform_solutions
 
 
-def joint_log_probs(policy, solutions):
-    latent = next(policy.parameters()).new_empty(len(solutions),0)
+def joint_log_probs(policy, solutions, latent=None):
+    if latent is None:
+        latent = next(policy.parameters()).new_empty(len(solutions),0)
     return policy.log_prob(solutions,latent)
+
+
+def panel_latents(policy, size, latent_rng):
+    """Fresh N(0, I) latents for panel draws; empty when the policy is unconditional."""
+    reference = next(policy.parameters())
+    dimension = getattr(policy,'latent_dim',0)
+    if not dimension:
+        return reference.new_empty(size,0)
+    if latent_rng is None:
+        raise ValueError('Latent panel sampling needs an independent latent RNG')
+    return torch.randn(size,dimension,generator=latent_rng,dtype=reference.dtype).to(reference.device)
 
 
 def log_teacher_score(logits, transform, beta, floor):
@@ -69,16 +81,18 @@ class SampledTeacherContext:
     metrics: dict
     anchor_indices: torch.Tensor
     scores: torch.Tensor
+    latents: torch.Tensor | None = None
 
     def sample_indices(self, count, rng):
         return torch.multinomial(self.weights,count,replacement=True,generator=rng)
 
     @classmethod
     @torch.no_grad()
-    def from_known_fitness(cls, classifier, policy, anchors, rewards, pool_rng):
+    def from_known_fitness(cls, classifier, policy, anchors, rewards, pool_rng, *, latent_rng=None):
         """Exact indicator on already evaluated q_new draws; unknown draws carry zero mass."""
         size = classifier.config.teacher_candidates
-        pool = policy.sample(next(policy.parameters()).new_empty(size,0),generator=pool_rng)
+        latents = panel_latents(policy,size,latent_rng)
+        pool = policy.sample(latents,generator=pool_rng)
         keys = solution_keys(pool)
         known = classifier.known_fitness
         fitness = torch.tensor([known.get(key,float('-inf')) for key in keys],dtype=torch.double)
@@ -103,15 +117,15 @@ class SampledTeacherContext:
                        teacher_max_weight=weights.max().item() if len(rows) else None,
                        teacher_target_kl=target_kl(weights))
         return cls(pool,weights,torch.tensor([key not in known for key in keys]),metrics,rows,
-                   eligible[rows].double())
+                   eligible[rows].double(),latents)
 
     @classmethod
     @torch.no_grad()
-    def prepare(cls, classifier, behavior, anchors, thresholds, pool_rng, component_rng):
+    def prepare(cls, classifier, behavior, anchors, thresholds, pool_rng, component_rng, *, latent_rng=None):
         config = classifier.config
         size,device = config.teacher_candidates,anchors.device
         started = perf_counter() if config.debug else None
-        latent = next(behavior.parameters()).new_empty(size,0)
+        latent = panel_latents(behavior,size,latent_rng)
         if config.teacher_proposal=='behavior':
             pool = behavior.sample(latent,generator=pool_rng)
         elif config.teacher_proposal=='uniform':
@@ -168,4 +182,4 @@ class SampledTeacherContext:
                        teacher_target_kl=target_kl(weights))
         if config.debug:
             metrics.update(teacher_pool_seconds=sampling_seconds,teacher_pool_scoring_seconds=perf_counter()-started)
-        return cls(pool,weights,novel,metrics,rows,scores)
+        return cls(pool,weights,novel,metrics,rows,scores,latent)

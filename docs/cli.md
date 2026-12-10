@@ -23,7 +23,8 @@ Use `python -u run.py --help` for the available arguments.
 | `--transfer-samples` | Endpoints per eligible anchor, with replacement |
 | `--teacher-warmup-actor fresh-ppo\|skip` | Action before a valid classifier teacher is available |
 | `--fresh-ppo-coef`, `--replay-coef` | Independent coefficients for fresh PPO actor and endpoint NLL |
-| `--latent-dim` | Optional replay latent shared with the fresh anchor |
+| `--latent-dim` | Optional Gaussian policy latent: replay latent shared with the fresh anchor, or sequential-ct-nll latent conditioning |
+| `--sequential-latent anchor\|panel` | Sequential NLL endpoint latent when `--latent-dim > 0`: the anchor's generation latent (default) or the latent that drew the panel candidate |
 | `--resume` | Resume a schema-2 population checkpoint into a new run directory |
 | `--debug` | Enable detailed timing and replay update/GPU profiling; disabled by default |
 
