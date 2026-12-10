@@ -51,4 +51,10 @@ def policy_metadata(policy, config):
                       nll_phase_kl='frozen-post-ppo-sampled-prefixes',
                       teacher_target=('post-ppo-times-classifier-score' if config.sequential_teacher=='classifier'
                                       else 'post-ppo-restricted-to-known-nondecreasing-fitness'))
+        if config.teacher_prior_temperature!=1:
+            tau = f'{config.teacher_prior_temperature:g}'
+            result.update(teacher_target=(f'(post-ppo-times-classifier-score)^{tau}'
+                                          if config.sequential_teacher=='classifier'
+                                          else f'post-ppo^{tau}-restricted-to-known-nondecreasing-fitness'),
+                          teacher_weight=f'score^{tau}*post-ppo^({tau}-1), self-normalized per anchor')
     return result
