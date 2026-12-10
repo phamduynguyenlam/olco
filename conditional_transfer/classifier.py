@@ -25,6 +25,10 @@ CLASSIFIER_FIELDS = (
 )
 
 
+DISTANCE_FIELDS = ('transfer_classifier_min_distance','transfer_classifier_stall_level',
+                   'transfer_classifier_distance_from_fe','transfer_classifier_fe_since_improvement')
+
+
 def improvement_labels(fitness, thresholds):
     return (fitness>thresholds).float()
 
@@ -64,7 +68,7 @@ class ClassifierTeacher:
         # Construct on CPU without advancing the rollout RNG on any device.
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(config.seed+1000000007*35)
-            self.model = self.model_type(self.action_sizes,config.classifier_hidden)
+            self.model = self._make_model()
         self.model.to(self.device).eval()
         self.optimizer = torch.optim.Adam(self.model.parameters(),lr=config.classifier_lr)
         self.bce = nn.BCEWithLogitsLoss()
@@ -78,6 +82,9 @@ class ClassifierTeacher:
         if config.classifier_signal=='rank':
             self.rank_config = (config.classifier_rank_window,config.classifier_rank_rho,config.classifier_rank_kappa)
             self.rank_history = deque(maxlen=config.classifier_rank_window)
+
+    def _make_model(self):
+        return self.model_type(self.action_sizes,self.config.classifier_hidden)
 
     def _record(self, observations):
         incoming = {}
@@ -115,6 +122,15 @@ class ClassifierTeacher:
     @property
     def adaptive_margin(self):
         return self.config.classifier_margin_schedule=='warmup-range'
+
+    @property
+    def min_distance(self):
+        """Hamming distance an improvement must reach to count as a positive label."""
+        return self.config.classifier_min_distance
+
+    def distance_inputs(self):
+        """Extra keyword inputs of the pair head (none unless D is adaptive)."""
+        return {}
 
     @property
     def margin(self):
@@ -281,33 +297,142 @@ class ClassifierTeacher:
 
 
 class PairwiseImprovementClassifier(nn.Module):
-    """Shared solution encoder with a directed, margin-conditioned comparison head."""
-    def __init__(self, action_sizes, hidden):
+    """Shared solution encoder with a directed, margin-conditioned comparison head.
+
+    With distance_feature the head also sees the normalized Hamming distance between the
+    pair, so a distance-dependent label (classifier-min-distance) is directly learnable.
+    With min_distance_feature it is also conditioned on the current required distance D/n
+    (like the margin), so one network serves an adaptive D schedule.
+    """
+    def __init__(self, action_sizes, hidden, distance_feature=False, min_distance_feature=False):
         super().__init__()
         self.alphabet_size = max(action_sizes)
+        self.distance_feature = distance_feature
+        self.min_distance_feature = min_distance_feature
         allowed = torch.arange(self.alphabet_size)<torch.tensor(action_sizes)[:,None]
         self.register_buffer('features',allowed.flatten().nonzero().flatten(),persistent=False)
         self.encoder = nn.Sequential(nn.Linear(sum(action_sizes),hidden),nn.SiLU())
-        self.head = nn.Sequential(nn.Linear(2*hidden+1,hidden),nn.SiLU(),nn.Linear(hidden,1))
+        self.head = nn.Sequential(nn.Linear(2*hidden+1+distance_feature+min_distance_feature,hidden),nn.SiLU(),
+                                  nn.Linear(hidden,1))
 
     def encode(self, solutions):
         features = F.one_hot(solutions.long(),self.alphabet_size).flatten(1).index_select(1,self.features)
         return self.encoder(features.to(self.encoder[0].weight.dtype))
 
-    def compare(self, x, y, normalized_margin):
-        margin = x.new_full((*x.shape[:-1],1),normalized_margin)
-        return self.head(torch.cat((x,y,margin),dim=-1)).squeeze(-1)
+    def compare(self, x, y, normalized_margin, distance=None, normalized_min_distance=None):
+        parts = [x,y,x.new_full((*x.shape[:-1],1),normalized_margin)]
+        if self.distance_feature:
+            parts.append(distance.to(x.dtype)[...,None])
+        if self.min_distance_feature:
+            parts.append(x.new_full((*x.shape[:-1],1),normalized_min_distance))
+        return self.head(torch.cat(parts,dim=-1)).squeeze(-1)
 
-    def forward(self, x, y, normalized_margin):
-        return self.compare(self.encode(x),self.encode(y),normalized_margin)
+    def forward(self, x, y, normalized_margin, normalized_min_distance=None):
+        distance = (x!=y).sum(-1)/x.shape[-1] if self.distance_feature else None
+        return self.compare(self.encode(x),self.encode(y),normalized_margin,distance,normalized_min_distance)
 
-    def panel_logits(self, candidates, anchors, normalized_margin):
+    def panel_logits(self, candidates, anchors, normalized_margin, normalized_min_distance=None):
         x,y = self.encode(candidates),self.encode(anchors)
-        return self.compare(x[None].expand(len(y),-1,-1),y[:,None].expand(-1,len(x),-1),normalized_margin)
+        distance = ((candidates[None]!=anchors[:,None]).sum(-1)/candidates.shape[-1]
+                    if self.distance_feature else None)
+        return self.compare(x[None].expand(len(y),-1,-1),y[:,None].expand(-1,len(x),-1),normalized_margin,
+                            distance,normalized_min_distance)
+
+
+def far_enough(candidates, anchors, min_distance):
+    """Hamming(candidate, anchor) >= min_distance; all True when the requirement is off."""
+    if not min_distance:
+        return torch.ones(candidates.shape[:-1],dtype=torch.bool,device=candidates.device)
+    return (candidates!=anchors).sum(-1)>=min_distance
 
 
 class PairwiseClassifierTeacher(ClassifierTeacher):
+    """Pairwise classifier; optionally with a minimum improvement distance D.
+
+    classifier-distance-schedule adaptive sets D = min(D_max, D_fe + stall_level * D_step):
+    D_fe rises linearly to classifier-distance-fe-fraction * n over the FE budget, and
+    stall_level grows by one whenever the best fitness has not improved for
+    classifier-distance-stall-fe FE (since the last improvement or the last raise), and
+    resets to 0 on every improvement. Early on D stays small (close improvements pull the
+    policy to the modes); once the search stalls, only distant improvements are positives.
+    """
     model_type = PairwiseImprovementClassifier
+
+    def __init__(self, config, action_sizes, device):
+        super().__init__(config,action_sizes,device)
+        self.best_fitness = None
+        self.last_improvement_fe = self.last_raise_fe = 0
+        self.stall_level = 0
+
+    @property
+    def adaptive_distance(self):
+        return self.config.classifier_distance_schedule=='adaptive'
+
+    def _make_model(self):
+        if self.adaptive_distance:
+            return self.model_type(self.action_sizes,self.config.classifier_hidden,distance_feature=True,
+                                   min_distance_feature=True)
+        if not self.config.classifier_min_distance:
+            # Same construction (and parameter initialization) as before the option existed.
+            return super()._make_model()
+        return self.model_type(self.action_sizes,self.config.classifier_hidden,distance_feature=True)
+
+    @property
+    def distance_step(self):
+        return max(1,round(self.config.classifier_distance_step_fraction*len(self.action_sizes)))
+
+    @property
+    def distance_cap(self):
+        return max(1,round(self.config.classifier_distance_max_fraction*len(self.action_sizes)))
+
+    @property
+    def distance_from_fe(self):
+        progress = min(1.,self.past_fe/self.config.budget)
+        return math.floor(self.config.classifier_distance_fe_fraction*len(self.action_sizes)*progress)
+
+    @property
+    def min_distance(self):
+        if not self.adaptive_distance:
+            return self.config.classifier_min_distance
+        return min(self.distance_cap,self.distance_from_fe+self.stall_level*self.distance_step)
+
+    def distance_inputs(self):
+        return dict(normalized_min_distance=self.min_distance/len(self.action_sizes)) if self.adaptive_distance else {}
+
+    def observe(self, solutions, rewards):
+        super().observe(solutions,rewards)
+        if not self.adaptive_distance or not len(rewards):
+            return
+        batch_best = rewards.detach().double().max().item()
+        if self.best_fitness is None or batch_best>self.best_fitness:
+            self.best_fitness = batch_best
+            self.last_improvement_fe = self.last_raise_fe = self.past_fe
+            self.stall_level = 0
+        elif self.past_fe-max(self.last_improvement_fe,self.last_raise_fe)>=self.config.classifier_distance_stall_fe:
+            self.stall_level += 1
+            self.last_raise_fe = self.past_fe
+
+    def fit(self, anchor_thresholds, generator, validation_generator):
+        metrics = super().fit(anchor_thresholds,generator,validation_generator)
+        if self.adaptive_distance:
+            metrics.update(transfer_classifier_min_distance=self.min_distance,
+                           transfer_classifier_stall_level=self.stall_level,
+                           transfer_classifier_distance_from_fe=self.distance_from_fe,
+                           transfer_classifier_fe_since_improvement=self.past_fe-self.last_improvement_fe)
+        return metrics
+
+    def state_dict(self):
+        state = super().state_dict()
+        if self.adaptive_distance:
+            state['distance_schedule'] = (self.best_fitness,self.last_improvement_fe,self.last_raise_fe,self.stall_level)
+        return state
+
+    def load_state_dict(self, state):
+        super().load_state_dict(state)
+        if self.adaptive_distance:
+            if 'distance_schedule' not in state:
+                raise ValueError('Classifier checkpoint is missing the adaptive distance schedule')
+            self.best_fitness,self.last_improvement_fe,self.last_raise_fe,self.stall_level = state['distance_schedule']
 
     def _start(self):
         if self.past_fe<self.config.classifier_warmup_fe:
@@ -327,8 +452,9 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
         x,y = solutions.chunk(2)
         fx,fy = torch.tensor(fitness,dtype=torch.double).chunk(2)
         margin = self.margin
-        # Strict improvement: p(f(x) > f(y) + tau); ties are not improvements.
-        labels = (fx>fy+margin).float().to(self.device)
-        logits = self.model(x,y,margin/self.s0)
+        # Strict improvement: p(f(x) > f(y) + tau); ties are not improvements. With
+        # classifier-min-distance, improvements closer than that Hamming distance are negatives.
+        labels = ((fx>fy+margin)&far_enough(x,y,self.min_distance).cpu()).float().to(self.device)
+        logits = self.model(x,y,margin/self.s0,**self.distance_inputs())
         probs = logits.detach().sigmoid()
         return self.bce(logits,labels),(probs-labels).square().mean(),((probs>=.5)==labels.bool()).float().mean()

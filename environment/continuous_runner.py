@@ -7,7 +7,7 @@ import torch
 from benchmarks import make_benchmark
 from benchmarks.bot import BOT_METRICS, OptimumCoverage
 from conditional_transfer.acquisition import ACQUISITION_ALGORITHMS, ACQUISITION_FIELDS, AcquisitionOLCO
-from conditional_transfer.classifier import CLASSIFIER_FIELDS
+from conditional_transfer.classifier import CLASSIFIER_FIELDS, DISTANCE_FIELDS
 from conditional_transfer.margin import MARGIN_FIELDS
 from conditional_transfer.strategy import AUDIT_FIELDS, DEDUP_FIELDS, REUSE_FIELDS, TEACHER_FIELDS, ConditionalOLCO
 from conditional_transfer.teacher import REPLAY_FIELDS
@@ -74,6 +74,8 @@ def train_continuous(config, resume=None, *, strategy_factory=None, extra_column
         columns += [*REPLAY_FIELDS,*MARGIN_FIELDS]
     else:
         columns += [*CLASSIFIER_FIELDS,*TEACHER_FIELDS]
+        if config.classifier_distance_schedule=='adaptive':
+            columns += DISTANCE_FIELDS
         if config.algorithm in ACQUISITION_ALGORITHMS:
             columns += ACQUISITION_FIELDS
         if audit_benchmark is not None:

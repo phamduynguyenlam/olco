@@ -19,6 +19,8 @@ Use `python -u run.py --help` for the available arguments.
 | `--ppo-kl-coef` | KL coefficient for PPO/teacher regularization and sequential NLL |
 | `--margin-mode positive\|zero\|negative-after-fe` | Shared teacher margin, with negative mode starting at `--margin-negative-start-fe` (default 2000) |
 | `--classifier-type threshold\|pairwise` | Classifier inputs for teacher NLL |
+| `--classifier-min-distance D` | Pairwise classifier only (default 0 = off): label `x'` as an improvement over `x` only if `f(x') > f(x) + tau` and Hamming(`x'`,`x`) >= D, so close improvements become negatives and the teacher favours distant improving candidates. The pair head then also receives the normalized Hamming distance. The empirical sequential teacher and the teacher audit use the same label |
+| `--classifier-distance-schedule adaptive` | Pairwise classifier only, with `--classifier-min-distance 0` (default `fixed`): choose D each population as `D_t = min(D_max, D_fe + stall_level * D_step)`, with `D_fe = floor(fe_fraction * n * FE/budget)`, `D_step = max(1, round(step_fraction * n))` and `D_max = max(1, round(max_fraction * n))`. `stall_level` rises by one for every `--classifier-distance-stall-fe` FE (default 300) without a new best, counted from the last improvement or the last raise, and returns to 0 on a new best. D starts at 0, so close improvements pull the policy toward the modes; when the search stalls, only distant improvements count. The pair head receives the normalized Hamming distance and `D_t/n`. The defaults are `--classifier-distance-step-fraction 0.02`, `--classifier-distance-max-fraction 0.25` and `--classifier-distance-fe-fraction 0.02`; for n=128 this gives `D_step`=3, `D_max`=32 and a ramp to 2. `metrics.csv` adds `transfer_classifier_min_distance`, `_stall_level`, `_distance_from_fe` and `_fe_since_improvement` |
 | `--teacher-prior behavior\|uniform` | Target prior |
 | `--teacher-proposal behavior\|uniform\|mixture` | Source of the frozen panel |
 | `--teacher-score-transform identity\|power\|exponential` | Transform of classifier probability |
@@ -28,7 +30,8 @@ Use `python -u run.py --help` for the available arguments.
 | `--teacher-warmup-actor fresh-ppo\|skip` | Action before a valid classifier teacher is available |
 | `--fresh-ppo-coef`, `--replay-coef` | Independent coefficients for fresh PPO actor and endpoint NLL |
 | `--latent-dim` | Optional Gaussian policy latent: replay latent shared with the fresh anchor, or sequential-ct-nll latent conditioning |
-| `--sequential-latent anchor\|panel` | Sequential NLL endpoint latent when `--latent-dim > 0`: the anchor's generation latent (default) or the latent that drew the panel candidate |
+| `--sequential-latent anchor\|panel\|training\|fresh` | Sequential NLL endpoint latent when `--latent-dim > 0`: the anchor's generation latent (default), the latent that drew the panel candidate, the anchor's PPO cross-training latent (needs `--cross-training prior`), or a fresh per-anchor latent redrawn every `--latent-refresh-every` NLL steps |
+| `--cross-training prior` | replay-ct-nll or sequential-ct-nll with `--latent-dim > 0`: PPO trains at fresh latents redrawn every `--latent-refresh-every` epochs |
 | `--resume` | Resume a schema-2 population checkpoint into a new run directory |
 | `--debug` | Enable detailed timing and replay update/GPU profiling; disabled by default |
 

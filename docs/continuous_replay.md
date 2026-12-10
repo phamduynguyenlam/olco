@@ -26,7 +26,10 @@ only the fresh batch costs FE.
 
 With `--latent-dim d > 0`, sequential-ct-nll uses the latent-conditioned
 policy `q(x) = E_{z~N(0,I)} q(x|z)` in both phases. PPO trains each fresh
-solution at its generation latent, as before. Each panel candidate is drawn
+solution at its generation latent, as before, unless `--cross-training prior`
+is set: then PPO trains at fresh Gaussian latents redrawn every
+`--latent-refresh-every` epochs, while ratios and KL keep the frozen
+generation-latent probabilities, exactly as in replay-ct-nll. Each panel candidate is drawn
 from the post-PPO policy at its own fresh Gaussian latent. Prior and proposal
 are both the post-PPO marginal, so the self-normalized weights depend only on
 the score and no marginal density is needed. The NLL-phase KL samples prefixes
@@ -36,7 +39,15 @@ at fresh latents and compares `q_new(.|z)` with `q_theta(.|z)` at the same `z`.
   anchor `a`, so the anchor's generation latent learns the anchor-conditional
   teacher `T(.|x_a)`;
 - `panel` trains `-log q_theta(x'|z')` at the latent that generated `x'`,
-  i.e. distillation of the joint `(z, x')` teacher.
+  i.e. distillation of the joint `(z, x')` teacher;
+- `training` (requires `--cross-training prior`) uses anchor `a`'s final PPO
+  cross-training latent, so both phases condition on the same training latent;
+- `fresh` gives the endpoints of anchor `a` a new shared Gaussian latent,
+  independent of the generation and PPO latents and redrawn every
+  `--latent-refresh-every` NLL steps (works with or without cross-training).
+
+Example: cross-latent PPO with NLL at independent latents:
+`--latent-dim 16 --cross-training prior --sequential-latent fresh`.
 Latent random streams are only drawn when `d > 0`, so unconditional runs keep
 their trajectories. Tempering (`tau < 1`) needs the marginal density and
 therefore requires `--latent-dim 0`.

@@ -62,6 +62,17 @@ def policy_metadata(policy, config):
             kl_scope='forward-prefix-kl-behavior-on-evaluated-endpoints',
             actor=('teacher-guided-off-policy-clipped-surrogate-per-variable-ratio' if ppo
                    else 'rank-weighted-joint-nll-u=(A+1)/2-normalized'))
+    if config.classifier_min_distance:
+        result.update(improvement_label=f'f(x\')>f(x)+tau and hamming(x\',x)>={config.classifier_min_distance}',
+                      classifier_distance_feature='normalized-hamming-input-to-pair-head')
+    if config.classifier_distance_schedule=='adaptive':
+        n = config.n
+        result.update(improvement_label="f(x')>f(x)+tau and hamming(x',x)>=D_t",
+            classifier_distance_feature='normalized-hamming-and-D_t/n-inputs-to-pair-head',
+            classifier_distance_rule=(f'D_t=min(round({config.classifier_distance_max_fraction}*{n}),'
+                f'floor({config.classifier_distance_fe_fraction}*{n}*FE/budget)'
+                f'+stall_level*round({config.classifier_distance_step_fraction}*{n})); stall_level+=1 every '
+                f'{config.classifier_distance_stall_fe} FE without best improvement, reset to 0 on improvement'))
     if config.dedup_evaluations!='off':
         result.update(evaluation_dedup=('acquisition-panel-masked-then-behavior-rejection'
                                         if config.algorithm in ('acquisition-ppo','acquisition-nll')
@@ -76,9 +87,12 @@ def policy_metadata(policy, config):
                                       else 'post-ppo-restricted-to-known-improving-fitness'))
         if config.latent_dim:
             result.update(teacher_panel_latent='fresh-gaussian-per-candidate',
-                          teacher_endpoint_latent=('generation-anchor' if config.sequential_latent=='anchor'
-                                                   else 'panel-candidate'),
+                          teacher_endpoint_latent={'anchor':'generation-anchor','panel':'panel-candidate',
+                                                   'training':'ppo-cross-training-anchor',
+                                                   'fresh':'fresh-gaussian-per-anchor-refreshed'}[config.sequential_latent],
                           nll_phase_kl_latent='fresh-gaussian-per-prefix-sample')
+            if config.cross_training=='prior':
+                result.update(training_latent='prior',ratio_reference='generation',kl_reference='generation')
         if config.teacher_prior_temperature!=1:
             tau = f'{config.teacher_prior_temperature:g}'
             result.update(teacher_target=(f'(post-ppo-times-classifier-score)^{tau}'

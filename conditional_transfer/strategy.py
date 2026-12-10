@@ -7,7 +7,7 @@ import torch
 from utils.elite_replay import EliteReplayBuffer
 from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
-from .classifier import ClassifierTeacher, PairwiseClassifierTeacher, solution_keys
+from .classifier import ClassifierTeacher, PairwiseClassifierTeacher, far_enough, solution_keys
 from .improvement_teacher import SampledTeacherContext
 from .margin import RetainedMassMargin, WarmupRangeMargin, FixedMargin
 from .teacher import ConditionalTransferContext
@@ -236,7 +236,12 @@ class ConditionalOLCO:
         metrics['transfer_classifier_tau'] = classifier.margin
         if config.sequential_teacher=='classifier':
             metrics.update(classifier.fit(thresholds,self.rng(30),self.rng(34)))
-        first,ppo = train_replay(self.policy,self.optimizer,X,rewards,latent,old,config,warmup=True)
+        # Prior cross-training: PPO trains at fresh latents refreshed every latent-refresh-every
+        # epochs (ratios and KL keep the generation-latent probabilities), as in replay-ct-nll.
+        cross = config.cross_training=='prior'
+        training_latents = [] if cross else None
+        first,ppo = train_replay(self.policy,self.optimizer,X,rewards,latent,old,config,warmup=True,
+                                 latent_rng=self.rng(48) if cross else None,latent_out=training_latents)
         # The proposal is the policy after PPO, frozen throughout the NLL phase.
         post_ppo = deepcopy(self.policy).eval().requires_grad_(False)
         ready = config.sequential_teacher=='empirical' or metrics['transfer_classifier_ready']
@@ -264,26 +269,45 @@ class ConditionalOLCO:
             reg_old_logs = post_ppo.action_logits(reg_solutions,reg_latent).log_softmax(-1).detach().clone()
         second,nll = train_sequential_nll(self.policy,self.optimizer,panel,config,self.rng(33),
                                           reg_solutions,reg_old_logs,reg_latent=reg_latent,
-                                          endpoint_latents=self._sequential_endpoint_latents(panel,latent))
+                                          endpoint_latents=self._sequential_endpoint_latents(
+                                              panel,latent,training_latents[0] if cross else None))
         if self.audit_evaluate is not None and config.sequential_teacher=='classifier':
             metrics.update(self._audit_teacher(panel,X,rewards,thresholds))
         return first+second,{**metrics,**ppo,**nll,
             'policy_loss':ppo['policy_loss']+nll['policy_loss'],
             'teacher_status':'active','sequential_ppo_updates':first,'sequential_nll_updates':second}
 
-    def _sequential_endpoint_latents(self, panel, latent):
+    def _sequential_endpoint_latents(self, panel, latent, training=None):
         """Latent under which each sampled NLL endpoint is scored.
 
         anchor: endpoints drawn for anchor a are scored under the generation latent
         of a, so z_a learns the anchor-conditional teacher T(. | x_a).
         panel: each endpoint keeps the fresh latent that generated it from the
         post-PPO policy, i.e. distillation on the joint (z, x') teacher.
+        training: endpoints of anchor a use a's final PPO cross-training latent.
+        fresh: endpoints of anchor a share a new Gaussian latent, independent of both
+        the generation and PPO training latents, redrawn every latent-refresh-every
+        NLL steps.
         """
-        if not self.config.latent_dim:
+        config = self.config
+        if not config.latent_dim:
             return None
-        if self.config.sequential_latent=='panel':
+        mode = config.sequential_latent
+        if mode=='panel':
             return lambda indices: panel.latents[indices.flatten().to(panel.latents.device)]
-        anchors = latent[panel.anchor_indices.to(latent.device)].detach()
+        rows = panel.anchor_indices.to(latent.device)
+        if mode=='fresh':
+            rng,state = self.rng(59),dict(step=0,anchors=None)
+
+            def fresh(indices):
+                if state['step']%config.latent_refresh_every==0:
+                    state['anchors'] = torch.randn(len(rows),latent.shape[1],generator=rng,
+                                                   dtype=latent.dtype).to(latent.device)
+                state['step'] += 1
+                return state['anchors'].repeat_interleave(indices.shape[1],0)
+            return fresh
+        source = training if mode=='training' else latent
+        anchors = source[rows].detach()
         return lambda indices: anchors.repeat_interleave(indices.shape[1],0)
 
     @torch.no_grad()
@@ -294,6 +318,9 @@ class ConditionalOLCO:
         rows = panel.anchor_indices
         if thresholds is None:
             label = fitness>rewards[rows.to(rewards.device)].double()+self.classifier.margin
+            endpoints = panel.pool[indices[:,0].to(panel.pool.device)]
+            label = label&far_enough(endpoints,anchors[rows.to(anchors.device)].to(endpoints.device),
+                                     self.classifier.min_distance).to(label.device)
         else:
             label = fitness>thresholds[rows.to(thresholds.device)].to(fitness.device)
         correct = (predicted==label.cpu()).sum().item()

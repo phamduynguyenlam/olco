@@ -225,3 +225,11 @@ def test_reuse_resume_restores_fitness(tmp_path,monkeypatch):
     payload.pop('dedup_evaluated_fitness')
     with pytest.raises(ValueError,match='archive fitness'):
         train(replace(cfg,out=str(tmp_path/'broken')),payload)
+
+@pytest.mark.parametrize('mode',['archive','reuse'])
+@pytest.mark.parametrize('algorithm,extra',[('sequential-ct-nll',dict(cross_training='prior',sequential_latent='training')),
+                                            ('replay-ct-nll',dict(cross_training='prior'))])
+def test_dedup_with_latent_policies(tmp_path,mode,algorithm,extra):
+    result = train(small(algorithm,dedup_evaluations=mode,latent_dim=3,latent_refresh_every=2,
+                         out=str(tmp_path/algorithm),**extra))
+    assert result['fe']==40 and result['unique_solutions']==40

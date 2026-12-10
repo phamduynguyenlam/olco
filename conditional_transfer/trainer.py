@@ -38,7 +38,9 @@ def _step(loss, policy, optimizer, clip, profile=None):
 
 
 def train_replay(policy, optimizer, X, rewards, latents, old, config, transfer=None, *, warmup=False,
-                 latent_rng=None, replay_latent_rng=None):
+                 latent_rng=None, replay_latent_rng=None, latent_out=None):
+    """latent_out, when a list, receives the final training latents (the generation latents
+    unless prior cross-training refreshed them)."""
     actor_coef = 1. if warmup else config.fresh_ppo_coef
     if config.reward=='rank':
         advantages = rank_advantages(rewards)
@@ -109,6 +111,8 @@ def train_replay(policy, optimizer, X, rewards, latents, old, config, transfer=N
         if nll is not None:
             metrics.update(transfer_nll_before=transfer.old_nll,transfer_nll_after=nll.item(),
                            transfer_loss_weighted=weighted)
+    if latent_out is not None:
+        latent_out.append(train_latents.detach())
     return config.ppo_epochs,{**metrics,**profile_metrics}
 
 
