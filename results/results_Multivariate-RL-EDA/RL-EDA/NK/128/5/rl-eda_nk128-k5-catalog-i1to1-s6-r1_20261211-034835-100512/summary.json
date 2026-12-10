@@ -1,0 +1,31 @@
+{
+  "fe": 10000,
+  "objective_evaluations": 10000,
+  "total_objective_evaluations": 10000,
+  "step": 1000,
+  "best": 0.7657994031906128,
+  "mean_reward": 0.7046496272087097,
+  "policy_loss": -0.01210636724200509,
+  "kl": 0.008444259874522686,
+  "generator_updates": 50000,
+  "elapsed": 265.82241449994035,
+  "per_run": [
+    {
+      "fe": 10000,
+      "instance": 0,
+      "restart": 0,
+      "seed": 6,
+      "best": 0.7657994031906128,
+      "mean_reward": 0.7046496272087097
+    }
+  ],
+  "out": "D:\\NguyenLam\\olco\\results\\results_Multivariate-RL-EDA\\RL-EDA\\NK\\128\\5\\rl-eda_nk128-k5-catalog-i1to1-s6-r1_20261211-034835-100512",
+  "requested_budget": 10000,
+  "best_by_fe": {
+    "1000": 0.6036365032196045,
+    "2000": 0.6461225748062134,
+    "5000": 0.7657994031906128,
+    "10000": 0.7657994031906128
+  },
+  "budget_exhausted": true
+}

@@ -22,6 +22,7 @@ class Config:
     instance_path: str | None = None
     instance_seed: int = 123
     latent_dim: int = 0
+    generation_order: str = 'natural'
     cross_training: str = 'none'
     latent_refresh_every: int = 5
     replay_latent_sampling: str = 'anchor'
@@ -81,6 +82,9 @@ class Config:
     classifier_distance_max_fraction: float = .25
     classifier_distance_fe_fraction: float = .02
     classifier_distance_stall_fe: int = 300
+    classifier_distance_panel_quantile: float = 0.
+    teacher_perturb_candidates: int = 0
+    teacher_best_neighbors: bool = False
     teacher_prior: str | None = None
     teacher_proposal: str | None = None
     teacher_uniform_prob: float = .1
@@ -141,6 +145,11 @@ class Config:
     def instance_source(self):
         return resolve_instance_source(self)
 
+    @property
+    def conditioned(self):
+        """The policy takes a per-row conditioning vector: a latent, order keys, or both."""
+        return self.latent_dim>0 or self.generation_order=='random'
+
     def validate(self):
         if (isinstance(self.teacher_prior_temperature,bool) or not isinstance(self.teacher_prior_temperature,(int,float))
                 or not math.isfinite(self.teacher_prior_temperature) or not 0<self.teacher_prior_temperature<=1):
@@ -158,17 +167,41 @@ class Config:
             raise ValueError('Use fixed replay margin schedule with nonzero transfer delta')
         if self.acquisition_warmup_update!='skip' and self.algorithm not in ACQUISITION_ALGORITHMS:
             raise ValueError('acquisition-warmup-update applies only to acquisition algorithms')
-        if self.sequential_latent!='anchor' and (self.algorithm!='sequential-ct-nll' or self.latent_dim<1):
-            raise ValueError('Non-anchor sequential latents require sequential-ct-nll and positive latent-dim')
+        if self.generation_order=='random' and self.algorithm!='sequential-ct-nll':
+            raise ValueError('Random generation order is implemented for sequential-ct-nll')
+        if self.sequential_latent!='anchor' and (self.algorithm!='sequential-ct-nll' or not self.conditioned):
+            raise ValueError('Non-anchor sequential latents require sequential-ct-nll with positive latent-dim '
+                             'or random generation order')
         if self.sequential_latent=='training' and self.cross_training!='prior':
             raise ValueError('Training sequential latents require --cross-training prior')
-        if self.algorithm=='sequential-ct-nll' and self.latent_dim and self.teacher_prior_temperature!=1:
-            raise ValueError('teacher-prior-temperature below 1 needs the marginal post-PPO density; use --latent-dim 0')
+        if self.algorithm=='sequential-ct-nll' and self.conditioned and self.teacher_prior_temperature!=1:
+            raise ValueError('teacher-prior-temperature below 1 needs the marginal post-PPO density; '
+                             'use --latent-dim 0 and natural generation order')
         if self.replay_latent_sampling=='uniform-batch' and (self.algorithm!='replay-ct-nll' or self.latent_dim<1):
             raise ValueError('Uniform batch replay latents require replay-ct-nll and positive latent-dim')
-        if self.cross_training=='prior' and (self.algorithm not in ('replay-ct-nll','sequential-ct-nll')
-                                             or self.latent_dim<1):
-            raise ValueError('Prior cross-training requires replay-ct-nll or sequential-ct-nll with positive latent-dim')
+        if self.cross_training=='prior' and not (
+                (self.algorithm=='replay-ct-nll' and self.latent_dim>=1)
+                or (self.algorithm=='sequential-ct-nll' and self.conditioned)):
+            raise ValueError('Prior cross-training requires replay-ct-nll with positive latent-dim, or '
+                             'sequential-ct-nll with positive latent-dim or random generation order')
+        if (not math.isfinite(self.classifier_distance_panel_quantile)
+                or not 0<=self.classifier_distance_panel_quantile<=1):
+            raise ValueError('classifier-distance-panel-quantile must lie in [0, 1]')
+        if self.classifier_distance_panel_quantile and not (
+                self.classifier_type=='pairwise' and self.algorithm=='sequential-ct-nll'
+                and self.sequential_teacher=='classifier'
+                and (self.classifier_min_distance or self.classifier_distance_schedule=='adaptive')):
+            raise ValueError('classifier-distance-panel-quantile caps a minimum distance; it needs '
+                             'sequential-ct-nll with the pairwise classifier teacher and a minimum distance')
+        if type(self.teacher_perturb_candidates) is not int or self.teacher_perturb_candidates<0:
+            raise ValueError('teacher-perturb-candidates must be a nonnegative integer')
+        if (self.teacher_perturb_candidates or self.teacher_best_neighbors) and not (
+                self.algorithm=='sequential-ct-nll' and self.sequential_teacher=='classifier'
+                and self.classifier_type=='pairwise'):
+            raise ValueError('Perturbation and best-neighbour candidates require sequential-ct-nll with the '
+                             'pairwise classifier teacher')
+        if (self.teacher_perturb_candidates or self.teacher_best_neighbors) and self.sequential_latent=='panel':
+            raise ValueError('Added panel candidates have no generating latent; use a non-panel sequential latent')
         if self.latent_refresh_every<1:
             raise ValueError('latent-refresh-every must be positive')
         if type(self.classifier_min_distance) is not int or not 0<=self.classifier_min_distance<=self.n:
@@ -315,9 +348,16 @@ class Config:
                     settings.pop(name,None)
         else:
             settings.pop('acquisition_warmup_update')
-        if self.algorithm!='sequential-ct-nll' or not self.latent_dim:
-            # Only latent-conditioned sequential runs choose endpoint latents.
+        if self.algorithm!='sequential-ct-nll' or not self.conditioned:
+            # Only latent- or order-conditioned sequential runs choose endpoint latents.
             settings.pop('sequential_latent')
+        if self.generation_order=='natural':
+            # Off: keep earlier run tags and checkpoint configs unchanged.
+            settings.pop('generation_order')
+        for name,default in (('classifier_distance_panel_quantile',0.),('teacher_perturb_candidates',0),
+                             ('teacher_best_neighbors',False)):
+            if getattr(self,name)==default:
+                settings.pop(name,None)
         if self.algorithm!='sequential-ct-nll':
             settings.pop('sequential_teacher')
             settings.pop('sequential_kl_samples')
@@ -338,6 +378,7 @@ CHOICES = {
     'margin_mode': ('positive','zero','negative-after-fe'),
     'replay_latent_sampling': ('anchor','uniform-batch'),
     'cross_training': ('none','prior'),
+    'generation_order': ('natural','random'),
     'algorithm': ('replay-ct-nll','teacher-nll','classifier-ct-nll','sequential-ct-nll',*ACQUISITION_ALGORITHMS),
     'acquisition_warmup_update': ('skip','train'),
     'dedup_evaluations': ('off','archive','reuse'),

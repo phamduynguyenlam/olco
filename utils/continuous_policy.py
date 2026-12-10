@@ -12,9 +12,13 @@ class ContinuousARPolicy(nn.Module):
     combiner_type = 'per-variable-prefix-mlp+variable-linear-latent'
 
     def __init__(self, dimension, latent_dim=16, hidden=64, layers=2, embedding_dim=16,
-                 *, uniform_mix=0., conditioning_seed=0, action_sizes=None):
+                 *, uniform_mix=0., conditioning_seed=0, action_sizes=None, random_order=False):
         super().__init__()
         self.dimension, self.latent_dim = dimension, latent_dim
+        # random_order: each row carries n order keys after its latent; the generation order is
+        # argsort(keys), so N(0, I) keys give a uniformly random permutation per row (RL-EDA style).
+        self.random_order = bool(random_order)
+        self.conditioning_dim = latent_dim+(dimension if self.random_order else 0)
         self.action_sizes = tuple(action_sizes) if action_sizes is not None else None
         if self.action_sizes is not None and (len(self.action_sizes)!=dimension or min(self.action_sizes)<2):
             raise ValueError('Expected one action cardinality >= 2 per variable')
@@ -51,39 +55,60 @@ class ContinuousARPolicy(nn.Module):
             logs = torch.logaddexp(logs.masked_fill(~valid,0.)+math.log1p(-self.uniform_mix),uniform_mass)
         return logs.masked_fill(~valid,-torch.inf)
 
+    def _split(self, U):
+        """Latent part and per-row order keys (None for the fixed natural order)."""
+        if not self.random_order:
+            return U,None
+        return U[:,:self.latent_dim],U[:,self.latent_dim:]
+
     def action_logits(self, X, U):
         """Score target variables in their original columns under each row's order."""
-        if X.shape != (len(U),self.dimension) or U.shape != (len(X),self.latent_dim):
+        if X.shape != (len(U),self.dimension) or U.shape != (len(X),self.conditioning_dim):
             raise ValueError('Incompatible continuous solution/latent shapes')
         if self.action_sizes is not None:
             if X.dtype!=torch.long or ((X<0)|(X>=self.valid_actions.sum(-1))).any():
                 raise ValueError('Solution includes an invalid categorical action')
         elif not ((X==0)|(X==1)).all():
             raise ValueError('continuous-ar requires binary solutions')
+        U,keys = self._split(U)
         natural = torch.arange(self.dimension,device=X.device)
         variables = natural.expand(len(X),-1)
-        prefix = (natural[None,:]<natural[:,None]).expand(len(X),-1,-1)
+        if keys is None:
+            prefix = (natural[None,:]<natural[:,None]).expand(len(X),-1,-1)
+        else:
+            # Target j sees variable v when v comes earlier in the row's order.
+            rank = keys.argsort(-1).argsort(-1)
+            prefix = rank[:,None,:]<rank[:,:,None]
         return self._logits(X,U[:,None,:],prefix,variables)
 
     @torch.no_grad()
     def sample(self, U, return_action_log_probs=False, *, generator=None):
-        if U.ndim != 2 or U.shape[1] != self.latent_dim:
-            raise ValueError('Expected Gaussian latents [B,latent_dim]')
+        if U.ndim != 2 or U.shape[1] != self.conditioning_dim:
+            raise ValueError('Expected Gaussian latents [B,latent_dim] (plus n order keys with random order)')
+        U,keys = self._split(U)
         X = torch.zeros(len(U),self.dimension,dtype=torch.long,device=U.device)
         logs = []
         prefix = torch.zeros_like(X,dtype=torch.bool)
+        order = keys.argsort(-1) if keys is not None else None
+        rows = torch.arange(len(U),device=U.device)
         for j in range(self.dimension):
-            variables = torch.full((len(U),),j,device=U.device,dtype=torch.long)
-            logits = self._logits(X,U,prefix,variables,variable_index=j)
+            if order is None:
+                variables = torch.full((len(U),),j,device=U.device,dtype=torch.long)
+                logits = self._logits(X,U,prefix,variables,variable_index=j)
+            else:
+                variables = order[:,j]
+                logits = self._logits(X,U,prefix,variables,variable_index=variables)
             bits = (torch.distributions.Categorical(logits=logits).sample() if generator is None
                     else torch.multinomial(logits.softmax(-1),1,generator=generator).squeeze(-1))
-            X[:,j] = bits
+            X[rows,variables] = bits
             if return_action_log_probs:
                 logs.append(logits.log_softmax(-1).gather(1,bits[:,None]).squeeze(1))
-            prefix[:,j] = True
+            prefix[rows,variables] = True
         if not return_action_log_probs:
             return X
-        return X,torch.stack(logs,1)
+        logs = torch.stack(logs,1)
+        # Steps follow each row's order; report them in variable columns.
+        return X,(logs if order is None else torch.empty_like(logs).scatter_(1,order,logs))
 
     def log_prob(self, X, Z):
         """Paired joint log-likelihoods, indexed by solution row."""

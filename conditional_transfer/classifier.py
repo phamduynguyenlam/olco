@@ -27,6 +27,10 @@ CLASSIFIER_FIELDS = (
 
 DISTANCE_FIELDS = ('transfer_classifier_min_distance','transfer_classifier_stall_level',
                    'transfer_classifier_distance_from_fe','transfer_classifier_fe_since_improvement')
+PANEL_CAP_FIELDS = ('transfer_classifier_min_distance','transfer_classifier_scheduled_distance',
+                    'transfer_classifier_panel_distance_cap')
+EXTRA_CANDIDATE_FIELDS = ('teacher_best_neighbor_candidates','teacher_perturb_candidates','teacher_perturb_bits',
+                          'teacher_extra_weight_mass')
 
 
 def improvement_labels(fitness, thresholds):
@@ -358,18 +362,28 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
     """
     model_type = PairwiseImprovementClassifier
 
+    ELITE_BASES = 10
+
     def __init__(self, config, action_sizes, device):
         super().__init__(config,action_sizes,device)
         self.best_fitness = None
         self.last_improvement_fe = self.last_raise_fe = 0
         self.stall_level = 0
+        # classifier-distance-panel-quantile: D is capped by the given quantile of the
+        # candidate-anchor Hamming distances of the latest teacher panel.
+        self.panel_distance_cap = None
 
     @property
     def adaptive_distance(self):
         return self.config.classifier_distance_schedule=='adaptive'
 
+    @property
+    def conditioned_distance(self):
+        """The pair head receives D/n because D changes during the run."""
+        return self.adaptive_distance or bool(self.config.classifier_distance_panel_quantile)
+
     def _make_model(self):
-        if self.adaptive_distance:
+        if self.conditioned_distance:
             return self.model_type(self.action_sizes,self.config.classifier_hidden,distance_feature=True,
                                    min_distance_feature=True)
         if not self.config.classifier_min_distance:
@@ -391,13 +405,63 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
         return math.floor(self.config.classifier_distance_fe_fraction*len(self.action_sizes)*progress)
 
     @property
-    def min_distance(self):
+    def scheduled_distance(self):
         if not self.adaptive_distance:
             return self.config.classifier_min_distance
         return min(self.distance_cap,self.distance_from_fe+self.stall_level*self.distance_step)
 
+    @property
+    def min_distance(self):
+        scheduled = self.scheduled_distance
+        return scheduled if self.panel_distance_cap is None else min(scheduled,self.panel_distance_cap)
+
     def distance_inputs(self):
-        return dict(normalized_min_distance=self.min_distance/len(self.action_sizes)) if self.adaptive_distance else {}
+        return dict(normalized_min_distance=self.min_distance/len(self.action_sizes)) if self.conditioned_distance else {}
+
+    @torch.no_grad()
+    def observe_panel(self, pool, anchors):
+        """Cap D by a quantile of the panel's candidate-anchor distances, so some candidates can be positive."""
+        q = self.config.classifier_distance_panel_quantile
+        if not q or not len(anchors):
+            return
+        distances = (pool[None]!=anchors[:,None].to(pool.device)).sum(-1).flatten().double()
+        self.panel_distance_cap = int(distances.quantile(q).floor().item())
+
+    def elite_solutions(self, count):
+        ranked = sorted(self.known_fitness.items(),key=lambda item:item[1],reverse=True)[:count]
+        return torch.tensor([list(key) for key,_ in ranked],dtype=torch.long)
+
+    @torch.no_grad()
+    def panel_extras(self, rng):
+        """Extra teacher candidates: unevaluated 1-flip neighbours of the best solution
+        (teacher-best-neighbors) and teacher-perturb-candidates copies of top-10 elites with
+        k = max(1, D) random bits flipped. With adaptive D, perturbations start once the search stalls.
+        """
+        config,n = self.config,len(self.action_sizes)
+        if n and any(size!=2 for size in self.action_sizes):
+            raise ValueError('Panel perturbations flip binary variables')
+        parts,info = [],dict(teacher_best_neighbor_candidates=0,teacher_perturb_candidates=0,teacher_perturb_bits=None)
+        if not self.known_fitness:
+            return None,info
+        if config.teacher_best_neighbors:
+            best = self.elite_solutions(1)[0]
+            neighbours = best.repeat(n,1)
+            neighbours[torch.arange(n),torch.arange(n)] ^= 1
+            fresh = [row for row,key in zip(neighbours,solution_keys(neighbours)) if key not in self.known_fitness]
+            if fresh:
+                parts.append(torch.stack(fresh))
+                info['teacher_best_neighbor_candidates'] = len(fresh)
+        count = config.teacher_perturb_candidates
+        if count and (not self.adaptive_distance or self.stall_level>0):
+            bits = min(n,max(1,self.min_distance))
+            bases = self.elite_solutions(self.ELITE_BASES)
+            rows = torch.randint(len(bases),(count,),generator=rng)
+            flips = torch.rand(count,n,generator=rng).argsort(-1)[:,:bits]
+            perturbed = bases[rows].clone()
+            perturbed.scatter_(1,flips,1-perturbed.gather(1,flips))
+            parts.append(perturbed)
+            info.update(teacher_perturb_candidates=count,teacher_perturb_bits=bits)
+        return (torch.cat(parts) if parts else None),info
 
     def observe(self, solutions, rewards):
         super().observe(solutions,rewards)
@@ -419,12 +483,18 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
                            transfer_classifier_stall_level=self.stall_level,
                            transfer_classifier_distance_from_fe=self.distance_from_fe,
                            transfer_classifier_fe_since_improvement=self.past_fe-self.last_improvement_fe)
+        if self.config.classifier_distance_panel_quantile:
+            metrics.update(transfer_classifier_min_distance=self.min_distance,
+                           transfer_classifier_scheduled_distance=self.scheduled_distance,
+                           transfer_classifier_panel_distance_cap=self.panel_distance_cap)
         return metrics
 
     def state_dict(self):
         state = super().state_dict()
         if self.adaptive_distance:
             state['distance_schedule'] = (self.best_fitness,self.last_improvement_fe,self.last_raise_fe,self.stall_level)
+        if self.config.classifier_distance_panel_quantile:
+            state['panel_distance_cap'] = self.panel_distance_cap
         return state
 
     def load_state_dict(self, state):
@@ -433,6 +503,10 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
             if 'distance_schedule' not in state:
                 raise ValueError('Classifier checkpoint is missing the adaptive distance schedule')
             self.best_fitness,self.last_improvement_fe,self.last_raise_fe,self.stall_level = state['distance_schedule']
+        if self.config.classifier_distance_panel_quantile:
+            if 'panel_distance_cap' not in state:
+                raise ValueError('Classifier checkpoint is missing the panel distance cap')
+            self.panel_distance_cap = state['panel_distance_cap']
 
     def _start(self):
         if self.past_fe<self.config.classifier_warmup_fe:

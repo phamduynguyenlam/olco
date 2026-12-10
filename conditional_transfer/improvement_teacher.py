@@ -19,7 +19,7 @@ def joint_log_probs(policy, solutions, latent=None):
 def panel_latents(policy, size, latent_rng):
     """Fresh N(0, I) latents for panel draws; empty when the policy is unconditional."""
     reference = next(policy.parameters())
-    dimension = getattr(policy,'latent_dim',0)
+    dimension = getattr(policy,'conditioning_dim',0)
     if not dimension:
         return reference.new_empty(size,0)
     if latent_rng is None:
@@ -124,7 +124,11 @@ class SampledTeacherContext:
 
     @classmethod
     @torch.no_grad()
-    def prepare(cls, classifier, behavior, anchors, thresholds, pool_rng, component_rng, *, latent_rng=None):
+    def prepare(cls, classifier, behavior, anchors, thresholds, pool_rng, component_rng, *, latent_rng=None,
+                extra_rng=None):
+        """extra_rng enables the pairwise classifier's added candidates (best-solution neighbours and
+        elite perturbations), appended after the behavior draws with fresh latents; the teacher
+        normalizes classifier-score weights over the whole panel."""
         config = classifier.config
         size,device = config.teacher_candidates,anchors.device
         started = perf_counter() if config.debug else None
@@ -142,11 +146,18 @@ class SampledTeacherContext:
                 pool[uniform] = _uniform_solutions(uniform_count,classifier.action_sizes,device,pool_rng)
             if uniform_count<size:
                 pool[~uniform] = behavior.sample(latent[~uniform],generator=pool_rng)
+        extra_info = {}
+        if extra_rng is not None:
+            extras,extra_info = classifier.panel_extras(extra_rng)
+            if extras is not None:
+                pool = torch.cat([pool,extras.to(pool)])
+                latent = torch.cat([latent,panel_latents(behavior,len(extras),extra_rng).to(latent)])
         if config.debug and pool.is_cuda:
             torch.cuda.synchronize(device)
         sampling_seconds = perf_counter()-started if config.debug else None
         started = perf_counter() if config.debug else None
         if config.classifier_type=='pairwise':
+            classifier.observe_panel(pool,anchors)
             logits = classifier.model.panel_logits(pool,anchors,classifier.margin/classifier.s0,
                                                    **classifier.distance_inputs())
         else:
@@ -185,6 +196,9 @@ class SampledTeacherContext:
                        teacher_weight_ess=weights.square().sum(1).reciprocal().mean().item() if len(rows) else None,
                        teacher_max_weight=weights.max().item() if len(rows) else None,
                        teacher_target_kl=target_kl(weights))
+        if extra_rng is not None:
+            metrics.update(extra_info,teacher_extra_weight_mass=(weights[:,size:].sum(1).mean().item()
+                                                                 if len(rows) and len(pool)>size else None))
         if config.debug:
             metrics.update(teacher_pool_seconds=sampling_seconds,teacher_pool_scoring_seconds=perf_counter()-started)
         return cls(pool,weights,novel,metrics,rows,scores,latent)

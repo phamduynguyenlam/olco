@@ -15,7 +15,7 @@ def make_policy(config, alphabet_size, device='cpu'):
         raise ValueError('This benchmark requires binary actions')
     return ContinuousARPolicy(config.n,config.latent_dim,config.hidden,config.layers,
         config.embedding_dim,uniform_mix=config.ppo_uniform_mix,conditioning_seed=config.seed,
-        action_sizes=sizes).to(device)
+        action_sizes=sizes,random_order=config.generation_order=='random').to(device)
 
 
 def policy_metadata(policy, config):
@@ -33,6 +33,9 @@ def policy_metadata(policy, config):
         effective_baseline='none',
         warmup_kl_reduction='mean-variables-mean-batch' if not replay and config.teacher_warmup_actor=='fresh-ppo' else None,
         order='fixed-natural',effective_latent_dim=config.latent_dim)
+    if config.generation_order=='random':
+        result.update(order='random-per-sample-argsort-of-gaussian-keys',
+                      order_keys='n keys appended to the latent; every latent draw or refresh also draws a new order')
     if replay:
         result.update(training_latent=config.cross_training,
                       ratio_reference='generation',kl_reference='generation',
@@ -73,6 +76,19 @@ def policy_metadata(policy, config):
                 f'floor({config.classifier_distance_fe_fraction}*{n}*FE/budget)'
                 f'+stall_level*round({config.classifier_distance_step_fraction}*{n})); stall_level+=1 every '
                 f'{config.classifier_distance_stall_fe} FE without best improvement, reset to 0 on improvement'))
+    if config.classifier_distance_panel_quantile:
+        result.update(classifier_distance_cap=(f'D=min(scheduled D, floor(q{config.classifier_distance_panel_quantile:g} '
+                                               "of hamming(panel candidate, anchor) on the latest panel))"),
+                      classifier_distance_feature='normalized-hamming-and-D/n-inputs-to-pair-head')
+    if config.teacher_best_neighbors:
+        result.update(teacher_best_neighbors='unevaluated-1-flip-neighbours-of-best-appended-to-panel')
+    if config.teacher_perturb_candidates:
+        result.update(teacher_perturbation=(f'{config.teacher_perturb_candidates} copies of uniformly chosen top-10 '
+                                            'elites with max(1,D) random bit flips appended to panel'
+                                            +(' once stall_level>0' if config.classifier_distance_schedule=='adaptive'
+                                              else '')))
+    if config.teacher_best_neighbors or config.teacher_perturb_candidates:
+        result.update(teacher_extra_candidate_weight='classifier-score-only, self-normalized with the behavior draws')
     if config.dedup_evaluations!='off':
         result.update(evaluation_dedup=('acquisition-panel-masked-then-behavior-rejection'
                                         if config.algorithm in ('acquisition-ppo','acquisition-nll')
@@ -85,7 +101,7 @@ def policy_metadata(policy, config):
                       nll_phase_kl='frozen-post-ppo-sampled-prefixes',
                       teacher_target=('post-ppo-times-classifier-score' if config.sequential_teacher=='classifier'
                                       else 'post-ppo-restricted-to-known-improving-fitness'))
-        if config.latent_dim:
+        if config.latent_dim or config.generation_order=='random':
             result.update(teacher_panel_latent='fresh-gaussian-per-candidate',
                           teacher_endpoint_latent={'anchor':'generation-anchor','panel':'panel-candidate',
                                                    'training':'ppo-cross-training-anchor',

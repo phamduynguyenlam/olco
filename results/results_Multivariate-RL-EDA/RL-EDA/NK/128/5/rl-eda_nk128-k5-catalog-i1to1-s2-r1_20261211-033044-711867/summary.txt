@@ -1,0 +1,15 @@
+fe: 10000
+objective_evaluations: 10000
+total_objective_evaluations: 10000
+step: 1000
+best: 0.7621304988861084
+mean_reward: 0.75732421875
+policy_loss: -3.6563546418309787e-07
+kl: 1.957807398866862e-06
+generator_updates: 50000
+elapsed: 266.1178909998853
+per_run: [{"fe": 10000, "instance": 0, "restart": 0, "seed": 2, "best": 0.7621304988861084, "mean_reward": 0.75732421875}]
+out: "D:\\NguyenLam\\olco\\results\\results_Multivariate-RL-EDA\\RL-EDA\\NK\\128\\5\\rl-eda_nk128-k5-catalog-i1to1-s2-r1_20261211-033044-711867"
+requested_budget: 10000
+best_by_fe: {"1000": 0.6057641506195068, "2000": 0.6382569670677185, "5000": 0.761210024356842, "10000": 0.7621304988861084}
+budget_exhausted: true

@@ -134,7 +134,7 @@ class ConditionalOLCO:
 
     def sample_solutions(self, batch_size=None):
         count = self.config.batch_size if batch_size is None else batch_size
-        d = self.config.latent_dim
+        d = self.policy.conditioning_dim
         latent = (torch.randn(count,d,generator=self.rng(25)).to(self.device) if d else
                   next(self.policy.parameters()).new_empty(count,0))
         self._behavior = deepcopy(self.policy).eval().requires_grad_(False)
@@ -250,20 +250,23 @@ class ConditionalOLCO:
                           'sequential_ppo_updates':first,'sequential_nll_updates':0}
         # Latent streams are drawn only when the policy is latent-conditioned, so
         # unconditional runs consume exactly the same random numbers as before.
-        latent_rng = self.rng(51) if config.latent_dim else None
+        conditioning = self.policy.conditioning_dim
+        latent_rng = self.rng(51) if conditioning else None
         if config.sequential_teacher=='empirical':
             panel = SampledTeacherContext.from_known_fitness(classifier,post_ppo,X,rewards,self.rng(32,X.device),
                                                              latent_rng=latent_rng)
         else:
+            extras = config.teacher_perturb_candidates or config.teacher_best_neighbors
             panel = SampledTeacherContext.prepare(classifier,post_ppo,X,thresholds,
-                                                   self.rng(32,X.device),self.rng(39),latent_rng=latent_rng)
+                                                   self.rng(32,X.device),self.rng(39),latent_rng=latent_rng,
+                                                   extra_rng=self.rng(60) if extras else None)
         metrics.update(panel.metrics)
         if not len(panel.anchor_indices):
             return first,{**metrics,**ppo,'teacher_status':'no-valid-teacher',
                           'sequential_ppo_updates':first,'sequential_nll_updates':0}
         with torch.no_grad():
-            reg_latent = (torch.randn(config.sequential_kl_samples,config.latent_dim,generator=self.rng(52),
-                                      dtype=latent.dtype).to(latent.device) if config.latent_dim else
+            reg_latent = (torch.randn(config.sequential_kl_samples,conditioning,generator=self.rng(52),
+                                      dtype=latent.dtype).to(latent.device) if conditioning else
                           next(post_ppo.parameters()).new_empty(config.sequential_kl_samples,0))
             reg_solutions = post_ppo.sample(reg_latent,generator=self.rng(50,X.device))
             reg_old_logs = post_ppo.action_logits(reg_solutions,reg_latent).log_softmax(-1).detach().clone()
@@ -290,7 +293,7 @@ class ConditionalOLCO:
         NLL steps.
         """
         config = self.config
-        if not config.latent_dim:
+        if not self.policy.conditioning_dim:
             return None
         mode = config.sequential_latent
         if mode=='panel':

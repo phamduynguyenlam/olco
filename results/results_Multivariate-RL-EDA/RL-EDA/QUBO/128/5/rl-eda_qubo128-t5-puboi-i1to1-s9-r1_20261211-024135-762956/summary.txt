@@ -1,0 +1,15 @@
+fe: 10000
+objective_evaluations: 10000
+total_objective_evaluations: 10000
+step: 1000
+best: 954.0
+mean_reward: 690.2000122070312
+policy_loss: -0.023459083920655113
+kl: 0.01978961005806923
+generator_updates: 50000
+elapsed: 266.5501180998981
+per_run: [{"fe": 10000, "instance": 1, "restart": 0, "seed": 9, "best": 954.0, "mean_reward": 690.2000122070312}]
+out: "D:\\NguyenLam\\olco\\results\\results_Multivariate-RL-EDA\\RL-EDA\\QUBO\\128\\5\\rl-eda_qubo128-t5-puboi-i1to1-s9-r1_20261211-024135-762956"
+requested_budget: 10000
+best_by_fe: {"1000": 622.0, "2000": 778.0, "5000": 824.0, "10000": 954.0}
+budget_exhausted: true

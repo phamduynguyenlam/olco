@@ -1,3 +1,7 @@
+import os
+# Anaconda base ships Intel OpenMP twice (torch/lib and Library/bin).
+os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
+
 from utils.run_naming import experiment_name, problem_label, run_start_time
 from utils.olco_logging import BaselineLogger
 import json
