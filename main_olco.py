@@ -304,7 +304,7 @@ CHOICES = {
     'cross_training': ('none','prior'),
     'algorithm': ('replay-ct-nll','teacher-nll','classifier-ct-nll','sequential-ct-nll',*ACQUISITION_ALGORITHMS),
     'acquisition_warmup_update': ('skip','train'),
-    'dedup_evaluations': ('off','archive'),
+    'dedup_evaluations': ('off','archive','reuse'),
     'sequential_teacher': ('classifier','empirical'),
     'sequential_latent': ('anchor','panel'),
     'problem': ('qubo','nk','nk3','bot','nasbench101'),

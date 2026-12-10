@@ -9,7 +9,7 @@ from benchmarks.bot import BOT_METRICS, OptimumCoverage
 from conditional_transfer.acquisition import ACQUISITION_ALGORITHMS, ACQUISITION_FIELDS, AcquisitionOLCO
 from conditional_transfer.classifier import CLASSIFIER_FIELDS
 from conditional_transfer.margin import MARGIN_FIELDS
-from conditional_transfer.strategy import AUDIT_FIELDS, DEDUP_FIELDS, TEACHER_FIELDS, ConditionalOLCO
+from conditional_transfer.strategy import AUDIT_FIELDS, DEDUP_FIELDS, REUSE_FIELDS, TEACHER_FIELDS, ConditionalOLCO
 from conditional_transfer.teacher import REPLAY_FIELDS
 from conditional_transfer.trainer import LOSS_FIELDS, SEQUENTIAL_KL_FIELDS
 from utils.benchmark_protocol import REPORT_FES
@@ -80,6 +80,8 @@ def train_continuous(config, resume=None, *, strategy_factory=None, extra_column
             columns += [*AUDIT_FIELDS,'teacher_audit_oracle_evaluations_total']
     if config.dedup_evaluations!='off':
         columns += DEDUP_FIELDS
+    if config.dedup_evaluations=='reuse':
+        columns += REUSE_FIELDS
     if nasbench:
         columns += ['invalid_architectures','invalid_evaluations','invalid_rate']
     if coverage is not None:

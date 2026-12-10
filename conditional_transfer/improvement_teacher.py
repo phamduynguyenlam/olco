@@ -97,7 +97,8 @@ class SampledTeacherContext:
         known = classifier.known_fitness
         fitness = torch.tensor([known.get(key,float('-inf')) for key in keys],dtype=torch.double)
         gaps = fitness[None,:]-rewards.detach().double().cpu()[:,None]
-        eligible = gaps>=classifier.margin
+        # Same strict convention as the pairwise classifier label.
+        eligible = gaps>classifier.margin
         rows = eligible.any(1).nonzero(as_tuple=True)[0]
         temperature = classifier.config.teacher_prior_temperature
         if temperature==1:

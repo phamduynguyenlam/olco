@@ -70,7 +70,7 @@ class AcquisitionOLCO(ConditionalOLCO):
         picks += order[:count-len(picks)].tolist()
         return torch.tensor(picks,dtype=torch.long)
 
-    def _masked_teacher_picks(self, panel):
+    def _masked_teacher_picks(self, panel, rng):
         """One endpoint per valid anchor from the teacher restricted to unevaluated candidates not
         picked by an earlier anchor of this round; -1 when that restriction leaves no mass.
 
@@ -80,7 +80,6 @@ class AcquisitionOLCO(ConditionalOLCO):
         _,groups = torch.unique(panel.pool,dim=0,return_inverse=True)
         groups = groups.cpu()
         available = torch.tensor([key not in self.evaluated for key in solution_keys(panel.pool)])
-        rng = self.rng(33)
         picks = torch.full((len(panel.weights),),-1,dtype=torch.long)
         for row,weights in enumerate(panel.weights):
             masked = weights.cpu()*available.to(weights.dtype)
@@ -106,11 +105,18 @@ class AcquisitionOLCO(ConditionalOLCO):
         info = dict(acquisition_anchors=count,acquisition_fallback_count=0,
                     acquisition_selected_score_mean=None,acquisition_selected_anchor_match_fraction=None)
         dedup = self.evaluated is not None
+        # reuse: the unrestricted selection is drawn first (as without dedup); its archived picks join
+        # the update with stored fitness, and the evaluated picks come from an independent stream.
+        reuse = config.dedup_evaluations=='reuse'
+        proposals = None
+        self._dedup_info = {}
         if not metrics['transfer_classifier_ready']:
             # Warmup: uniform selection from a behavior panel, without classifier scores or anchors.
             pool = behavior.sample(self._empty_latent(size),generator=self.rng(32,device))
+            if reuse:
+                proposals = pool[torch.randint(size,(count,),generator=self.rng(54)).to(device)]
             if dedup:
-                picks = self._distinct_novel_picks(pool,torch.randperm(size,generator=self.rng(54)),count)
+                picks = self._distinct_novel_picks(pool,torch.randperm(size,generator=self.rng(58 if reuse else 54)),count)
             else:
                 picks = torch.randint(size,(count,),generator=self.rng(54))
             endpoints = pool[picks.to(device)]
@@ -133,9 +139,12 @@ class AcquisitionOLCO(ConditionalOLCO):
             endpoints = torch.empty_like(anchors)
             novel = torch.zeros(count,dtype=torch.bool)
             if len(rows):
+                if reuse:
+                    unrestricted = panel.sample_indices(1,self.rng(33))[:,0]
+                    proposals = panel.pool[unrestricted.to(panel.pool.device)].to(device)
                 if dedup:
                     # -1: every candidate with teacher mass is evaluated or already picked this round.
-                    picks = self._masked_teacher_picks(panel)
+                    picks = self._masked_teacher_picks(panel,self.rng(58 if reuse else 33))
                     chosen = picks>=0
                 else:
                     picks = panel.sample_indices(1,self.rng(33))[:,0]
@@ -156,6 +165,10 @@ class AcquisitionOLCO(ConditionalOLCO):
                         acquisition_selected_novel_fraction=novel.double().mean().item(),
                         acquisition_selected_anchor_match_fraction=(endpoints==anchors).all(1).double().mean().item())
         if dedup:
+            if proposals is not None:
+                self._set_reuse(behavior,proposals,self._empty_latent(len(proposals)))
+            elif reuse:
+                self._dedup_info['dedup_reused'] = 0
             # Panel picks are already novel and distinct; this replaces fallbacks and warmup padding.
             duplicates,taken = self._duplicate_rows(endpoints)
             endpoints = self._fill_novel(behavior,endpoints,self._empty_latent(count),duplicates,taken)
@@ -176,15 +189,16 @@ class AcquisitionOLCO(ConditionalOLCO):
         metrics = {**acquired['metrics'],**acquired['info']}
         warmup = acquired['info']['acquisition_status']=='warmup'
         self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
+        trained = self._with_reused(X,rewards.to(X.device),latent,old)
         if warmup and self.config.acquisition_warmup_update=='skip':
             count,update = 0,dict(policy_loss=0.,grad_norm=0.)
             metrics.update(acquisition_update='skipped',teacher_status='acquisition-warmup')
         else:
-            count,update = self._train(X,rewards.to(X.device),latent,old)
+            count,update = self._train(*trained)
             metrics.update(acquisition_update='trained',
                            teacher_status='acquisition-warmup' if warmup else 'active')
         self.classifier.observe(X,rewards)
-        self._observe_evaluated(X)
+        self._observe_evaluated(X,rewards)
         dedup,self._dedup_info = self._dedup_info,{}
         self.generator_updates += count
         self.population += 1

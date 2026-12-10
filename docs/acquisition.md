@@ -70,7 +70,8 @@ endpoint against its anchor, fraction of endpoints equal to their anchor, and
 
 With `--dedup-evaluations archive` (off by default) endpoints are drawn from
 the teacher restricted to unevaluated candidates not already acquired this
-round; see [cli.md](cli.md#evaluation-deduplication).
+round; see [cli.md](cli.md#evaluation-deduplication). With `reuse`, archived
+picks of the unrestricted teacher also enter the update with stored fitness.
 
 `objective_id` is `acquisition-ppo-v2` (an earlier, removed `acquisition-ppo-v1`
 used a different design) and `acquisition-nll-v1`.

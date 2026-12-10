@@ -10,7 +10,7 @@ Use `python -u run.py --help` for the available arguments.
 | `--algorithm sequential-ct-nll` | PPO phase, then a separate NLL phase using a post-PPO candidate panel |
 | `--algorithm acquisition-ppo\|acquisition-nll` | Evaluate one classifier-teacher endpoint per unevaluated anchor, then train on those endpoints only; see [acquisition.md](acquisition.md) |
 | `--acquisition-warmup-update skip\|train` | Generator update on uniformly selected warmup endpoints (default skip) |
-| `--dedup-evaluations off\|archive` | `archive`: never evaluate a solution already in the run's archive or repeated in the batch; see below. Default `off` |
+| `--dedup-evaluations off\|archive\|reuse` | `archive`: never evaluate a solution already in the run's archive or repeated in the batch; `reuse`: the same, and archived proposals also join the update with their stored fitness; see below. Default `off` |
 | `--dedup-block-size`, `--dedup-max-blocks` | Replacement draws from the behavior per block (default 128) and blocks per round (default 4) |
 | `--sequential-teacher classifier\|empirical` | Weight post-PPO candidates by classifier or exact known-fitness indicator |
 | `--sequential-nll-epochs` | NLL-phase optimizer updates; defaults to `--ppo-epochs` |
@@ -51,6 +51,19 @@ objectives such as NAS-Bench-101 the flag also prevents re-measuring a
 solution. With the default `off`, configurations, run tags and results are
 unchanged.
 
+`--dedup-evaluations reuse` evaluates exactly like `archive`, so each round
+still spends `batch_size` FE on new solutions. In addition, every proposal the
+behavior made that is already in the archive (and was replaced for
+evaluation) is appended to the generator update with its first measured
+fitness, at no FE cost; each occurrence is kept, so the update sees what the
+unrestricted behavior proposed. Rank rewards, PPO ratios, KL and teacher anchors
+use the augmented batch. The replay buffer, margin schedule and classifier
+archive still receive only the evaluated rows. For acquisition algorithms the
+unrestricted teacher selection is drawn first (as without dedup) and its
+archived picks are reused; the evaluated picks come from the masked teacher on
+an independent random stream. The archive fitness is saved in checkpoints.
+Columns `dedup_reused` and `dedup_reused_reward_mean` report each round.
+
 Target and proposal both default to behavior. The mixture proposal uses
 `--teacher-uniform-prob` at the whole-solution level. This setting is
 independent of the categorical policy's `--ppo-uniform-mix`.
@@ -63,7 +76,7 @@ the previous classifier range scale (0.10 to 0.02); replay previously used zero.
 Warmup/no-range/constant-range margins use the positive floor, not zero. NAS
 invalid zero rewards do not contribute to R0. The current round never changes
 its own reference range or margin. Replay uses strict fitness > anchor + tau;
-pairwise classifiers keep their >= label convention.
+pairwise classifiers use the same strict f(x) > f(anchor) + tau label.
 
 `--margin-start-fraction`, `--margin-end-fraction` and `--margin-floor` configure
 the shared scale. `--transfer-margin-schedule warmup-range|fixed|retained-mass`

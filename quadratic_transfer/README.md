@@ -81,7 +81,7 @@ every cube. **This statement holds only for exponential tilting.**
 
 The conditional-transfer objective that QACT actually trains has a different
 target. That target is the post-PPO panel weighted by an improvement
-indicator (`1[f(x) >= f(anchor) + tau]`, the empirical teacher) or by
+indicator (`1[f(x) > f(anchor) + tau]`, the empirical teacher) or by
 `exp(beta * sigma(classifier logit))` (the classifier teacher), then averaged
 over anchors. The log-ratio of that target is generally **not** quadratic:
 indicators and sigmoids of a quadratic are not quadratic. The live

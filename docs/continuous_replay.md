@@ -18,7 +18,7 @@ classifier trained only on
 previous rounds scores the panel using the existing exponential weighting and
 fresh anchors. In empirical mode, only panel draws whose fitness is already
 known in history can receive nonzero weight, with exact condition
-`f(candidate)>=f(anchor)+tau_r`. Unknown draws are discarded, so this mode can
+`f(candidate)>f(anchor)+tau_r`. Unknown draws are discarded, so this mode can
 skip NLL when the policy mostly generates novel solutions. Neither panel nor
 fresh anchor fitness is added to classifier history until both phases finish;
 only the fresh batch costs FE.

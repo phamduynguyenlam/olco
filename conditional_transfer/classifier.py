@@ -327,7 +327,8 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
         x,y = solutions.chunk(2)
         fx,fy = torch.tensor(fitness,dtype=torch.double).chunk(2)
         margin = self.margin
-        labels = (fx>=fy+margin).float().to(self.device)
+        # Strict improvement: p(f(x) > f(y) + tau); ties are not improvements.
+        labels = (fx>fy+margin).float().to(self.device)
         logits = self.model(x,y,margin/self.s0)
         probs = logits.detach().sigmoid()
         return self.bce(logits,labels),(probs-labels).square().mean(),((probs>=.5)==labels.bool()).float().mean()
