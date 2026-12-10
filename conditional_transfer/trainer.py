@@ -193,10 +193,20 @@ def train_teacher(policy, optimizer, panel, X, latents, old, config, endpoint_rn
            if config.debug else {}))
 
 
-def train_sequential_nll(policy, optimizer, panel, config, endpoint_rng, reg_solutions, reg_old_logs):
-    """Second phase: sampled endpoint NLL and KL to the frozen post-PPO policy."""
+def train_sequential_nll(policy, optimizer, panel, config, endpoint_rng, reg_solutions, reg_old_logs,
+                         *, reg_latent=None, endpoint_latents=None):
+    """Second phase: sampled endpoint NLL and KL to the frozen post-PPO policy.
+
+    reg_latent pairs each KL prefix sample with the latent that generated it.
+    endpoint_latents maps sampled panel indices [anchors, draws] to the latent
+    each endpoint is scored under; None keeps the unconditional policy.
+    """
     reg_old_logs = reg_old_logs.detach()
-    reg_latent = next(policy.parameters()).new_empty(len(reg_solutions),0)
+    if reg_latent is None:
+        reg_latent = next(policy.parameters()).new_empty(len(reg_solutions),0)
+
+    def endpoint_nll(endpoints, latents):
+        return sampled_endpoint_nll(joint_log_probs(policy,endpoints,latents),dimension=endpoints.shape[1])
 
     def regularizer():
         live = policy.action_logits(reg_solutions,reg_latent).log_softmax(-1)
@@ -211,15 +221,16 @@ def train_sequential_nll(policy, optimizer, panel, config, endpoint_rng, reg_sol
     for epoch in range(config.sequential_nll_epochs):
         indices = panel.sample_indices(config.transfer_samples,endpoint_rng)
         endpoints = panel.pool[indices.flatten().to(panel.pool.device)]
+        latents = None if endpoint_latents is None else endpoint_latents(indices)
         optimizer.zero_grad(set_to_none=True)
-        loss = sampled_endpoint_nll(joint_log_probs(policy,endpoints),dimension=endpoints.shape[1])
+        loss = endpoint_nll(endpoints,latents)
         kl,_ = regularizer()
         if epoch==0:
             before = loss.item()
         norm = _step(config.replay_coef*loss+config.ppo_kl_coef*kl,policy,optimizer,config.grad_clip)
         draws += indices.numel()
     with torch.no_grad():
-        after = sampled_endpoint_nll(joint_log_probs(policy,endpoints),dimension=endpoints.shape[1]).item()
+        after = endpoint_nll(endpoints,latents).item()
         kl_after,entropy_after = regularizer()
     return config.sequential_nll_epochs,dict(transfer_nll_before=before,transfer_nll_after=after,
         transfer_loss_weighted=config.replay_coef*after,teacher_train_endpoints=draws,

@@ -142,26 +142,48 @@ class ConditionalOLCO:
         if not ready:
             return first,{**metrics,**ppo,'teacher_status':'classifier-warmup',
                           'sequential_ppo_updates':first,'sequential_nll_updates':0}
+        # Latent streams are drawn only when the policy is latent-conditioned, so
+        # unconditional runs consume exactly the same random numbers as before.
+        latent_rng = self.rng(51) if config.latent_dim else None
         if config.sequential_teacher=='empirical':
-            panel = SampledTeacherContext.from_known_fitness(classifier,post_ppo,X,rewards,self.rng(32,X.device))
+            panel = SampledTeacherContext.from_known_fitness(classifier,post_ppo,X,rewards,self.rng(32,X.device),
+                                                             latent_rng=latent_rng)
         else:
             panel = SampledTeacherContext.prepare(classifier,post_ppo,X,thresholds,
-                                                   self.rng(32,X.device),self.rng(39))
+                                                   self.rng(32,X.device),self.rng(39),latent_rng=latent_rng)
         metrics.update(panel.metrics)
         if not len(panel.anchor_indices):
             return first,{**metrics,**ppo,'teacher_status':'no-valid-teacher',
                           'sequential_ppo_updates':first,'sequential_nll_updates':0}
         with torch.no_grad():
-            reg_latent = next(post_ppo.parameters()).new_empty(config.sequential_kl_samples,0)
+            reg_latent = (torch.randn(config.sequential_kl_samples,config.latent_dim,generator=self.rng(52),
+                                      dtype=latent.dtype).to(latent.device) if config.latent_dim else
+                          next(post_ppo.parameters()).new_empty(config.sequential_kl_samples,0))
             reg_solutions = post_ppo.sample(reg_latent,generator=self.rng(50,X.device))
             reg_old_logs = post_ppo.action_logits(reg_solutions,reg_latent).log_softmax(-1).detach().clone()
         second,nll = train_sequential_nll(self.policy,self.optimizer,panel,config,self.rng(33),
-                                          reg_solutions,reg_old_logs)
+                                          reg_solutions,reg_old_logs,reg_latent=reg_latent,
+                                          endpoint_latents=self._sequential_endpoint_latents(panel,latent))
         if self.audit_evaluate is not None and config.sequential_teacher=='classifier':
             metrics.update(self._audit_teacher(panel,X,rewards,thresholds))
         return first+second,{**metrics,**ppo,**nll,
             'policy_loss':ppo['policy_loss']+nll['policy_loss'],
             'teacher_status':'active','sequential_ppo_updates':first,'sequential_nll_updates':second}
+
+    def _sequential_endpoint_latents(self, panel, latent):
+        """Latent under which each sampled NLL endpoint is scored.
+
+        anchor: endpoints drawn for anchor a are scored under the generation latent
+        of a, so z_a learns the anchor-conditional teacher T(. | x_a).
+        panel: each endpoint keeps the fresh latent that generated it from the
+        post-PPO policy, i.e. distillation on the joint (z, x') teacher.
+        """
+        if not self.config.latent_dim:
+            return None
+        if self.config.sequential_latent=='panel':
+            return lambda indices: panel.latents[indices.flatten().to(panel.latents.device)]
+        anchors = latent[panel.anchor_indices.to(latent.device)].detach()
+        return lambda indices: anchors.repeat_interleave(indices.shape[1],0)
 
     @torch.no_grad()
     def _audit_teacher(self, panel, anchors, rewards, thresholds):

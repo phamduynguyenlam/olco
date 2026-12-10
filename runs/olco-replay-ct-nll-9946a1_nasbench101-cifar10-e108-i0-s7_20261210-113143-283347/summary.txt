@@ -1,0 +1,83 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 10000
+unique_solutions: 1016
+duplicates: 8984
+duplicate_rate: 0.8984
+replay_pool_size: 512
+replay_buffer_size: 128
+transfer_valid_anchors: 10
+transfer_teacher_samples: 20
+transfer_prior_ess: 57.86626596779065
+transfer_margin: 0.0
+transfer_margin_status: "fixed"
+transfer_valid_anchor_fraction: 1.0
+transfer_unique_endpoints: 19
+transfer_teacher_ess: 51.923821936077545
+transfer_teacher_max_weight: 0.05844112059344527
+transfer_selected_fitness_mean: 0.9478715866804123
+transfer_teacher_entropy: 4.155162339388049
+transfer_fitness_gap_mean: 0.004895406738528596
+teacher_status: "active"
+replay_enabled: true
+replay_batch_size: 20
+transfer_effective_coef: 1.0
+policy_loss: 0.16021566365738044
+fresh_policy_loss: 0.0016339970752596855
+ppo_actor_loss: -0.0021951354574412107
+fresh_actor_weighted: -0.0021951354574412107
+ppo_entropy: 0.13399972021579742
+entropy_bonus: 0.0
+kl: 0.0038291325327008963
+kl_penalty: 0.0038291325327008963
+grad_norm: 0.07140562707176565
+ratio_mean: 0.9946568608283997
+ratio_max: 1.5621309280395508
+ppo_clip_fraction: 0.042307693511247635
+latent_refreshes: 10
+training_latent_l2: 5.507379055023193
+transfer_nll_before: 0.20031284086424142
+transfer_nll_after: 0.15858166658212075
+transfer_loss_weighted: 0.15858166658212075
+generator_updates: 50000
+population_unique_fraction: 0.8
+policy_arch: "continuous-ar"
+step: 1000
+best: 0.9496194124221802
+mean_reward: 0.9429888129234314
+elapsed: 276.21991409990005
+invalid_architectures: 0
+invalid_evaluations: 235
+invalid_rate: 0.0235
+architecture_id: "continuous-ar-v1"
+algorithm: "replay-ct-nll"
+objective: "replay-ct-nll"
+objective_id: "replay-ct-nll-v2"
+parameter_count: 66222
+action_sizes: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3]
+ratio_scope: "per-variable"
+kl_direction: "behavior||live"
+kl_reduction: "mean-variables-mean-batch"
+nll_reduction: "mean-variables-mean-endpoints"
+improvement_convention: ">"
+effective_reward: "rank"
+effective_baseline: "none"
+warmup_kl_reduction: null
+order: "fixed-natural"
+effective_latent_dim: 16
+training_latent: "prior"
+ratio_reference: "generation"
+kl_reference: "generation"
+replay_latent: "uniform-training-batch-per-endpoint-per-step"
+schema_version: 2
+started_at: "2026-12-10T11:31:43.283347+07:00"
+time_zone: "Asia/Saigon"
+out: "runs\\olco-replay-ct-nll-9946a1_nasbench101-cifar10-e108-i0-s7_20261210-113143-283347"
+best_solution: [1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1]
+best_by_fe:
+  1000: 0.9437099099159241
+  2000: 0.9481169581413269
+  5000: 0.9496194124221802
+  10000: 0.9496194124221802
+native_objective_score: 0.9496194124221802
+instance_id: "nasbench101-cifar10-108"

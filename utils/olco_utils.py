@@ -51,6 +51,11 @@ def policy_metadata(policy, config):
                       nll_phase_kl='frozen-post-ppo-sampled-prefixes',
                       teacher_target=('post-ppo-times-classifier-score' if config.sequential_teacher=='classifier'
                                       else 'post-ppo-restricted-to-known-nondecreasing-fitness'))
+        if config.latent_dim:
+            result.update(teacher_panel_latent='fresh-gaussian-per-candidate',
+                          teacher_endpoint_latent=('generation-anchor' if config.sequential_latent=='anchor'
+                                                   else 'panel-candidate'),
+                          nll_phase_kl_latent='fresh-gaussian-per-prefix-sample')
         if config.teacher_prior_temperature!=1:
             tau = f'{config.teacher_prior_temperature:g}'
             result.update(teacher_target=(f'(post-ppo-times-classifier-score)^{tau}'
