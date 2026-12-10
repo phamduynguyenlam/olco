@@ -62,6 +62,10 @@ def policy_metadata(policy, config):
             kl_scope='forward-prefix-kl-behavior-on-evaluated-endpoints',
             actor=('teacher-guided-off-policy-clipped-surrogate-per-variable-ratio' if ppo
                    else 'rank-weighted-joint-nll-u=(A+1)/2-normalized'))
+    if config.dedup_evaluations=='archive':
+        result.update(evaluation_dedup=('acquisition-panel-masked-then-behavior-rejection'
+                                        if config.algorithm in ('acquisition-ppo','acquisition-nll')
+                                        else 'behavior-rejection')+'-against-archive-and-batch')
     if config.algorithm=='sequential-ct-nll':
         result.update(training_phases='ppo-then-nll',teacher_source=config.sequential_teacher,
                       teacher_proposal_snapshot='post-ppo',

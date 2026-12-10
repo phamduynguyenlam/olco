@@ -57,6 +57,39 @@ class AcquisitionOLCO(ConditionalOLCO):
     def _empty_latent(self, count):
         return next(self.policy.parameters()).new_empty(count,0)
 
+    def _distinct_novel_picks(self, pool, order, count):
+        """First `count` panel indices in `order` that are unevaluated and distinct; pads with
+        duplicates (replaced later by fresh behavior draws) when the panel has too few."""
+        picks,taken = [],set()
+        for index,key in zip(order.tolist(),solution_keys(pool[order.to(pool.device)])):
+            if key not in self.evaluated and key not in taken:
+                taken.add(key)
+                picks.append(index)
+                if len(picks)==count:
+                    break
+        picks += order[:count-len(picks)].tolist()
+        return torch.tensor(picks,dtype=torch.long)
+
+    def _masked_teacher_picks(self, panel):
+        """One endpoint per valid anchor from the teacher restricted to unevaluated candidates not
+        picked by an earlier anchor of this round; -1 when that restriction leaves no mass.
+
+        Anchors draw in row order, so each later anchor samples its teacher conditioned on the
+        solutions already acquired this round.
+        """
+        _,groups = torch.unique(panel.pool,dim=0,return_inverse=True)
+        groups = groups.cpu()
+        available = torch.tensor([key not in self.evaluated for key in solution_keys(panel.pool)])
+        rng = self.rng(33)
+        picks = torch.full((len(panel.weights),),-1,dtype=torch.long)
+        for row,weights in enumerate(panel.weights):
+            masked = weights.cpu()*available.to(weights.dtype)
+            if masked.sum()>0:
+                pick = torch.multinomial(masked,1,generator=rng).item()
+                picks[row] = pick
+                available &= groups!=groups[pick]
+        return picks
+
     def sample_solutions(self, batch_size=None):
         count = self.config.batch_size if batch_size is None else batch_size
         # Fit on the archive of previously evaluated solutions only (needs autograd).
@@ -72,10 +105,14 @@ class AcquisitionOLCO(ConditionalOLCO):
         size = config.teacher_candidates
         info = dict(acquisition_anchors=count,acquisition_fallback_count=0,
                     acquisition_selected_score_mean=None,acquisition_selected_anchor_match_fraction=None)
+        dedup = self.evaluated is not None
         if not metrics['transfer_classifier_ready']:
             # Warmup: uniform selection from a behavior panel, without classifier scores or anchors.
             pool = behavior.sample(self._empty_latent(size),generator=self.rng(32,device))
-            picks = torch.randint(size,(count,),generator=self.rng(54))
+            if dedup:
+                picks = self._distinct_novel_picks(pool,torch.randperm(size,generator=self.rng(54)),count)
+            else:
+                picks = torch.randint(size,(count,),generator=self.rng(54))
             endpoints = pool[picks.to(device)]
             keys = solution_keys(pool)
             novel = torch.tensor([key not in classifier.known_fitness for key in keys])
@@ -96,11 +133,19 @@ class AcquisitionOLCO(ConditionalOLCO):
             endpoints = torch.empty_like(anchors)
             novel = torch.zeros(count,dtype=torch.bool)
             if len(rows):
-                picks = panel.sample_indices(1,self.rng(33))[:,0]
-                source[rows] = picks
-                endpoints[rows.to(device)] = panel.pool[picks.to(panel.pool.device)].to(device)
-                novel[rows] = panel.novel[picks]
-                info['acquisition_selected_score_mean'] = panel.scores.gather(1,picks[:,None]).mean().item()
+                if dedup:
+                    # -1: every candidate with teacher mass is evaluated or already picked this round.
+                    picks = self._masked_teacher_picks(panel)
+                    chosen = picks>=0
+                else:
+                    picks = panel.sample_indices(1,self.rng(33))[:,0]
+                    chosen = torch.ones(len(rows),dtype=torch.bool)
+                if chosen.any():
+                    picked_rows,picked = rows[chosen],picks[chosen]
+                    source[picked_rows] = picked
+                    endpoints[picked_rows.to(device)] = panel.pool[picked.to(panel.pool.device)].to(device)
+                    novel[picked_rows] = panel.novel[picked]
+                    info['acquisition_selected_score_mean'] = panel.scores[chosen].gather(1,picked[:,None]).mean().item()
             missing = (source<0).nonzero(as_tuple=True)[0]
             if len(missing):
                 fallback = behavior.sample(self._empty_latent(len(missing)),generator=self.rng(55,device))
@@ -110,6 +155,12 @@ class AcquisitionOLCO(ConditionalOLCO):
                         acquisition_fallback_count=len(missing),
                         acquisition_selected_novel_fraction=novel.double().mean().item(),
                         acquisition_selected_anchor_match_fraction=(endpoints==anchors).all(1).double().mean().item())
+        if dedup:
+            # Panel picks are already novel and distinct; this replaces fallbacks and warmup padding.
+            duplicates,taken = self._duplicate_rows(endpoints)
+            endpoints = self._fill_novel(behavior,endpoints,self._empty_latent(count),duplicates,taken)
+            info['acquisition_selected_novel_fraction'] = sum(
+                key not in classifier.known_fitness for key in solution_keys(endpoints))/count
         info['acquisition_selected_unique'] = len(endpoints.unique(dim=0))
         old = behavior.action_logits(endpoints,self._empty_latent(count)).log_softmax(-1).detach()
         self._behavior = behavior
@@ -133,10 +184,12 @@ class AcquisitionOLCO(ConditionalOLCO):
             metrics.update(acquisition_update='trained',
                            teacher_status='acquisition-warmup' if warmup else 'active')
         self.classifier.observe(X,rewards)
+        self._observe_evaluated(X)
+        dedup,self._dedup_info = self._dedup_info,{}
         self.generator_updates += count
         self.population += 1
         self._rollout = self._behavior = self._acquisition = None
-        return {**metrics,**update,'generator_updates':self.generator_updates,
+        return {**metrics,**update,**dedup,'generator_updates':self.generator_updates,
                 'population_unique_fraction':len(X.unique(dim=0))/len(X)}
 
     def _train(self, X, rewards, latent, old):

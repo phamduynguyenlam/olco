@@ -7,7 +7,7 @@ import torch
 from utils.elite_replay import EliteReplayBuffer
 from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
-from .classifier import ClassifierTeacher, PairwiseClassifierTeacher
+from .classifier import ClassifierTeacher, PairwiseClassifierTeacher, solution_keys
 from .improvement_teacher import SampledTeacherContext
 from .margin import RetainedMassMargin, WarmupRangeMargin, FixedMargin
 from .teacher import ConditionalTransferContext
@@ -19,6 +19,8 @@ TEACHER_FIELDS = ('teacher_pool_draws','teacher_pool_unique','teacher_valid_anch
     'teacher_weight_ess','teacher_max_weight','teacher_target_kl')
 AUDIT_FIELDS = ('teacher_audit_pairs','teacher_audit_correct','teacher_audit_accuracy',
     'teacher_audit_improvement_rate','teacher_audit_oracle_evaluations')
+DEDUP_FIELDS = ('dedup_archive_size','dedup_duplicates_initial','dedup_replaced','dedup_remaining',
+    'dedup_extra_draws')
 
 
 class ConditionalOLCO:
@@ -38,10 +40,63 @@ class ConditionalOLCO:
         self.population = self.generator_updates = 0
         self._rollout = self._behavior = None
         self.audit_evaluate = None
+        # Keys of every solution evaluated so far; only kept when deduplication is enabled.
+        self.evaluated = set() if config.dedup_evaluations=='archive' else None
+        self._dedup_info = {}
 
     def rng(self, stream, device='cpu'):
         seed = (self.config.seed+104729*self.population+1000000007*stream)%(2**63-1)
         return torch.Generator(device=device).manual_seed(seed)
+
+    def _duplicate_rows(self, X, rows=None):
+        """Rows of X repeating an evaluated solution or an earlier kept row, plus the kept keys."""
+        taken,duplicates = set(),[]
+        for index,key in enumerate(solution_keys(X)):
+            if (rows is not None and index in rows) or key in self.evaluated or key in taken:
+                duplicates.append(index)
+            else:
+                taken.add(key)
+        return duplicates,taken
+
+    @torch.no_grad()
+    def _fill_novel(self, behavior, X, latent, duplicates, taken, initial=None):
+        """Replace the given rows of X in place with fresh behavior draws that are unevaluated and new
+        in the batch.
+
+        Draws come in blocks of dedup_block_size and are taken in order, so a replaced row is a
+        sample of the behavior restricted to novel solutions. Rows still duplicated after
+        dedup_max_blocks blocks are kept and evaluated as they are.
+        """
+        config = self.config
+        info = dict(dedup_archive_size=len(self.evaluated),
+                    dedup_duplicates_initial=len(duplicates) if initial is None else initial,dedup_extra_draws=0)
+        pending = list(duplicates)
+        if pending:
+            sample_rng,latent_rng = self.rng(56,X.device),self.rng(57)
+            d,block = latent.shape[1],config.dedup_block_size
+            for _ in range(config.dedup_max_blocks):
+                z = torch.randn(block,d,generator=latent_rng).to(latent) if d else latent.new_empty(block,0)
+                draws = behavior.sample(z,generator=sample_rng)
+                info['dedup_extra_draws'] += block
+                for index,key in enumerate(solution_keys(draws)):
+                    if key in self.evaluated or key in taken:
+                        continue
+                    taken.add(key)
+                    row = pending.pop(0)
+                    X[row] = draws[index]
+                    if d:
+                        latent[row] = z[index]
+                    if not pending:
+                        break
+                if not pending:
+                    break
+        info.update(dedup_replaced=info['dedup_duplicates_initial']-len(pending),dedup_remaining=len(pending))
+        self._dedup_info = info
+        return X
+
+    def _observe_evaluated(self, X):
+        if self.evaluated is not None:
+            self.evaluated.update(solution_keys(X))
 
     def sample_solutions(self, batch_size=None):
         count = self.config.batch_size if batch_size is None else batch_size
@@ -50,6 +105,9 @@ class ConditionalOLCO:
                   next(self.policy.parameters()).new_empty(count,0))
         self._behavior = deepcopy(self.policy).eval().requires_grad_(False)
         X = self._behavior.sample(latent)
+        if self.evaluated is not None:
+            duplicates,taken = self._duplicate_rows(X)
+            X = self._fill_novel(self._behavior,X,latent,duplicates,taken)
         with torch.no_grad():
             old = self._behavior.action_logits(X,latent).log_softmax(-1).detach()
         self._rollout = X,latent,old
@@ -72,10 +130,12 @@ class ConditionalOLCO:
         else:
             count,metrics = self._teacher_update(X,rewards,latent,old)
             self.classifier.observe(X,rewards)
+        self._observe_evaluated(X)
+        dedup,self._dedup_info = self._dedup_info,{}
         self.generator_updates += count
         self.population += 1
         self._rollout = self._behavior = None
-        return {**metrics,'generator_updates':self.generator_updates,
+        return {**metrics,**dedup,'generator_updates':self.generator_updates,
                 'population_unique_fraction':len(X.unique(dim=0))/len(X)}
 
     def _replay_update(self, X, rewards, latent, old):
@@ -209,6 +269,8 @@ class ConditionalOLCO:
             state['replay_buffer'] = self.replay_buffer.state_dict()
         if self.margin_schedule is not None:
             state['margin_schedule'] = self.margin_schedule.state_dict()
+        if self.evaluated is not None:
+            state['dedup_evaluated_keys'] = sorted(self.evaluated)
         return state
 
     def load_round_state(self, payload):
@@ -232,6 +294,11 @@ class ConditionalOLCO:
                 self.margin_schedule.fe = payload['counter'].evaluations
             else:
                 raise ValueError('Checkpoint is missing margin schedule state')
+        if self.evaluated is not None:
+            if 'dedup_evaluated_keys' not in payload:
+                raise ValueError('Checkpoint is missing the deduplication archive')
+            self.evaluated = set(payload['dedup_evaluated_keys'])
         self.population,self.generator_updates = payload['population'],payload['generator_updates']
         self._rollout = self._behavior = None
+        self._dedup_info = {}
         restore_rng_state(payload)

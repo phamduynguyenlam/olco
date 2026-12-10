@@ -10,6 +10,8 @@ Use `python -u run.py --help` for the available arguments.
 | `--algorithm sequential-ct-nll` | PPO phase, then a separate NLL phase using a post-PPO candidate panel |
 | `--algorithm acquisition-ppo\|acquisition-nll` | Evaluate one classifier-teacher endpoint per unevaluated anchor, then train on those endpoints only; see [acquisition.md](acquisition.md) |
 | `--acquisition-warmup-update skip\|train` | Generator update on uniformly selected warmup endpoints (default skip) |
+| `--dedup-evaluations off\|archive` | `archive`: never evaluate a solution already in the run's archive or repeated in the batch; see below. Default `off` |
+| `--dedup-block-size`, `--dedup-max-blocks` | Replacement draws from the behavior per block (default 128) and blocks per round (default 4) |
 | `--sequential-teacher classifier\|empirical` | Weight post-PPO candidates by classifier or exact known-fitness indicator |
 | `--sequential-nll-epochs` | NLL-phase optimizer updates; defaults to `--ppo-epochs` |
 | `--sequential-kl-samples` | Fixed post-PPO samples used for prefix-KL regularization in the NLL phase (default 10) |
@@ -29,6 +31,25 @@ Use `python -u run.py --help` for the available arguments.
 | `--sequential-latent anchor\|panel` | Sequential NLL endpoint latent when `--latent-dim > 0`: the anchor's generation latent (default) or the latent that drew the panel candidate |
 | `--resume` | Resume a schema-2 population checkpoint into a new run directory |
 | `--debug` | Enable detailed timing and replay update/GPU profiling; disabled by default |
+
+## Evaluation deduplication
+
+`--dedup-evaluations archive` works with every algorithm. The strategy keeps
+the keys of all evaluated solutions (saved in checkpoints). Before evaluation,
+any row that repeats an archived solution or an earlier row of the same batch
+is replaced by the next fresh behavior draw that is new in both senses, so a
+replaced row is a behavior sample restricted to novel solutions. Draws come in
+blocks of `--dedup-block-size`; after `--dedup-max-blocks` blocks any row still
+duplicated is evaluated unchanged (`dedup_remaining`). PPO ratios and KL still
+use the unrestricted behavior. Acquisition algorithms additionally mask the
+panel: each anchor samples its teacher only over unevaluated candidates not
+already picked by an earlier anchor in the round; anchors with no remaining mass
+take the behavior fallback, which is then deduplicated the same way.
+Columns `dedup_archive_size`, `dedup_duplicates_initial`, `dedup_replaced`,
+`dedup_remaining` and `dedup_extra_draws` report each round. For stochastic
+objectives such as NAS-Bench-101 the flag also prevents re-measuring a
+solution. With the default `off`, configurations, run tags and results are
+unchanged.
 
 Target and proposal both default to behavior. The mixture proposal uses
 `--teacher-uniform-prob` at the whole-solution level. This setting is
