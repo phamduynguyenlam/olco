@@ -1,0 +1,88 @@
+{
+  "status": "complete",
+  "protocol": "Three exploratory cells; one instance and seed; sequential GPU runs",
+  "common": {
+    "problem": "qubo",
+    "n": 128,
+    "epistasis": 5,
+    "instance": "1",
+    "seed": 0,
+    "device": "cuda:0",
+    "latent_dim": 16,
+    "hidden": 64,
+    "layers": 2,
+    "budget": 10000,
+    "batch_size": 10,
+    "ppo_epochs": 50,
+    "lr": 0.001,
+    "reward": "rank",
+    "ppo_kl_coef": 1.0,
+    "ppo_entropy_coef": 0.0,
+    "grad_clip": 10.0,
+    "ppo_uniform_mix": 0.005,
+    "transfer_teacher": "empirical",
+    "replay_selection": "top",
+    "replay_temperature": 0.5,
+    "transfer_teacher_normalization": "rank",
+    "transfer_weight": "fixed",
+    "transfer_samples": 2,
+    "log_every": 10,
+    "save_every": 100
+  },
+  "cells": [
+    {
+      "name": "nll-control",
+      "transfer_loss": "nll",
+      "replay_coef": 1.0,
+      "transfer_density_lambda": 0.0,
+      "status": "complete",
+      "out": "runs\\olco-pv-replay-conditional-transfer-d16-bd174b_qubo128-t5-puboi-i1-s0_20261206-185756-240737",
+      "best": 880.0,
+      "best_by_fe": {
+        "1000": 622.0,
+        "2000": 768.0,
+        "5000": 844.0,
+        "10000": 880.0
+      },
+      "initial_backbone_sha256": "2789fd3ce2b987ebcf527b8b775bd51af7168e626f9005ca1ebd1f196344e2e6"
+    },
+    {
+      "name": "nll-density",
+      "transfer_loss": "nll",
+      "replay_coef": 1.0,
+      "transfer_density_lambda": 0.5,
+      "status": "complete",
+      "out": "runs\\olco-pv-ct-nll-density-d16-85ad9c_qubo128-t5-puboi-i1-s0_20261206-190411-934261",
+      "best": 888.0,
+      "best_by_fe": {
+        "1000": 686.0,
+        "2000": 828.0,
+        "5000": 870.0,
+        "10000": 888.0
+      },
+      "initial_backbone_sha256": "2789fd3ce2b987ebcf527b8b775bd51af7168e626f9005ca1ebd1f196344e2e6"
+    },
+    {
+      "name": "relative",
+      "transfer_loss": "relative",
+      "replay_coef": 0.01,
+      "transfer_density_lambda": 0.0,
+      "status": "complete",
+      "out": "runs\\olco-pv-ct-relative-d16-d75524_qubo128-t5-puboi-i1-s0_20261206-191209-241486",
+      "best": 664.0,
+      "best_by_fe": {
+        "1000": 600.0,
+        "2000": 600.0,
+        "5000": 612.0,
+        "10000": 664.0
+      },
+      "initial_backbone_sha256": "2789fd3ce2b987ebcf527b8b775bd51af7168e626f9005ca1ebd1f196344e2e6"
+    }
+  ],
+  "notes": [
+    "Relative uses eta=0.1 and coefficient 0.01; this is a diagnostic configuration, not a tuned loss comparison.",
+    "Uniform mixture is fixed at 0.005 in every cell, overriding relative default 0.02.",
+    "Gradient probes add two read-only actor/auxiliary observations per eligible population, with zero extra FE.",
+    "Terminal and metrics.txt use log_every=10; CSV stores every population."
+  ]
+}

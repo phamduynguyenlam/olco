@@ -24,6 +24,24 @@ skip NLL when the policy mostly generates novel solutions. Neither panel nor
 fresh anchor fitness is added to classifier history until both phases finish;
 only the fresh batch costs FE.
 
+`--teacher-prior-temperature tau` (sequential only, `0 < tau <= 1`, default 1)
+tempers the teacher target to `p_a ∝ (q_new(x) * s_a(x))^tau`. This is the
+closed-form solution of `min_q KL(q || q_new) - E_q[log s_a] - alpha * H(q)`
+with `tau = 1/(1+alpha)`, so each round's improvement step carries an explicit
+entropy bonus. Without it, the per-round tilt `q_new * s_a` compounds across
+rounds and drives the policy to a deterministic mode. The panel is still drawn
+from `q_new`, so the self-normalized importance weight per anchor is
+`s_a(x)^tau * q_new(x)^(tau-1)`. In classifier mode `log s_a` is the existing
+score transform (`beta * probability` by default). In empirical mode the
+indicator is unchanged by the power, so only the `q_new^(tau-1)` factor
+reweights the eligible known draws. This factor raises the mass of rare panel
+members relative to repeated draws of the mode. The weights need one extra
+joint likelihood per panel candidate and no FE. `tau=1` runs the original
+code path and leaves `to_dict`, run tags and checkpoints unchanged. Every
+teacher row logs `teacher_target_kl = sum_m w_m log(M w_m)`, the panel
+estimate of `KL(p_a || q_new)`, next to `teacher_weight_ess`. Try
+`tau` in {0.95, 0.9}, and watch ESS and `teacher_max_weight` at lower values.
+
 `--margin-mode positive` uses the current warmup-range schedule. `zero` uses
 tau=0. `negative-after-fe` uses the positive schedule up to 2,000 solver FE,
 then its exact negative at each round boundary. The switch FE is configurable

@@ -11,6 +11,7 @@ Use `python -u run.py --help` for the available arguments.
 | `--sequential-teacher classifier\|empirical` | Weight post-PPO candidates by classifier or exact known-fitness indicator |
 | `--sequential-nll-epochs` | NLL-phase optimizer updates (default 20) |
 | `--sequential-kl-samples` | Fixed post-PPO samples used for prefix-KL regularization in the NLL phase (default 10) |
+| `--teacher-prior-temperature` | Sequential teacher target `(q_new * score)^tau`, `tau` in (0, 1]; default 1 keeps the untempered target |
 | `--ppo-kl-coef` | KL coefficient for PPO/teacher regularization and sequential NLL |
 | `--margin-mode positive\|zero\|negative-after-fe` | Shared teacher margin, with negative mode starting at `--margin-negative-start-fe` (default 2000) |
 | `--classifier-type threshold\|pairwise` | Classifier inputs for teacher NLL |

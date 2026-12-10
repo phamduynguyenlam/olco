@@ -32,6 +32,24 @@ def whole_solution_mixture(log_behavior, log_uniform, epsilon):
                            log_behavior.new_tensor(log_uniform+math.log(epsilon)))
 
 
+def tempered_prior_log_mass(log_score, log_proposal, temperature):
+    """Log importance mass of the target (q_s * s)^tau under proposal q_s.
+
+    log w = tau * log s + (tau - 1) * log q_s, the closed-form solution of
+    min_q KL(q || q_s) - E_q[log s] - alpha * H(q) with tau = 1 / (1 + alpha).
+    """
+    return temperature*log_score+(temperature-1.)*log_proposal
+
+
+def target_kl(weights):
+    """Self-normalized estimate of KL(p || proposal) per anchor, averaged: sum_m w log(M w)."""
+    if not len(weights):
+        return None
+    size = weights.shape[1]
+    terms = torch.where(weights>0,weights*(weights*size).log(),weights.new_zeros(()))
+    return terms.sum(1).mean().item()
+
+
 def normalized_teacher_weights(log_score, log_target=0., log_proposal=0., credible=None):
     log_mass = (log_score+log_target-log_proposal).detach()
     if torch.isnan(log_mass).any() or torch.isposinf(log_mass).any():
@@ -67,13 +85,23 @@ class SampledTeacherContext:
         gaps = fitness[None,:]-rewards.detach().double().cpu()[:,None]
         eligible = gaps>=classifier.margin
         rows = eligible.any(1).nonzero(as_tuple=True)[0]
-        weights = eligible[rows].double()
-        weights = weights/weights.sum(1,keepdim=True)
+        temperature = classifier.config.teacher_prior_temperature
+        if temperature==1:
+            weights = eligible[rows].double()
+            weights = weights/weights.sum(1,keepdim=True)
+        else:
+            # The indicator is invariant to the power; only the q_s factor is tempered.
+            log_behavior = torch.cat([joint_log_probs(policy,x) for x in
+                                      pool.split(classifier.config.likelihood_chunk_size)]).double().cpu()
+            log_score = torch.zeros_like(gaps).masked_fill(~eligible,-torch.inf)
+            log_mass = tempered_prior_log_mass(log_score[rows],log_behavior,temperature)
+            weights = log_mass.softmax(1)
         metrics = dict(teacher_pool_draws=size,teacher_pool_unique=len(set(keys)),
                        teacher_valid_anchors=len(rows),teacher_archive_unique=len(known),
                        teacher_candidate_novel_fraction=sum(key not in known for key in keys)/size,
                        teacher_weight_ess=weights.square().sum(1).reciprocal().mean().item() if len(rows) else None,
-                       teacher_max_weight=weights.max().item() if len(rows) else None)
+                       teacher_max_weight=weights.max().item() if len(rows) else None,
+                       teacher_target_kl=target_kl(weights))
         return cls(pool,weights,torch.tensor([key not in known for key in keys]),metrics,rows,
                    eligible[rows].double())
 
@@ -120,7 +148,12 @@ class SampledTeacherContext:
                 proposal = whole_solution_mixture(log_behavior,log_uniform,config.teacher_uniform_prob)
             else:
                 proposal = log_uniform if config.teacher_proposal=='uniform' else log_behavior
-        credible = ((logits>=0).any(1) if classifier.adaptive_margin and
+        elif config.teacher_prior_temperature!=1:
+            # Prior and proposal are both q_s: target (q_s * s)^tau, proposal q_s.
+            proposal = torch.cat([joint_log_probs(behavior,x) for x in pool.split(config.likelihood_chunk_size)])
+            log_score = tempered_prior_log_mass(log_score,proposal.to(log_score.dtype),config.teacher_prior_temperature)
+            proposal = 0.
+        credible =((logits>=0).any(1) if classifier.adaptive_margin and
                     config.algorithm not in ('classifier-ct-nll','sequential-ct-nll') else None)
         rows,weights = normalized_teacher_weights(log_score,target,proposal,credible)
         keys = solution_keys(pool)
@@ -131,7 +164,8 @@ class SampledTeacherContext:
                        teacher_valid_anchors=len(rows),teacher_archive_unique=len(classifier.known_fitness),
                        teacher_candidate_novel_fraction=novel.double().mean().item(),
                        teacher_weight_ess=weights.square().sum(1).reciprocal().mean().item() if len(rows) else None,
-                       teacher_max_weight=weights.max().item() if len(rows) else None)
+                       teacher_max_weight=weights.max().item() if len(rows) else None,
+                       teacher_target_kl=target_kl(weights))
         if config.debug:
             metrics.update(teacher_pool_seconds=sampling_seconds,teacher_pool_scoring_seconds=perf_counter()-started)
         return cls(pool,weights,novel,metrics,rows,scores)

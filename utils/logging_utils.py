@@ -12,8 +12,8 @@ from .run_naming import run_directory_name
 from .console_logging import format_line
 
 
-def output_directory(config, started_at=None):
-    path = Path(config.out) if config.out else Path("runs") / run_directory_name(config, started_at)
+def output_directory(config, started_at=None, name=None):
+    path = Path(config.out) if config.out else Path("runs") / (name or run_directory_name)(config, started_at)
     path.mkdir(parents=True, exist_ok=False)
     return path
 

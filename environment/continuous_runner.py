@@ -25,7 +25,9 @@ METRICS = ('policy_arch','step','best','mean_reward','generator_updates','popula
            'sampling_seconds','evaluation_seconds','teacher_status','teacher_fallback')
 
 
-def train_continuous(config, resume=None):
+def train_continuous(config, resume=None, *, strategy_factory=None, extra_columns=(),
+                     extra_metadata=None, run_name=None):
+    """Optional keywords let add-on packages reuse this loop; defaults keep OLCO unchanged."""
     started_at = run_start_time()
     device = resolve_device(config.device)
     torch.set_num_threads(config.threads)
@@ -33,7 +35,7 @@ def train_continuous(config, resume=None):
     benchmark = make_benchmark(config) if resume is None else resume['benchmark']
     nasbench = config.problem=='nasbench101'
     coverage = OptimumCoverage(benchmark) if config.problem=='bot' else None
-    strategy = ConditionalOLCO(config,benchmark.alphabet_size,device)
+    strategy = (strategy_factory or ConditionalOLCO)(config,benchmark.alphabet_size,device)
     audit_benchmark = None
     if strategy.classifier is not None and config.teacher_audit:
         audit_benchmark = copy(benchmark) if resume is None else resume['audit_benchmark']
@@ -50,8 +52,8 @@ def train_continuous(config, resume=None):
         strategy.load_round_state(resume)
         if not counter.remaining:
             raise ValueError('Checkpoint already reached its evaluation budget')
-    out = output_directory(config,started_at)
-    metadata = {**policy_metadata(strategy.policy,config),'schema_version':SCHEMA_VERSION,
+    out = output_directory(config,started_at,run_name)
+    metadata = {**policy_metadata(strategy.policy,config),**(extra_metadata or {}),'schema_version':SCHEMA_VERSION,
                 'started_at':started_at.isoformat(),'time_zone':'Asia/Saigon'}
     if coverage is not None:
         metadata.update(bot_k=benchmark.k,bot_modes=benchmark.modes,
@@ -75,6 +77,7 @@ def train_continuous(config, resume=None):
         columns += ['invalid_architectures','invalid_evaluations','invalid_rate']
     if coverage is not None:
         columns += BOT_METRICS
+    columns += list(extra_columns)
     if not config.debug:
         columns = [key for key in columns if not key.endswith('_seconds')]
     logger = CSVLogger(out/'metrics.csv',list(dict.fromkeys(('fe','best','mean_reward',*columns))))

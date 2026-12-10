@@ -16,7 +16,7 @@ from .trainer import train_replay, train_teacher, train_sequential_nll
 
 TEACHER_FIELDS = ('teacher_pool_draws','teacher_pool_unique','teacher_valid_anchors','teacher_archive_unique',
     'teacher_pool_seconds','teacher_pool_scoring_seconds','teacher_candidate_novel_fraction',
-    'teacher_weight_ess','teacher_max_weight')
+    'teacher_weight_ess','teacher_max_weight','teacher_target_kl')
 AUDIT_FIELDS = ('teacher_audit_pairs','teacher_audit_correct','teacher_audit_accuracy',
     'teacher_audit_improvement_rate','teacher_audit_oracle_evaluations')
 

@@ -85,6 +85,7 @@ class Config:
     teacher_audit: bool = True
     sequential_teacher: str = 'classifier'
     sequential_kl_samples: int = 10
+    teacher_prior_temperature: float = 1.
     seed: int = 0
     device: str = 'auto'
     log_every: int = 1
@@ -125,6 +126,11 @@ class Config:
         return resolve_instance_source(self)
 
     def validate(self):
+        if (isinstance(self.teacher_prior_temperature,bool) or not isinstance(self.teacher_prior_temperature,(int,float))
+                or not math.isfinite(self.teacher_prior_temperature) or not 0<self.teacher_prior_temperature<=1):
+            raise ValueError('teacher-prior-temperature must lie in (0, 1]')
+        if self.teacher_prior_temperature!=1 and self.algorithm!='sequential-ct-nll':
+            raise ValueError('teacher-prior-temperature below 1 requires sequential-ct-nll')
         if type(self.margin_negative_start_fe) is not int or self.margin_negative_start_fe<0:
             raise ValueError('margin-negative-start-fe must be nonnegative')
         if (not all(math.isfinite(x) for x in (self.margin_start_fraction,self.margin_end_fraction,self.margin_floor))
@@ -232,6 +238,9 @@ class Config:
                 settings.pop('teacher_uniform_prob')
             if self.teacher_score_transform=='identity':
                 settings.pop('teacher_score_power')
+            if self.teacher_prior_temperature==1:
+                # Untempered target: keep earlier run tags and checkpoint configs unchanged.
+                settings.pop('teacher_prior_temperature')
             if self.classifier_signal!='rank':
                 for name in ('classifier_rank_window','classifier_rank_rho','classifier_rank_kappa'):
                     settings.pop(name)
@@ -280,7 +289,7 @@ def parser():
         if isinstance(field.default,bool):
             cli.add_argument(flag,action=argparse.BooleanOptionalAction,default=field.default)
             continue
-        kind = int if field.name in ('hidden','layers','sequential_nll_epochs') else float if field.name in ('teacher_score_power','teacher_prob_floor') else (
+        kind = int if field.name in ('hidden','layers','sequential_nll_epochs') else float if field.name in ('teacher_score_power','teacher_prob_floor','teacher_prior_temperature') else (
             str if field.default is None else type(field.default))
         cli.add_argument(flag,type=kind,default=field.default,choices=CHOICES.get(field.name))
     return cli
