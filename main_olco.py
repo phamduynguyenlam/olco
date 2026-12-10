@@ -89,6 +89,9 @@ class Config:
     teacher_prior_temperature: float = 1.
     sequential_latent: str = 'anchor'
     acquisition_warmup_update: str = 'skip'
+    dedup_evaluations: str = 'off'
+    dedup_block_size: int = 128
+    dedup_max_blocks: int = 4
     seed: int = 0
     device: str = 'auto'
     log_every: int = 1
@@ -159,12 +162,14 @@ class Config:
             raise ValueError('Prior cross-training requires replay-ct-nll with positive latent-dim')
         if self.latent_refresh_every<1:
             raise ValueError('latent-refresh-every must be positive')
+        if type(self.dedup_max_blocks) is not int or self.dedup_max_blocks<0:
+            raise ValueError('dedup-max-blocks must be a nonnegative integer')
         for name, choices in CHOICES.items():
             if getattr(self,name) not in choices:
                 raise ValueError(f'{name} must be one of {choices}')
         for name in ('n','hidden','layers','embedding_dim','likelihood_chunk_size','budget','batch_size',
                      'ppo_epochs','sequential_nll_epochs','log_every','save_every','threads',
-                     'transfer_samples','sequential_kl_samples'):
+                     'transfer_samples','sequential_kl_samples','dedup_block_size'):
             if type(getattr(self,name)) is not int or getattr(self,name)<1:
                 raise ValueError(f'{name} must be a positive integer')
         for name in ('lr','utility_scale'):
@@ -284,6 +289,10 @@ class Config:
             settings.pop('sequential_teacher')
             settings.pop('sequential_kl_samples')
             settings.pop('sequential_nll_epochs')
+        if self.dedup_evaluations=='off':
+            # Without deduplication, keep earlier run tags and checkpoint configs unchanged.
+            for name in ('dedup_evaluations','dedup_block_size','dedup_max_blocks'):
+                settings.pop(name)
         if settings.get('reward')!='raw':
             settings.pop('utility_scale',None)
         if self.problem!='bot':
@@ -298,6 +307,7 @@ CHOICES = {
     'cross_training': ('none','prior'),
     'algorithm': ('replay-ct-nll','teacher-nll','classifier-ct-nll','sequential-ct-nll',*ACQUISITION_ALGORITHMS),
     'acquisition_warmup_update': ('skip','train'),
+    'dedup_evaluations': ('off','archive','reuse'),
     'sequential_teacher': ('classifier','empirical'),
     'sequential_latent': ('anchor','panel'),
     'problem': ('qubo','nk','nk3','bot','nasbench101'),

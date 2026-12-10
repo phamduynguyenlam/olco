@@ -68,6 +68,11 @@ endpoint against its anchor, fraction of endpoints equal to their anchor, and
 (NLL only) maximum rank weight and its ESS. Panel statistics use the existing
 `teacher_*` columns. The teacher audit does not apply: anchors are unevaluated.
 
+With `--dedup-evaluations archive` (off by default) endpoints are drawn from
+the teacher restricted to unevaluated candidates not already acquired this
+round; see [cli.md](cli.md#evaluation-deduplication). With `reuse`, archived
+picks of the unrestricted teacher also enter the update with stored fitness.
+
 `objective_id` is `acquisition-ppo-v2` (an earlier, removed `acquisition-ppo-v1`
 used a different design) and `acquisition-nll-v1`.
 

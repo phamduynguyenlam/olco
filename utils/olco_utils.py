@@ -28,7 +28,7 @@ def policy_metadata(policy, config):
         ratio_scope='per-variable' if replay or hybrid else 'none',kl_direction='behavior||live',
         kl_reduction='mean-variables-mean-batch' if replay or hybrid else 'sum-variables-mean-batch',
         nll_reduction='mean-variables-mean-endpoints' if replay or hybrid else 'sum-variables-mean-endpoints',
-        improvement_convention='>' if replay or config.classifier_type=='threshold' else '>=',
+        improvement_convention='>',
         effective_reward=config.reward if replay or hybrid else 'classifier-teacher',
         effective_baseline='none',
         warmup_kl_reduction='mean-variables-mean-batch' if not replay and config.teacher_warmup_actor=='fresh-ppo' else None,
@@ -62,12 +62,18 @@ def policy_metadata(policy, config):
             kl_scope='forward-prefix-kl-behavior-on-evaluated-endpoints',
             actor=('teacher-guided-off-policy-clipped-surrogate-per-variable-ratio' if ppo
                    else 'rank-weighted-joint-nll-u=(A+1)/2-normalized'))
+    if config.dedup_evaluations!='off':
+        result.update(evaluation_dedup=('acquisition-panel-masked-then-behavior-rejection'
+                                        if config.algorithm in ('acquisition-ppo','acquisition-nll')
+                                        else 'behavior-rejection')+'-against-archive-and-batch')
+    if config.dedup_evaluations=='reuse':
+        result.update(dedup_reuse='archived-proposals-join-update-with-stored-fitness-no-fe')
     if config.algorithm=='sequential-ct-nll':
         result.update(training_phases='ppo-then-nll',teacher_source=config.sequential_teacher,
                       teacher_proposal_snapshot='post-ppo',
                       nll_phase_kl='frozen-post-ppo-sampled-prefixes',
                       teacher_target=('post-ppo-times-classifier-score' if config.sequential_teacher=='classifier'
-                                      else 'post-ppo-restricted-to-known-nondecreasing-fitness'))
+                                      else 'post-ppo-restricted-to-known-improving-fitness'))
         if config.latent_dim:
             result.update(teacher_panel_latent='fresh-gaussian-per-candidate',
                           teacher_endpoint_latent=('generation-anchor' if config.sequential_latent=='anchor'
@@ -77,6 +83,6 @@ def policy_metadata(policy, config):
             tau = f'{config.teacher_prior_temperature:g}'
             result.update(teacher_target=(f'(post-ppo-times-classifier-score)^{tau}'
                                           if config.sequential_teacher=='classifier'
-                                          else f'post-ppo^{tau}-restricted-to-known-nondecreasing-fitness'),
+                                          else f'post-ppo^{tau}-restricted-to-known-improving-fitness'),
                           teacher_weight=f'score^{tau}*post-ppo^({tau}-1), self-normalized per anchor')
     return result
