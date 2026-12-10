@@ -8,6 +8,8 @@ Use `python -u run.py --help` for the available arguments.
 | `--algorithm teacher-nll` | Sampled classifier endpoints and prefix KL |
 | `--algorithm classifier-ct-nll` | Fresh PPO, exponential classifier endpoint NLL and one fresh-prefix KL |
 | `--algorithm sequential-ct-nll` | PPO phase, then a separate NLL phase using a post-PPO candidate panel |
+| `--algorithm acquisition-ppo\|acquisition-nll` | Evaluate one classifier-teacher endpoint per unevaluated anchor, then train on those endpoints only; see [acquisition.md](acquisition.md) |
+| `--acquisition-warmup-update skip\|train` | Generator update on uniformly selected warmup endpoints (default skip) |
 | `--sequential-teacher classifier\|empirical` | Weight post-PPO candidates by classifier or exact known-fitness indicator |
 | `--sequential-nll-epochs` | NLL-phase optimizer updates (default 20) |
 | `--sequential-kl-samples` | Fixed post-PPO samples used for prefix-KL regularization in the NLL phase (default 10) |

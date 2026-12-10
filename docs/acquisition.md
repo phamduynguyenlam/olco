@@ -1,0 +1,77 @@
+# Evaluated conditional teacher acquisition
+
+`--algorithm acquisition-ppo` and `--algorithm acquisition-nll` share one
+acquisition pipeline and differ only in the generator objective. Code:
+[conditional_transfer/acquisition.py](../conditional_transfer/acquisition.py).
+
+## Round
+
+1. Freeze the current policy as the behavior `q_b`.
+2. Fit the pairwise improvement classifier on the archive of previously
+   evaluated solutions.
+3. Draw `B` (`--batch-size`, default 10) unevaluated anchors from `q_b`.
+4. Draw one shared panel of `M` (`--teacher-candidates`, default 128)
+   candidates from `q_b`.
+5. Score all anchor-candidate pairs and build, per anchor, the normalized
+   teacher `T(x'|x_a) ∝ q_b(x') s(x', x_a)` with `SampledTeacherContext`.
+   Prior and proposal are both `q_b`, so the weights are the normalized scores.
+6. Draw exactly one endpoint per anchor. Row `i` of the returned batch is the
+   endpoint acquired for anchor `i`. An anchor without a valid teacher gets an
+   independent `q_b` sample as fallback, which is evaluated like any other row.
+7. Evaluate only these `B` endpoints (one FE each). A final partial round uses
+   `B = remaining budget`.
+8. Update the generator on the evaluated endpoints only, then append them and
+   their true fitness to the classifier archive.
+
+Anchors and the panel are never evaluated. Anchors enter no loss. Endpoints are
+fixed for the round and never resampled during the optimizer steps.
+
+Score transforms: `--teacher-score-transform identity|power|exponential`
+(default `identity`, i.e. `s = classifier probability`). Classifier scores only
+select endpoints; they are never used as rewards or as NLL weights.
+
+## Classifier warmup
+
+For the first `--classifier-warmup-fe` FE (default 200) endpoints are drawn
+uniformly from a `q_b` panel without classifier scores or anchors. By default
+(`--acquisition-warmup-update skip`) the generator is not updated during warmup,
+so both algorithms start conditional acquisition from the same policy. The
+warmup endpoints are still evaluated and archived. `train` applies the
+algorithm's own objective to warmup endpoints instead.
+
+## Objectives
+
+Both use signed ranks `A` in `[-1, 1]` of the true endpoint fitness
+(`rank_advantages`), 50 Adam steps per round (`--ppo-epochs`, Adam reset each
+round, lr 0.001), gradient norm cap 10, and the forward prefix KL
+`KL(q_b || q_theta)` on the endpoints' own prefixes, averaged over variables and
+endpoints, with coefficient `--ppo-kl-coef` (default 1).
+
+**acquisition-ppo**: `L = clipped per-variable surrogate + kl_coef * KL`, with
+ratio `q_theta(x_j|x_<j) / q_b(x_j|x_<j)` on each endpoint's prefixes and the
+endpoint's rank advantage applied to every variable (clip 0.2). The endpoints
+come from the teacher, not from `q_b`, and no inverse acquisition importance
+weights are applied, so this is a teacher-guided off-policy clipped surrogate
+rather than standard on-policy PPO.
+
+**acquisition-nll**: `u = (A + 1) / 2`, `w = u / sum(u)` and
+`L = -sum_i w_i log q_theta(x_i) / n + kl_coef * KL`. There is no PPO actor
+term. The lowest-ranked endpoint has zero weight; a single-endpoint batch falls
+back to weight 1.
+
+## Diagnostics
+
+`acquisition_*` columns: status (`warmup`/`classifier`), whether the generator
+was updated, anchors, valid anchors, fallbacks, unique selected endpoints,
+fraction not yet in the archive, mean classifier probability of the selected
+endpoint against its anchor, fraction of endpoints equal to their anchor, and
+(NLL only) maximum rank weight and its ESS. Panel statistics use the existing
+`teacher_*` columns. The teacher audit does not apply: anchors are unevaluated.
+
+`objective_id` is `acquisition-ppo-v2` (an earlier, removed `acquisition-ppo-v1`
+used a different design) and `acquisition-nll-v1`.
+
+```
+python run.py --algorithm acquisition-ppo --seed 0
+python run.py --algorithm acquisition-nll --seed 0
+```

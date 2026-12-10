@@ -168,7 +168,8 @@ class SampledTeacherContext:
             log_score = tempered_prior_log_mass(log_score,proposal.to(log_score.dtype),config.teacher_prior_temperature)
             proposal = 0.
         credible =((logits>=0).any(1) if classifier.adaptive_margin and
-                    config.algorithm not in ('classifier-ct-nll','sequential-ct-nll') else None)
+                    config.algorithm not in ('classifier-ct-nll','sequential-ct-nll',
+                                             'acquisition-ppo','acquisition-nll') else None)
         rows,weights = normalized_teacher_weights(log_score,target,proposal,credible)
         keys = solution_keys(pool)
         novel = torch.tensor([key not in classifier.known_fitness for key in keys])
