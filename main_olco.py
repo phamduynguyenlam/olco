@@ -7,6 +7,7 @@ from benchmarks.catalog import resolve_instance_source
 
 
 POLICY_ARCH = 'continuous-ar'
+ACQUISITION_ALGORITHMS = ('acquisition-ppo','acquisition-nll')
 
 
 @dataclass
@@ -87,6 +88,7 @@ class Config:
     sequential_kl_samples: int = 10
     teacher_prior_temperature: float = 1.
     sequential_latent: str = 'anchor'
+    acquisition_warmup_update: str = 'skip'
     seed: int = 0
     device: str = 'auto'
     log_every: int = 1
@@ -98,10 +100,11 @@ class Config:
     def __post_init__(self):
         if self.sequential_nll_epochs is None:
             self.sequential_nll_epochs = self.ppo_epochs
+        compact = ('replay-ct-nll','classifier-ct-nll','sequential-ct-nll',*ACQUISITION_ALGORITHMS)
         if self.hidden is None:
-            self.hidden = 20 if self.algorithm in ('replay-ct-nll','classifier-ct-nll','sequential-ct-nll') else 64
+            self.hidden = 20 if self.algorithm in compact else 64
         if self.layers is None:
-            self.layers = 1 if self.algorithm in ('replay-ct-nll','classifier-ct-nll','sequential-ct-nll') else 2
+            self.layers = 1 if self.algorithm in compact else 2
         if self.instance is None:
             self.instance = '1' if self.problem=='qubo' and self.instance_source!='generated' else '0'
         if self.teacher_prior is None:
@@ -109,7 +112,8 @@ class Config:
         if self.teacher_proposal is None:
             self.teacher_proposal = 'behavior'
         if self.classifier_type is None:
-            self.classifier_type = 'pairwise' if self.algorithm in ('classifier-ct-nll','sequential-ct-nll') else 'threshold'
+            self.classifier_type = ('pairwise' if self.algorithm in ('classifier-ct-nll','sequential-ct-nll',
+                                                                     *ACQUISITION_ALGORITHMS) else 'threshold')
         if self.teacher_score_transform is None:
             self.teacher_score_transform = 'exponential' if self.algorithm in ('classifier-ct-nll','sequential-ct-nll') else 'identity'
         if self.teacher_score_power is None:
@@ -140,6 +144,8 @@ class Config:
             raise ValueError('Margin warmup FE must be nonnegative')
         if self.transfer_margin_schedule=='warmup-range' and self.transfer_delta:
             raise ValueError('Use fixed replay margin schedule with nonzero transfer delta')
+        if self.acquisition_warmup_update!='skip' and self.algorithm not in ACQUISITION_ALGORITHMS:
+            raise ValueError('acquisition-warmup-update applies only to acquisition algorithms')
         if self.sequential_latent!='anchor' and (self.algorithm!='sequential-ct-nll' or self.latent_dim<1):
             raise ValueError('Panel sequential latents require sequential-ct-nll and positive latent-dim')
         if self.algorithm=='sequential-ct-nll' and self.latent_dim and self.teacher_prior_temperature!=1:
@@ -192,6 +198,13 @@ class Config:
                 raise ValueError('Classifier teacher requires --latent-dim 0 outside sequential-ct-nll')
             if self.algorithm=='sequential-ct-nll' and (self.teacher_prior!='behavior' or self.teacher_proposal!='behavior'):
                 raise ValueError('Sequential teacher samples from the post-PPO policy; prior and proposal must be behavior')
+            if self.algorithm in ACQUISITION_ALGORITHMS:
+                if self.teacher_prior!='behavior' or self.teacher_proposal!='behavior':
+                    raise ValueError('Acquisition teachers use the frozen behavior as prior and proposal')
+                if self.classifier_type!='pairwise':
+                    raise ValueError('Acquisition scores anchor-candidate pairs; use --classifier-type pairwise')
+                if self.reward!='rank':
+                    raise ValueError('Acquisition updates use signed ranks of true endpoint fitness')
             if self.algorithm=='sequential-ct-nll' and self.replay_coef<=0:
                 raise ValueError('Sequential NLL requires positive replay-coef')
             if self.algorithm=='classifier-ct-nll' and self.teacher_warmup_actor!='fresh-ppo':
@@ -251,6 +264,16 @@ class Config:
             if self.teacher_warmup_actor=='skip' and self.algorithm=='teacher-nll':
                 for name in ('ppo_clip','ppo_entropy_coef','surrogate_clipping','reward','utility_scale'):
                     settings.pop(name)
+        if self.algorithm in ACQUISITION_ALGORITHMS:
+            # One endpoint per anchor, no audit, no separate fresh actor or replay coefficient.
+            for name in ('transfer_samples','teacher_warmup_actor','teacher_audit','fresh_ppo_coef',
+                         'teacher_uniform_prob'):
+                settings.pop(name,None)
+            if self.algorithm=='acquisition-nll':
+                for name in ('ppo_clip','surrogate_clipping','ppo_entropy_coef'):
+                    settings.pop(name,None)
+        else:
+            settings.pop('acquisition_warmup_update')
         if self.algorithm!='sequential-ct-nll' or not self.latent_dim:
             # Only latent-conditioned sequential runs choose endpoint latents.
             settings.pop('sequential_latent')
@@ -270,7 +293,8 @@ CHOICES = {
     'margin_mode': ('positive','zero','negative-after-fe'),
     'replay_latent_sampling': ('anchor','uniform-batch'),
     'cross_training': ('none','prior'),
-    'algorithm': ('replay-ct-nll','teacher-nll','classifier-ct-nll','sequential-ct-nll'),
+    'algorithm': ('replay-ct-nll','teacher-nll','classifier-ct-nll','sequential-ct-nll',*ACQUISITION_ALGORITHMS),
+    'acquisition_warmup_update': ('skip','train'),
     'sequential_teacher': ('classifier','empirical'),
     'sequential_latent': ('anchor','panel'),
     'problem': ('qubo','nk','nk3','bot','nasbench101'),

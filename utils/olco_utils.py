@@ -45,6 +45,23 @@ def policy_metadata(policy, config):
                       teacher_endpoint_sampling='with-replacement-each-adam-step',
                       fresh_actor='per-variable-ppo',
                       kl_scope='once-on-fresh-generation-prefixes')
+    if config.algorithm in ('acquisition-ppo','acquisition-nll'):
+        ppo = config.algorithm=='acquisition-ppo'
+        # v1 of acquisition-ppo was a different, removed design; v2 is evaluated teacher acquisition.
+        result.update(objective_id='acquisition-ppo-v2' if ppo else 'acquisition-nll-v1',
+            ratio_scope='per-variable' if ppo else 'none',kl_reduction='mean-variables-mean-batch',
+            nll_reduction=None if ppo else 'rank-weighted-sum-endpoints-mean-variables',
+            effective_reward='rank-of-evaluated-teacher-endpoints',warmup_kl_reduction=None,
+            training_phases='acquire-evaluate-update',
+            anchors='unevaluated-behavior-samples-not-in-any-loss',
+            teacher_target='behavior-times-classifier-score-transform',
+            teacher_panel='shared-frozen-behavior-panel-per-round',
+            teacher_endpoint_sampling='one-per-anchor-fixed-for-the-round',
+            teacher_fallback='independent-behavior-sample',
+            acquisition_warmup=f'uniform-panel-selection-{config.acquisition_warmup_update}-generator-update',
+            kl_scope='forward-prefix-kl-behavior-on-evaluated-endpoints',
+            actor=('teacher-guided-off-policy-clipped-surrogate-per-variable-ratio' if ppo
+                   else 'rank-weighted-joint-nll-u=(A+1)/2-normalized'))
     if config.algorithm=='sequential-ct-nll':
         result.update(training_phases='ppo-then-nll',teacher_source=config.sequential_teacher,
                       teacher_proposal_snapshot='post-ppo',

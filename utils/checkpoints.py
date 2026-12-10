@@ -33,7 +33,7 @@ def load_checkpoint(path, device='cpu'):
         raise ValueError('Checkpoint algorithm does not match its configuration')
     policy = make_policy(config,payload['benchmark'].alphabet_size,device)
     policy.load_state_dict(payload['policy'])
-    if config.algorithm in ('teacher-nll','classifier-ct-nll','sequential-ct-nll'):
+    if config.algorithm in ('teacher-nll','classifier-ct-nll','sequential-ct-nll','acquisition-ppo','acquisition-nll'):
         classifier_type = PairwiseClassifierTeacher if config.classifier_type=='pairwise' else ClassifierTeacher
         action_sizes = policy.action_sizes or (policy.alphabet_size,)*config.n
         classifier = classifier_type(config,action_sizes,device)

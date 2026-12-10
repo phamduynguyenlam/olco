@@ -6,6 +6,7 @@ import torch
 
 from benchmarks import make_benchmark
 from benchmarks.bot import BOT_METRICS, OptimumCoverage
+from conditional_transfer.acquisition import ACQUISITION_ALGORITHMS, ACQUISITION_FIELDS, AcquisitionOLCO
 from conditional_transfer.classifier import CLASSIFIER_FIELDS
 from conditional_transfer.margin import MARGIN_FIELDS
 from conditional_transfer.strategy import AUDIT_FIELDS, TEACHER_FIELDS, ConditionalOLCO
@@ -35,9 +36,11 @@ def train_continuous(config, resume=None, *, strategy_factory=None, extra_column
     benchmark = make_benchmark(config) if resume is None else resume['benchmark']
     nasbench = config.problem=='nasbench101'
     coverage = OptimumCoverage(benchmark) if config.problem=='bot' else None
-    strategy = (strategy_factory or ConditionalOLCO)(config,benchmark.alphabet_size,device)
+    default_factory = AcquisitionOLCO if config.algorithm in ACQUISITION_ALGORITHMS else ConditionalOLCO
+    strategy = (strategy_factory or default_factory)(config,benchmark.alphabet_size,device)
     audit_benchmark = None
-    if strategy.classifier is not None and config.teacher_audit:
+    if (strategy.classifier is not None and config.teacher_audit
+            and getattr(strategy,'supports_teacher_audit',True)):
         audit_benchmark = copy(benchmark) if resume is None else resume['audit_benchmark']
         if resume is None and getattr(audit_benchmark,'_repeat_rng',None) is not None:
             audit_benchmark._repeat_rng = Random(config.seed+1000000007*47)
@@ -71,6 +74,8 @@ def train_continuous(config, resume=None, *, strategy_factory=None, extra_column
         columns += [*REPLAY_FIELDS,*MARGIN_FIELDS]
     else:
         columns += [*CLASSIFIER_FIELDS,*TEACHER_FIELDS]
+        if config.algorithm in ACQUISITION_ALGORITHMS:
+            columns += ACQUISITION_FIELDS
         if audit_benchmark is not None:
             columns += [*AUDIT_FIELDS,'teacher_audit_oracle_evaluations_total']
     if nasbench:

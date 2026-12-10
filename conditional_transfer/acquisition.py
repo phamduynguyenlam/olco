@@ -1,0 +1,186 @@
+"""Evaluated conditional teacher acquisition: acquisition-ppo and acquisition-nll.
+
+Each round freezes the current policy as the behavior q_b, draws B unevaluated
+anchors and one shared candidate panel from q_b, and selects exactly one
+teacher endpoint per anchor from T(x'|x_a) ∝ q_b(x') s(x', x_a). Only these B
+endpoints are evaluated (one FE each). The generator is then trained on the
+evaluated endpoints alone, using signed ranks of their true fitness:
+
+- acquisition-ppo: per-variable clipped surrogate with ratios against q_b on the
+  endpoints' own prefixes. Endpoints are drawn from the teacher, not from q_b,
+  so this is a teacher-guided off-policy clipped surrogate, not on-policy PPO;
+  no inverse acquisition importance weights are applied.
+- acquisition-nll: rank-weighted joint NLL with weights u=(A+1)/2 normalized
+  over the batch.
+
+Both add the forward prefix KL(q_b || q_theta) on the same endpoints.
+Anchors never enter any loss and are never evaluated.
+"""
+from copy import deepcopy
+
+import torch
+
+from utils.loss import fresh_actor_terms, fresh_prefix_kl, sampled_endpoint_nll
+from utils.rewards import rank_advantages
+from .classifier import solution_keys
+from .improvement_teacher import SampledTeacherContext, joint_log_probs
+from .strategy import ConditionalOLCO
+from .trainer import _step
+
+
+ACQUISITION_ALGORITHMS = ('acquisition-ppo','acquisition-nll')
+ACQUISITION_FIELDS = (
+    'acquisition_status','acquisition_update','acquisition_anchors','acquisition_valid_anchors',
+    'acquisition_fallback_count','acquisition_selected_unique','acquisition_selected_novel_fraction',
+    'acquisition_selected_score_mean','acquisition_selected_anchor_match_fraction',
+    'acquisition_rank_weight_max','acquisition_rank_weight_ess',
+)
+
+
+def rank_nll_weights(advantages):
+    """Nonnegative weights u=(A+1)/2 normalized over the evaluated batch."""
+    weights = (advantages.detach().double()+1)/2
+    total = weights.sum()
+    # A singleton batch has A=-1 and thus zero mass; fall back to uniform.
+    return weights/total if total>0 else torch.full_like(weights,1/len(weights))
+
+
+class AcquisitionOLCO(ConditionalOLCO):
+    # Anchors are never evaluated, so pairwise teacher labels cannot be audited without extra FE.
+    supports_teacher_audit = False
+
+    def __init__(self, config, alphabet_size, device):
+        if config.algorithm not in ACQUISITION_ALGORITHMS:
+            raise ValueError('AcquisitionOLCO requires an acquisition algorithm')
+        super().__init__(config,alphabet_size,device)
+
+    def _empty_latent(self, count):
+        return next(self.policy.parameters()).new_empty(count,0)
+
+    def sample_solutions(self, batch_size=None):
+        count = self.config.batch_size if batch_size is None else batch_size
+        # Fit on the archive of previously evaluated solutions only (needs autograd).
+        metrics = self.classifier.fit(None,self.rng(30),self.rng(34))
+        metrics['transfer_classifier_tau'] = self.classifier.margin
+        with torch.no_grad():
+            return self._acquire(count,metrics)
+
+    def _acquire(self, count, metrics):
+        config,classifier = self.config,self.classifier
+        behavior = deepcopy(self.policy).eval().requires_grad_(False)
+        device = next(behavior.parameters()).device
+        size = config.teacher_candidates
+        info = dict(acquisition_anchors=count,acquisition_fallback_count=0,
+                    acquisition_selected_score_mean=None,acquisition_selected_anchor_match_fraction=None)
+        if not metrics['transfer_classifier_ready']:
+            # Warmup: uniform selection from a behavior panel, without classifier scores or anchors.
+            pool = behavior.sample(self._empty_latent(size),generator=self.rng(32,device))
+            picks = torch.randint(size,(count,),generator=self.rng(54))
+            endpoints = pool[picks.to(device)]
+            keys = solution_keys(pool)
+            novel = torch.tensor([key not in classifier.known_fitness for key in keys])
+            metrics.update(teacher_pool_draws=size,teacher_pool_unique=len(set(keys)),
+                           teacher_archive_unique=len(classifier.known_fitness),
+                           teacher_candidate_novel_fraction=novel.double().mean().item())
+            info.update(acquisition_status='warmup',acquisition_valid_anchors=0,
+                        acquisition_selected_novel_fraction=novel[picks].double().mean().item())
+            anchors = source = None
+        else:
+            anchors = behavior.sample(self._empty_latent(count),generator=self.rng(53,device))
+            panel = SampledTeacherContext.prepare(classifier,behavior,anchors,None,
+                                                   self.rng(32,device),self.rng(39))
+            metrics.update(panel.metrics)
+            rows = panel.anchor_indices
+            # Row i of the returned batch is the endpoint acquired for anchor i; -1 marks a fallback.
+            source = torch.full((count,),-1,dtype=torch.long)
+            endpoints = torch.empty_like(anchors)
+            novel = torch.zeros(count,dtype=torch.bool)
+            if len(rows):
+                picks = panel.sample_indices(1,self.rng(33))[:,0]
+                source[rows] = picks
+                endpoints[rows.to(device)] = panel.pool[picks.to(panel.pool.device)].to(device)
+                novel[rows] = panel.novel[picks]
+                info['acquisition_selected_score_mean'] = panel.scores.gather(1,picks[:,None]).mean().item()
+            missing = (source<0).nonzero(as_tuple=True)[0]
+            if len(missing):
+                fallback = behavior.sample(self._empty_latent(len(missing)),generator=self.rng(55,device))
+                endpoints[missing.to(device)] = fallback
+                novel[missing] = torch.tensor([key not in classifier.known_fitness for key in solution_keys(fallback)])
+            info.update(acquisition_status='classifier',acquisition_valid_anchors=len(rows),
+                        acquisition_fallback_count=len(missing),
+                        acquisition_selected_novel_fraction=novel.double().mean().item(),
+                        acquisition_selected_anchor_match_fraction=(endpoints==anchors).all(1).double().mean().item())
+        info['acquisition_selected_unique'] = len(endpoints.unique(dim=0))
+        old = behavior.action_logits(endpoints,self._empty_latent(count)).log_softmax(-1).detach()
+        self._behavior = behavior
+        self._rollout = endpoints,self._empty_latent(count),old
+        self._acquisition = dict(metrics=metrics,info=info,anchors=anchors,source=source)
+        return endpoints
+
+    def updateDistribution(self, X, rewards):
+        if self._rollout is None or X is not self._rollout[0]:
+            raise ValueError('Update requires the freshly acquired teacher endpoints')
+        _,latent,old = self._rollout
+        acquired = self._acquisition
+        metrics = {**acquired['metrics'],**acquired['info']}
+        warmup = acquired['info']['acquisition_status']=='warmup'
+        self.optimizer = torch.optim.Adam(self.policy.parameters(),lr=self.config.lr)
+        if warmup and self.config.acquisition_warmup_update=='skip':
+            count,update = 0,dict(policy_loss=0.,grad_norm=0.)
+            metrics.update(acquisition_update='skipped',teacher_status='acquisition-warmup')
+        else:
+            count,update = self._train(X,rewards.to(X.device),latent,old)
+            metrics.update(acquisition_update='trained',
+                           teacher_status='acquisition-warmup' if warmup else 'active')
+        self.classifier.observe(X,rewards)
+        self.generator_updates += count
+        self.population += 1
+        self._rollout = self._behavior = self._acquisition = None
+        return {**metrics,**update,'generator_updates':self.generator_updates,
+                'population_unique_fraction':len(X.unique(dim=0))/len(X)}
+
+    def _train(self, X, rewards, latent, old):
+        config = self.config
+        advantages = rank_advantages(rewards)
+        dimension = X.shape[1]
+        ppo = config.algorithm=='acquisition-ppo'
+        weights = None if ppo else rank_nll_weights(advantages)
+
+        def losses():
+            live = self.policy.action_logits(X,latent).log_softmax(-1)
+            kl = fresh_prefix_kl(live,old,sum_variables=False)
+            if ppo:
+                actor,entropy,ratio,clip_fraction = fresh_actor_terms(live,old,X,advantages,
+                    config.ppo_clip if config.surrogate_clipping=='on' else None,config.ppo_entropy_coef)
+                objective = actor-config.ppo_entropy_coef*entropy if config.ppo_entropy_coef else actor
+                return objective,kl,dict(actor=actor,entropy=entropy,ratio=ratio,clip_fraction=clip_fraction)
+            log_probs = joint_log_probs(self.policy,X,latent)
+            nll = (weights.to(log_probs.dtype)*-log_probs).sum()/dimension
+            return nll,kl,dict(nll=nll)
+
+        with torch.no_grad():
+            before = losses()[0].item()
+        norm = torch.zeros(())
+        for _ in range(config.ppo_epochs):
+            self.optimizer.zero_grad(set_to_none=True)
+            objective,kl,_ = losses()
+            norm = _step(objective+config.ppo_kl_coef*kl,self.policy,self.optimizer,config.grad_clip)
+        with torch.no_grad():
+            objective,kl,parts = losses()
+        result = dict(policy_loss=objective.item()+config.ppo_kl_coef*kl.item(),grad_norm=norm.item(),
+                      kl=kl.item(),kl_penalty=config.ppo_kl_coef*kl.item())
+        if ppo:
+            ratio = parts['ratio']
+            result.update(ppo_actor_loss=parts['actor'].item(),fresh_actor_weighted=parts['actor'].item(),
+                          fresh_policy_loss=result['policy_loss'],ppo_entropy=parts['entropy'].item(),
+                          entropy_bonus=config.ppo_entropy_coef*parts['entropy'].item(),
+                          ppo_clip_fraction=parts['clip_fraction'].item(),ratio_mean=ratio.mean().item(),
+                          ratio_max=ratio.max().item())
+        else:
+            # Unweighted endpoint NLL, for comparison with the rank-weighted objective.
+            uniform = sampled_endpoint_nll(joint_log_probs(self.policy,X,latent).detach(),dimension=dimension)
+            result.update(transfer_nll_before=before,transfer_nll_after=objective.item(),
+                          transfer_loss_weighted=objective.item(),teacher_nll_joint_after=uniform.item(),
+                          acquisition_rank_weight_max=weights.max().item(),
+                          acquisition_rank_weight_ess=(1/weights.square().sum()).item())
+        return config.ppo_epochs,result
