@@ -1,0 +1,131 @@
+fe: 10000
+queries: 10000
+objective_evaluations: 10000
+unique_solutions: 10000
+duplicates: 0
+duplicate_rate: 0.0
+transfer_classifier_tau: 0.001534951555485628
+transfer_classifier_warmup_range: 0.15287119150161743
+transfer_classifier_ready: true
+transfer_classifier_status: "ready"
+transfer_classifier_past_fe: 9990
+transfer_classifier_train_size: 7978
+transfer_classifier_validation_size: 2012
+transfer_classifier_steps: 50
+transfer_classifier_train_bce: 0.10057295590639115
+transfer_classifier_train_brier: 0.030916143003851176
+transfer_classifier_train_accuracy: 0.9571875
+transfer_classifier_validation_bce: 0.12179627269506454
+transfer_classifier_validation_brier: 0.035880427807569504
+transfer_classifier_validation_accuracy: 0.9609375
+transfer_classifier_threshold_mean: 0.0
+transfer_classifier_threshold_std: 0.029225061401250762
+transfer_threshold_min: null
+transfer_threshold_mean: null
+transfer_threshold_max: null
+transfer_classifier_rank_reference_size: null
+transfer_classifier_rank_percentile_mean: null
+transfer_classifier_rank_margin_mean: null
+teacher_pool_draws: 320
+teacher_pool_unique: 151
+teacher_valid_anchors: 10
+teacher_archive_unique: 9990
+teacher_candidate_novel_fraction: 0.215625
+teacher_weight_ess: 14.64179598369318
+teacher_max_weight: 0.26303856047308866
+teacher_target_kl: 0.8175485066825641
+kernel_gamma: -0.09803664352148311
+kernel_target_distance: "classifier D, else max(1, round(0.02 n))"
+kernel_candidate_distance_mean: 6.80625
+kernel_candidate_unique_fraction: 0.471875
+teacher_audit_pairs: 10
+teacher_audit_correct: 9
+teacher_audit_accuracy: 0.9
+teacher_audit_improvement_rate: 0.9
+teacher_audit_oracle_evaluations: 10
+policy_loss: 0.037180122745303384
+fresh_policy_loss: -0.0006471524247899652
+ppo_actor_loss: -0.0009714476764202118
+fresh_actor_weighted: -0.0009714476764202118
+ppo_entropy: 0.04803613945841789
+entropy_bonus: 0.0
+kl: 0.0003242952807340771
+kl_penalty: 0.0003242952807340771
+grad_norm: 0.012774789005130802
+ratio_mean: 0.9992494583129883
+ratio_max: 1.2031126022338867
+ppo_clip_fraction: 0.0031250000465661287
+transfer_nll_before: 0.027354448508413044
+transfer_nll_after: 0.03774142507663783
+transfer_loss_weighted: 0.03774142507663783
+teacher_train_endpoints: 1000
+sequential_nll_kl_before: 0.0
+sequential_nll_kl_after: 8.585009345551953e-05
+sequential_nll_kl_penalty: 8.585009345551953e-05
+sequential_kl_samples: 10
+sequential_kl_entropy_before: 0.04510016366839409
+sequential_kl_entropy_after: 0.044970013201236725
+teacher_status: "active"
+sequential_ppo_updates: 50
+sequential_nll_updates: 50
+dedup_archive_size: 9990
+dedup_duplicates_initial: 7
+dedup_extra_draws: 128
+dedup_replaced: 7
+dedup_remaining: 0
+generator_updates: 99000
+population_unique_fraction: 1.0
+teacher_audit_oracle_evaluations_total: 9800
+policy_arch: "continuous-ar"
+step: 1000
+best: 0.7381836175918579
+mean_reward: 0.7145723700523376
+elapsed: 989.1382738000248
+architecture_id: "continuous-ar-v1"
+algorithm: "sequential-ct-nll"
+objective: "sequential-ct-nll"
+objective_id: "sequential-ct-nll-v3"
+parameter_count: 1033984
+action_sizes: null
+ratio_scope: "per-variable"
+kl_direction: "behavior||live"
+kl_reduction: "mean-variables-mean-batch"
+nll_reduction: "mean-variables-mean-endpoints"
+improvement_convention: ">"
+effective_reward: "rank"
+effective_baseline: "none"
+warmup_kl_reduction: "mean-variables-mean-batch"
+order: "fixed-natural"
+effective_latent_dim: 0
+teacher_target: "post-ppo-kernel-K(x'|x_a)-times-classifier-score"
+teacher_panel: "kernel-candidates-per-evaluated-anchor"
+teacher_endpoint_sampling: "with-replacement-each-adam-step"
+fresh_actor: "per-variable-ppo"
+kl_scope: "once-on-fresh-generation-prefixes"
+improvement_label: "f(x')>f(x)+tau and hamming(x',x)>=6"
+classifier_distance_feature: "normalized-hamming-input-to-pair-head"
+evaluation_dedup: "behavior-rejection-against-archive-and-batch"
+training_phases: "ppo-then-nll"
+teacher_source: "classifier"
+teacher_proposal_snapshot: "post-ppo"
+nll_phase_kl: "frozen-post-ppo-sampled-prefixes"
+kernel_id: "anchor-lora-kernel-v1"
+kernel_model: "logit K(x'_j=1|x'_<j,x) = frozen-policy logit_j + gamma*(2x_j-1)"
+kernel_gamma_rule: "init log((n-D_K)/D_K); after each kernel draw gamma += 0.5*log((mean hamming(x',x)+0.5)/(D_K+0.5)), clamped to [-10, 20]"
+kernel_teacher: "K(x'|x_a) * classifier-score-transform, kernel-candidates draws per anchor"
+kernel_adapter_training: "none (untrained kernel K0)"
+teacher_weight: "score transform, self-normalized within each anchor block"
+schema_version: 2
+started_at: "2026-12-11T19:34:52.251646+07:00"
+time_zone: "Asia/Saigon"
+out: "runs\\olco-sequential-ct-nll-d8864b_nk128-k5-catalog-i1-s0_20261211-193452-251646"
+best_solution: [0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1]
+best_by_fe:
+  1000: 0.6935877799987793
+  2000: 0.7181649208068848
+  5000: 0.7342321872711182
+  10000: 0.7381836175918579
+native_objective_score: 0.7381836175918579
+instance_id: "nk_128_5_1"
+teacher_audit_pairs_total: 9800
+teacher_audit_accuracy_overall: 0.8853061224489795

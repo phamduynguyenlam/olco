@@ -9,6 +9,7 @@ from utils.logging_utils import restore_rng_state
 from utils.olco_utils import make_policy
 from .classifier import ClassifierTeacher, PairwiseClassifierTeacher, far_enough, solution_keys
 from .improvement_teacher import SampledTeacherContext
+from .kernel import ImprovementKernel
 from .margin import RetainedMassMargin, WarmupRangeMargin, FixedMargin
 from .teacher import ConditionalTransferContext
 from .trainer import train_replay, train_teacher, train_sequential_nll
@@ -45,6 +46,14 @@ class ConditionalOLCO:
         self.evaluated = {} if config.dedup_evaluations!='off' else None
         self._dedup_info = {}
         self._reuse = None
+        # Anchor-conditioned improvement kernel K(x'|x) (kernel-mode distill or evaluate).
+        self.kernel = ImprovementKernel(config,self.policy,device) if config.kernel_mode!='off' else None
+        self.evaluate_kernel = config.kernel_mode=='evaluate'
+        if self.evaluate_kernel:
+            # Evaluate mode has no NLL teacher whose unevaluated endpoints could be audited.
+            self.supports_teacher_audit = False
+        self._kernel_split = None
+        self._kernel_info = {}
 
     def rng(self, stream, device='cpu'):
         seed = (self.config.seed+104729*self.population+1000000007*stream)%(2**63-1)
@@ -132,8 +141,50 @@ class ConditionalOLCO:
             for key,fitness in zip(solution_keys(X),rewards.detach().double().cpu().tolist(),strict=True):
                 self.evaluated.setdefault(key,fitness)
 
+    def _kernel_ready(self):
+        """Evaluate mode spends kernel rows once the classifier has been fitted on the archive."""
+        return (self.evaluate_kernel and self.classifier.mu0 is not None
+                and bool(self.classifier.known_fitness))
+
     def sample_solutions(self, batch_size=None):
         count = self.config.batch_size if batch_size is None else batch_size
+        self._kernel_split,self._kernel_info = None,{}
+        kernel_rows = max(0,count-self.config.kernel_q_rows) if self._kernel_ready() else 0
+        X,latent = self._sample_behavior(count-kernel_rows)
+        if kernel_rows:
+            X,latent = self._append_kernel_rows(X,latent,kernel_rows)
+        with torch.no_grad():
+            old = self._behavior.action_logits(X,latent).log_softmax(-1).detach()
+        self._rollout = X,latent,old
+        return X
+
+    @torch.no_grad()
+    def _append_kernel_rows(self, X, latent, count):
+        """Evaluate mode: one K * score candidate per top-archive elite; rows without an unevaluated
+        candidate are filled with fresh behavior draws, which then count as behavior rows."""
+        elites = self.classifier.elite_solutions(count)
+        anchors = elites[torch.arange(count)%len(elites)].to(X.device)
+        taken = set(solution_keys(X))
+        picks,rows,info = self.kernel.select(self.classifier,self._behavior,anchors,self.rng(61,X.device),taken)
+        missing = count-len(picks)
+        if missing:
+            draws = self._behavior.sample(latent.new_empty(self.config.dedup_block_size,0),
+                                          generator=self.rng(64,X.device))
+            novel = []
+            for index,key in enumerate(solution_keys(draws)):
+                if key not in self.classifier.known_fitness and key not in taken:
+                    taken.add(key)
+                    novel.append(index)
+            chosen = (novel+[index for index in range(len(draws)) if index not in novel])[:missing]
+            X = torch.cat([X,draws[torch.tensor(chosen,device=X.device)]])
+        behavior_rows = len(X)
+        X = torch.cat([X,picks.to(X)])
+        self._kernel_split = behavior_rows
+        self._kernel_info = dict(info,kernel_anchor_fitness=[self.classifier.known_fitness[key]
+                                                             for key in solution_keys(anchors[rows])])
+        return X,latent.new_empty(len(X),0)
+
+    def _sample_behavior(self, count):
         d = self.policy.conditioning_dim
         latent = (torch.randn(count,d,generator=self.rng(25)).to(self.device) if d else
                   next(self.policy.parameters()).new_empty(count,0))
@@ -147,10 +198,7 @@ class ConditionalOLCO:
             # Rows still duplicated after the block budget are evaluated, so they are not reused.
             replaced = torch.tensor(duplicates[:self._dedup_info['dedup_replaced']],dtype=torch.long)
             self._set_reuse(self._behavior,proposals[replaced.to(X.device)],proposal_latent[replaced.to(latent.device)])
-        with torch.no_grad():
-            old = self._behavior.action_logits(X,latent).log_softmax(-1).detach()
-        self._rollout = X,latent,old
-        return X
+        return X,latent
 
     def updateDistribution(self, X, rewards):
         if self._rollout is None or X is not self._rollout[0]:
@@ -166,8 +214,11 @@ class ConditionalOLCO:
             if isinstance(self.margin_schedule,(WarmupRangeMargin,FixedMargin)):
                 self.margin_schedule.observe(rewards)
         elif self.config.algorithm=='sequential-ct-nll':
-            count,metrics = self._sequential_update(*trained)
+            update = self._kernel_evaluate_update if self.evaluate_kernel else self._sequential_update
+            count,metrics = update(*trained)
             self.classifier.observe(X,rewards)
+            if self.kernel is not None:
+                metrics.update(self._train_kernel(X,rewards))
         else:
             count,metrics = self._teacher_update(*trained)
             self.classifier.observe(X,rewards)
@@ -255,6 +306,9 @@ class ConditionalOLCO:
         if config.sequential_teacher=='empirical':
             panel = SampledTeacherContext.from_known_fitness(classifier,post_ppo,X,rewards,self.rng(32,X.device),
                                                              latent_rng=latent_rng)
+        elif self.kernel is not None:
+            # Distill mode: per-anchor candidates from K(x'|x_a) built on the post-PPO policy.
+            panel = self.kernel.panel(classifier,post_ppo,X,self.rng(61,X.device))
         else:
             extras = config.teacher_perturb_candidates or config.teacher_best_neighbors
             panel = SampledTeacherContext.prepare(classifier,post_ppo,X,thresholds,
@@ -279,6 +333,42 @@ class ConditionalOLCO:
         return first+second,{**metrics,**ppo,**nll,
             'policy_loss':ppo['policy_loss']+nll['policy_loss'],
             'teacher_status':'active','sequential_ppo_updates':first,'sequential_nll_updates':second}
+
+    def _kernel_evaluate_update(self, X, rewards, latent, old):
+        """Evaluate mode: fit the classifier, then PPO on the behavior rows (or every evaluated row
+        with kernel-ppo-rows all); no NLL phase. Kernel rows are scored against their anchors' fitness."""
+        config,classifier = self.config,self.classifier
+        metrics = dict(transfer_classifier_tau=classifier.margin)
+        metrics.update(classifier.fit(None,self.rng(30),self.rng(34)))
+        split = len(X) if self._kernel_split is None else self._kernel_split
+        rows = slice(None) if config.kernel_ppo_rows=='all' else slice(0,split)
+        count,ppo = train_replay(self.policy,self.optimizer,X[rows],rewards[rows],latent[rows],old[rows],config,
+                                 warmup=True)
+        info = dict(self._kernel_info)
+        anchor_fitness = info.pop('kernel_anchor_fitness',None)
+        if self._kernel_split is not None:
+            kernel_rewards = rewards[split:].detach().double().cpu()
+            reference = torch.tensor(anchor_fitness,dtype=torch.double)+classifier.margin
+            info.update(kernel_ppo_rows=len(X) if config.kernel_ppo_rows=='all' else split,
+                        kernel_improvement_rate=(kernel_rewards>reference).double().mean().item()
+                        if len(kernel_rewards) else None,
+                        kernel_batch_best_from_kernel=float(rewards.argmax().item()>=split))
+        status = 'kernel-evaluate' if self._kernel_split is not None else (
+            'classifier-warmup' if classifier.mu0 is None else 'kernel-behavior-only')
+        return count,{**metrics,**ppo,**info,'teacher_status':status,
+                      'sequential_ppo_updates':count,'sequential_nll_updates':0}
+
+    def _train_kernel(self, X, rewards):
+        """Archive the evaluated rows' verified improving pairs and train the kernel adapter on the
+        current policy (frozen), whose post-update weights are the base of the next kernel draws."""
+        if self.kernel.adapter is None:
+            return {}
+        target = self.kernel.target_distance(self.classifier)
+        radius = self.kernel.radius(target)
+        self.kernel._ensure_gamma(target)
+        self.kernel.observe(X,rewards,radius,self.rng(62))
+        base = deepcopy(self.policy).eval().requires_grad_(False)
+        return self.kernel.train(base,self.classifier.margin,radius,self.rng(63))
 
     def _sequential_endpoint_latents(self, panel, latent, training=None):
         """Latent under which each sampled NLL endpoint is scored.
@@ -340,6 +430,8 @@ class ConditionalOLCO:
             state['replay_buffer'] = self.replay_buffer.state_dict()
         if self.margin_schedule is not None:
             state['margin_schedule'] = self.margin_schedule.state_dict()
+        if self.kernel is not None:
+            state['improvement_kernel'] = self.kernel.state_dict()
         if self.evaluated is not None:
             keys = sorted(self.evaluated)
             state['dedup_evaluated_keys'] = keys
@@ -359,6 +451,10 @@ class ConditionalOLCO:
         self.optimizer.load_state_dict(deepcopy(payload['generator_optimizer']))
         if self.classifier is not None:
             self.classifier.load_state_dict(payload['classifier_teacher'])
+        if self.kernel is not None:
+            if 'improvement_kernel' not in payload:
+                raise ValueError('Checkpoint is missing the improvement kernel state')
+            self.kernel.load_state_dict(payload['improvement_kernel'])
         if self.replay_buffer is not None:
             self.replay_buffer.load_state_dict(payload['replay_buffer'])
         if self.margin_schedule is not None:
@@ -381,4 +477,5 @@ class ConditionalOLCO:
         self.population,self.generator_updates = payload['population'],payload['generator_updates']
         self._rollout = self._behavior = None
         self._dedup_info,self._reuse = {},None
+        self._kernel_split,self._kernel_info = None,{}
         restore_rng_state(payload)

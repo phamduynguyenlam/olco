@@ -9,6 +9,7 @@ from benchmarks.bot import BOT_METRICS, OptimumCoverage
 from conditional_transfer.acquisition import ACQUISITION_ALGORITHMS, ACQUISITION_FIELDS, AcquisitionOLCO
 from conditional_transfer.classifier import (CLASSIFIER_FIELDS, DISTANCE_FIELDS, EXTRA_CANDIDATE_FIELDS,
                                              PANEL_CAP_FIELDS)
+from conditional_transfer.kernel import KERNEL_EVALUATE_FIELDS, KERNEL_FIELDS, KERNEL_TRAIN_FIELDS
 from conditional_transfer.margin import MARGIN_FIELDS
 from conditional_transfer.strategy import AUDIT_FIELDS, DEDUP_FIELDS, REUSE_FIELDS, TEACHER_FIELDS, ConditionalOLCO
 from conditional_transfer.teacher import REPLAY_FIELDS
@@ -81,6 +82,12 @@ def train_continuous(config, resume=None, *, strategy_factory=None, extra_column
             columns += PANEL_CAP_FIELDS
         if config.teacher_perturb_candidates or config.teacher_best_neighbors:
             columns += EXTRA_CANDIDATE_FIELDS
+        if config.kernel_mode!='off':
+            columns += KERNEL_FIELDS
+            if config.kernel_train=='archive':
+                columns += KERNEL_TRAIN_FIELDS
+            if config.kernel_mode=='evaluate':
+                columns += KERNEL_EVALUATE_FIELDS
         if config.algorithm in ACQUISITION_ALGORITHMS:
             columns += ACQUISITION_FIELDS
         if audit_benchmark is not None:

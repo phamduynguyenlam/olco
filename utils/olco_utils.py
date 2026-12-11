@@ -109,6 +109,33 @@ def policy_metadata(policy, config):
                           nll_phase_kl_latent='fresh-gaussian-per-prefix-sample')
             if config.cross_training=='prior':
                 result.update(training_latent='prior',ratio_reference='generation',kl_reference='generation')
+        if config.kernel_mode!='off':
+            lora = config.kernel_train=='archive'
+            result.update(kernel_id='anchor-lora-kernel-v1',
+                kernel_model=("logit K(x'_j=1|x'_<j,x) = frozen-policy logit_j + gamma*(2x_j-1)"
+                              +(f' + rank-{config.kernel_rank} conditional LoRA offset B_j A (2x-1) on the first '
+                                'per-variable layer (A shared, B_j per variable, B=0 at start)' if lora else '')),
+                kernel_gamma_rule=('init log((n-D_K)/D_K); after each kernel draw gamma += 0.5*log((mean '
+                                   'hamming(x\',x)+0.5)/(D_K+0.5)), clamped to [-10, 20]'),
+                kernel_target_distance=(str(config.kernel_distance) if config.kernel_distance else
+                                        'classifier D, else max(1, round(0.02 n))'),
+                kernel_teacher="K(x'|x_a) * classifier-score-transform, kernel-candidates draws per anchor",
+                kernel_adapter_training=(
+                    "NLL of verified archive pairs f(x')>f(x)+tau with 1<=hamming<=R "
+                    f"(R={config.kernel_radius or '2*D_K'}), policy frozen, adapter only, Adam reset each population"
+                    if lora else 'none (untrained kernel K0)'))
+            if config.kernel_mode=='distill':
+                result.update(teacher_target='post-ppo-kernel-K(x\'|x_a)-times-classifier-score',
+                              teacher_panel='kernel-candidates-per-evaluated-anchor',
+                              teacher_weight='score transform, self-normalized within each anchor block')
+            else:
+                result.update(training_phases='ppo-only',teacher_target=None,teacher_panel=None,
+                    teacher_proposal_snapshot=None,nll_phase_kl=None,
+                    kernel_rows=(f'{config.batch_size-config.kernel_q_rows} of {config.batch_size} evaluated rows '
+                                 'once the classifier is fitted: one K*score candidate per top-archive elite, '
+                                 'unevaluated and new in the batch; fallback rows are behavior draws'),
+                    kernel_ppo_rows=('behavior rows only' if config.kernel_ppo_rows=='behavior'
+                                     else 'all evaluated rows, ratio to the frozen behavior'))
         if config.teacher_prior_temperature!=1:
             tau = f'{config.teacher_prior_temperature:g}'
             result.update(teacher_target=(f'(post-ppo-times-classifier-score)^{tau}'

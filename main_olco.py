@@ -85,6 +85,17 @@ class Config:
     classifier_distance_panel_quantile: float = 0.
     teacher_perturb_candidates: int = 0
     teacher_best_neighbors: bool = False
+    kernel_mode: str = 'off'
+    kernel_train: str = 'archive'
+    kernel_rank: int = 8
+    kernel_candidates: int = 32
+    kernel_distance: int = 0
+    kernel_radius: int = 0
+    kernel_steps: int = 50
+    kernel_lr: float = .001
+    kernel_batch_size: int = 128
+    kernel_q_rows: int = 5
+    kernel_ppo_rows: str = 'behavior'
     teacher_prior: str | None = None
     teacher_proposal: str | None = None
     teacher_uniform_prob: float = .1
@@ -290,10 +301,60 @@ class Config:
                 raise ValueError('Invalid teacher probability floor or score exponent')
             if self.teacher_proposal=='mixture' and not 0<self.teacher_uniform_prob<1:
                 raise ValueError('Mixture proposal requires uniform probability in (0, 1)')
+        self._validate_kernel()
         return self
+
+    def _validate_kernel(self):
+        if self.kernel_mode=='off':
+            changed = [name for name,default in KERNEL_DEFAULTS.items() if getattr(self,name)!=default]
+            if changed:
+                raise ValueError('Kernel options need --kernel-mode distill or evaluate: '+', '.join(changed))
+            return
+        if (self.algorithm!='sequential-ct-nll' or self.sequential_teacher!='classifier'
+                or self.classifier_type!='pairwise'):
+            raise ValueError('The improvement kernel requires sequential-ct-nll with the pairwise classifier teacher')
+        if self.conditioned or self.cross_training!='none':
+            raise ValueError('The improvement kernel conditions on the anchor; use --latent-dim 0, natural '
+                             'generation order and no cross-training')
+        if self.problem not in ('qubo','nk','bot'):
+            raise ValueError('The improvement kernel copies binary anchor bits')
+        if (self.teacher_prior_temperature!=1 or self.teacher_perturb_candidates or self.teacher_best_neighbors
+                or self.classifier_distance_panel_quantile):
+            raise ValueError('Kernel candidates replace the behavior panel; prior tempering, panel extras and the '
+                             'panel distance cap do not apply')
+        for name in ('kernel_rank','kernel_candidates','kernel_steps','kernel_batch_size','kernel_q_rows'):
+            if type(getattr(self,name)) is not int or getattr(self,name)<1:
+                raise ValueError(f'{name} must be a positive integer')
+        for name in ('kernel_distance','kernel_radius'):
+            if type(getattr(self,name)) is not int or not 0<=getattr(self,name)<=self.n:
+                raise ValueError(f'{name} must be an integer in [0, n] (0 = automatic)')
+        if not math.isfinite(self.kernel_lr) or self.kernel_lr<=0:
+            raise ValueError('kernel-lr must be finite and positive')
+        if self.kernel_mode=='evaluate':
+            if not self.kernel_q_rows<self.batch_size:
+                raise ValueError('kernel-q-rows must leave at least one kernel row in the batch')
+            if self.dedup_evaluations=='reuse':
+                raise ValueError('Kernel evaluation selects unevaluated candidates; use --dedup-evaluations off or archive')
+        elif self.kernel_q_rows!=KERNEL_DEFAULTS['kernel_q_rows'] or self.kernel_ppo_rows!='behavior':
+            raise ValueError('kernel-q-rows and kernel-ppo-rows apply to --kernel-mode evaluate')
 
     def to_dict(self):
         settings = asdict(self)
+        if self.kernel_mode=='off':
+            # Off: keep earlier run tags and checkpoint configs unchanged.
+            for name in KERNEL_DEFAULTS:
+                settings.pop(name)
+        else:
+            if self.kernel_train=='none':
+                for name in ('kernel_rank','kernel_radius','kernel_steps','kernel_lr','kernel_batch_size'):
+                    settings.pop(name)
+            if self.kernel_mode!='evaluate':
+                settings.pop('kernel_q_rows')
+                settings.pop('kernel_ppo_rows')
+            else:
+                # PPO only: no NLL phase, no NLL-phase KL samples, no endpoint draws, no teacher audit.
+                for name in ('sequential_nll_epochs','sequential_kl_samples','transfer_samples','teacher_audit'):
+                    settings.pop(name)
         if self.cross_training=='none' and self.sequential_latent!='fresh':
             settings.pop('latent_refresh_every')
         if self.algorithm=='replay-ct-nll':
@@ -360,8 +421,8 @@ class Config:
                 settings.pop(name,None)
         if self.algorithm!='sequential-ct-nll':
             settings.pop('sequential_teacher')
-            settings.pop('sequential_kl_samples')
-            settings.pop('sequential_nll_epochs')
+            settings.pop('sequential_kl_samples',None)
+            settings.pop('sequential_nll_epochs',None)
         if self.dedup_evaluations=='off':
             # Without deduplication, keep earlier run tags and checkpoint configs unchanged.
             for name in ('dedup_evaluations','dedup_block_size','dedup_max_blocks'):
@@ -374,7 +435,15 @@ class Config:
         return settings
 
 
+KERNEL_DEFAULTS = dict(kernel_mode='off',kernel_train='archive',kernel_rank=8,kernel_candidates=32,
+                       kernel_distance=0,kernel_radius=0,kernel_steps=50,kernel_lr=.001,kernel_batch_size=128,
+                       kernel_q_rows=5,kernel_ppo_rows='behavior')
+
+
 CHOICES = {
+    'kernel_mode': ('off','distill','evaluate'),
+    'kernel_train': ('none','archive'),
+    'kernel_ppo_rows': ('behavior','all'),
     'margin_mode': ('positive','zero','negative-after-fe'),
     'replay_latent_sampling': ('anchor','uniform-batch'),
     'cross_training': ('none','prior'),
