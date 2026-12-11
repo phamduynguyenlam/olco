@@ -22,6 +22,7 @@ CLASSIFIER_FIELDS = (
     'transfer_threshold_min','transfer_threshold_mean','transfer_threshold_max',
     'transfer_classifier_rank_reference_size','transfer_classifier_rank_percentile_mean',
     'transfer_classifier_rank_margin_mean',
+    'transfer_classifier_filtered_train_pairs','transfer_classifier_filtered_validation_pairs',
 )
 
 
@@ -228,27 +229,43 @@ class ClassifierTeacher:
             training_fitness = torch.tensor([value for _,value in self.training],dtype=torch.double)
             self.model.train()
             train_metrics = torch.zeros(3,device=self.device,dtype=torch.double)
+            completed = retained = 0
             for _ in range(self.config.classifier_steps):
                 self.optimizer.zero_grad(set_to_none=True)
-                bce,brier,accuracy = self._pair_metrics(self.training,anchor_thresholds,generator,training_fitness)
+                pair_metrics = self._pair_metrics(self.training,anchor_thresholds,generator,training_fitness)
+                if pair_metrics is None:
+                    continue
+                bce,brier,accuracy = pair_metrics
                 bce.backward()
                 self.optimizer.step()
                 train_metrics += torch.stack((bce.detach(),brier,accuracy))
+                completed += 1
+                retained += getattr(self,'_filtered_pair_count',0)
             self.optimizer.zero_grad(set_to_none=True)
             self.model.eval()
-            bce,brier,accuracy = (train_metrics/self.config.classifier_steps).tolist()
+            bce,brier,accuracy = (train_metrics/max(1,completed)).tolist()
             if not all(map(math.isfinite,(bce,brier))):
                 raise FloatingPointError('Nonfinite threshold classifier training metrics')
-            metrics.update(transfer_classifier_steps=self.config.classifier_steps,
+            metrics.update(transfer_classifier_steps=completed,
                            transfer_classifier_train_bce=bce,transfer_classifier_train_brier=brier,
                            transfer_classifier_train_accuracy=accuracy)
+            if self.config.classifier_distance_mode=='train-filter':
+                metrics['transfer_classifier_filtered_train_pairs'] = retained
+                if not completed:
+                    metrics.update(transfer_classifier_ready=False,transfer_classifier_status='no-eligible-training-pairs',
+                        transfer_classifier_train_bce=None,transfer_classifier_train_brier=None,
+                        transfer_classifier_train_accuracy=None)
             if self.validation:
                 with torch.no_grad():
-                    bce,brier,accuracy = self._pair_metrics(
+                    validation_metrics = self._pair_metrics(
                         self.validation,anchor_thresholds,validation_generator,training_fitness)
-                metrics.update(transfer_classifier_validation_bce=bce.item(),
-                               transfer_classifier_validation_brier=brier.item(),
-                               transfer_classifier_validation_accuracy=accuracy.item())
+                if validation_metrics is not None:
+                    bce,brier,accuracy = validation_metrics
+                    metrics.update(transfer_classifier_validation_bce=bce.item(),
+                                   transfer_classifier_validation_brier=brier.item(),
+                                   transfer_classifier_validation_accuracy=accuracy.item())
+                if self.config.classifier_distance_mode=='train-filter':
+                    metrics['transfer_classifier_filtered_validation_pairs'] = self._filtered_pair_count
         if self.config.debug:
             metrics['transfer_classifier_fit_seconds'] = perf_counter()-started
         return metrics
@@ -491,6 +508,8 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
 
     def state_dict(self):
         state = super().state_dict()
+        if self.config.classifier_distance_mode!='label':
+            state['distance_mode'] = self.config.classifier_distance_mode
         if self.adaptive_distance:
             state['distance_schedule'] = (self.best_fitness,self.last_improvement_fe,self.last_raise_fe,self.stall_level)
         if self.config.classifier_distance_panel_quantile:
@@ -498,6 +517,8 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
         return state
 
     def load_state_dict(self, state):
+        if state.get('distance_mode','label')!=self.config.classifier_distance_mode:
+            raise ValueError('Classifier checkpoint distance mode mismatch')
         super().load_state_dict(state)
         if self.adaptive_distance:
             if 'distance_schedule' not in state:
@@ -528,7 +549,16 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
         margin = self.margin
         # Strict improvement: p(f(x) > f(y) + tau); ties are not improvements. With
         # classifier-min-distance, improvements closer than that Hamming distance are negatives.
-        labels = ((fx>fy+margin)&far_enough(x,y,self.min_distance).cpu()).float().to(self.device)
+        distant = far_enough(x,y,self.min_distance)
+        if self.config.classifier_distance_mode=='train-filter':
+            self._filtered_pair_count = int(distant.sum())
+            if not self._filtered_pair_count:
+                return None
+            x,y = x[distant],y[distant]
+            fx,fy = fx[distant.cpu()],fy[distant.cpu()]
+            labels = (fx>fy+margin).float().to(self.device)
+        else:
+            labels = ((fx>fy+margin)&distant.cpu()).float().to(self.device)
         logits = self.model(x,y,margin/self.s0,**self.distance_inputs())
         probs = logits.detach().sigmoid()
         return self.bce(logits,labels),(probs-labels).square().mean(),((probs>=.5)==labels.bool()).float().mean()

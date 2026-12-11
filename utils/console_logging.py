@@ -14,6 +14,10 @@ def format_line(prefix, values):
 
 def config_log_values(config, out):
     values = {'problem':config['problem'],'instance':config.get('instance_id',config.get('instance'))}
+    if config.get('classifier_distance_mode')=='train-filter':
+        values.update(classifier_distance_mode='train-filter',
+                      classifier_training_filter=config.get('classifier_training_filter'),
+                      improvement_label=config.get('improvement_label'))
     if config.get('history_context'):
         values.update({key:config[key] for key in ('history_context','history_window','history_hidden','history_dim')})
     if config['problem']=='bot':

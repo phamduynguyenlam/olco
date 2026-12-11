@@ -412,8 +412,9 @@ class ConditionalOLCO:
         if thresholds is None:
             label = fitness>rewards[rows.to(rewards.device)].double()+self.classifier.margin
             endpoints = panel.pool[indices[:,0].to(panel.pool.device)]
-            label = label&far_enough(endpoints,anchors[rows.to(anchors.device)].to(endpoints.device),
-                                     self.classifier.min_distance).to(label.device)
+            if self.config.classifier_distance_mode=='label':
+                label = label&far_enough(endpoints,anchors[rows.to(anchors.device)].to(endpoints.device),
+                                         self.classifier.min_distance).to(label.device)
         else:
             label = fitness>thresholds[rows.to(thresholds.device)].to(fitness.device)
         correct = (predicted==label.cpu()).sum().item()

@@ -77,6 +77,7 @@ class Config:
     classifier_rank_kappa: float = .5
     classifier_margin_schedule: str = 'auto'
     classifier_min_distance: int = 0
+    classifier_distance_mode: str = 'label'
     classifier_distance_schedule: str = 'fixed'
     classifier_distance_step_fraction: float = .02
     classifier_distance_max_fraction: float = .25
@@ -162,6 +163,15 @@ class Config:
         return self.latent_dim>0 or self.generation_order=='random'
 
     def validate(self):
+        if self.classifier_distance_mode not in ('label','train-filter'):
+            raise ValueError('Invalid classifier-distance-mode')
+        if self.classifier_distance_mode=='train-filter' and not (
+                self.classifier_type=='pairwise' and self.classifier_signal=='fitness'
+                and self.classifier_min_distance>0 and self.classifier_distance_schedule=='fixed'
+                and not self.classifier_distance_panel_quantile
+                and self.algorithm!='replay-ct-nll'
+                and (self.algorithm!='sequential-ct-nll' or self.sequential_teacher=='classifier')):
+            raise ValueError('train-filter requires a pairwise fitness classifier with fixed positive min distance')
         if (isinstance(self.teacher_prior_temperature,bool) or not isinstance(self.teacher_prior_temperature,(int,float))
                 or not math.isfinite(self.teacher_prior_temperature) or not 0<self.teacher_prior_temperature<=1):
             raise ValueError('teacher-prior-temperature must lie in (0, 1]')
@@ -412,6 +422,8 @@ class Config:
         if self.algorithm!='sequential-ct-nll' or not self.conditioned:
             # Only latent- or order-conditioned sequential runs choose endpoint latents.
             settings.pop('sequential_latent')
+        if self.classifier_distance_mode=='label':
+            settings.pop('classifier_distance_mode',None)
         if self.generation_order=='natural':
             # Off: keep earlier run tags and checkpoint configs unchanged.
             settings.pop('generation_order')
@@ -441,6 +453,7 @@ KERNEL_DEFAULTS = dict(kernel_mode='off',kernel_train='archive',kernel_rank=8,ke
 
 
 CHOICES = {
+    'classifier_distance_mode': ('label','train-filter'),
     'kernel_mode': ('off','distill','evaluate'),
     'kernel_train': ('none','archive'),
     'kernel_ppo_rows': ('behavior','all'),

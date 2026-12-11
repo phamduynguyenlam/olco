@@ -80,6 +80,11 @@ def policy_metadata(policy, config):
         result.update(classifier_distance_cap=(f'D=min(scheduled D, floor(q{config.classifier_distance_panel_quantile:g} '
                                                "of hamming(panel candidate, anchor) on the latest panel))"),
                       classifier_distance_feature='normalized-hamming-and-D/n-inputs-to-pair-head')
+    if config.classifier_distance_mode=='train-filter':
+        result.update(improvement_label="f(x')>f(x)+tau",
+                      classifier_training_filter=f"hamming(x',x)>={config.classifier_min_distance}",
+                      classifier_validation_filter='same as training',
+                      classifier_distance_mode='train-filter')
     if config.teacher_best_neighbors:
         result.update(teacher_best_neighbors='unevaluated-1-flip-neighbours-of-best-appended-to-panel')
     if config.teacher_perturb_candidates:

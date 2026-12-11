@@ -24,6 +24,7 @@ Use `python -u run.py --help` for the available arguments.
 | `--teacher-prior behavior\|uniform` | Target prior |
 | `--teacher-proposal behavior\|uniform\|mixture` | Source of the frozen panel |
 | `--teacher-score-transform identity\|power\|exponential` | Transform of classifier probability |
+| `--classifier-distance-mode label\|train-filter` | Default `label` includes Hamming >= d in the positive label. `train-filter` keeps only pairs at Hamming >= `--classifier-min-distance` in supervised training and validation; labels remain strictly `f(candidate)>f(anchor)+tau`. Requires pairwise fitness classification and a fixed positive distance. No distance gate is applied to classifier inference or audit labels. |
 | `--teacher-score-power` | Exponent for power and beta for exponential |
 | `--teacher-prob-floor` | Additive classifier smoothing mass |
 | `--transfer-samples` | Endpoints per eligible anchor, with replacement |
