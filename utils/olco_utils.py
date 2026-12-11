@@ -65,6 +65,13 @@ def policy_metadata(policy, config):
             kl_scope='forward-prefix-kl-behavior-on-evaluated-endpoints',
             actor=('teacher-guided-off-policy-clipped-surrogate-per-variable-ratio' if ppo
                    else 'rank-weighted-joint-nll-u=(A+1)/2-normalized'))
+    if config.algorithm in ('acquisition-ppo','acquisition-nll') and config.teacher_prior=='uniform':
+        result.update(anchors='unevaluated-product-uniform-samples-not-in-any-loss',
+            teacher_target='uniform-times-classifier-score-transform',
+            teacher_panel='shared-product-uniform-panel-per-round',
+            teacher_fallback='independent-product-uniform-sample',
+            acquisition_prior='uniform',acquisition_warmup_source='product-uniform',
+            acquisition_policy_reference='frozen-policy-for-ratio-and-KL-only')
     if config.classifier_min_distance:
         result.update(improvement_label=f'f(x\')>f(x)+tau and hamming(x\',x)>={config.classifier_min_distance}',
                       classifier_distance_feature='normalized-hamming-input-to-pair-head')

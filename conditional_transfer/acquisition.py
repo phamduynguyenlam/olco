@@ -17,12 +17,14 @@ Both add the forward prefix KL(q_b || q_theta) on the same endpoints.
 Anchors never enter any loss and are never evaluated.
 """
 from copy import deepcopy
+from types import SimpleNamespace
 
 import torch
 
 from utils.loss import fresh_actor_terms, fresh_prefix_kl, sampled_endpoint_nll
 from utils.rewards import rank_advantages
 from .classifier import solution_keys
+from .classifier_panel import _uniform_solutions
 from .improvement_teacher import SampledTeacherContext, joint_log_probs
 from .strategy import ConditionalOLCO
 from .trainer import _step
@@ -56,6 +58,13 @@ class AcquisitionOLCO(ConditionalOLCO):
 
     def _empty_latent(self, count):
         return next(self.policy.parameters()).new_empty(count,0)
+
+    def _acquisition_draw(self, behavior, count, generator):
+        """The configured acquisition base supplies anchors, warmup and fallbacks."""
+        if self.config.teacher_prior=='uniform':
+            return _uniform_solutions(count,self.classifier.action_sizes,
+                                      next(behavior.parameters()).device,generator)
+        return behavior.sample(self._empty_latent(count),generator=generator)
 
     def _distinct_novel_picks(self, pool, order, count):
         """First `count` panel indices in `order` that are unevaluated and distinct; pads with
@@ -112,7 +121,7 @@ class AcquisitionOLCO(ConditionalOLCO):
         self._dedup_info = {}
         if not metrics['transfer_classifier_ready']:
             # Warmup: uniform selection from a behavior panel, without classifier scores or anchors.
-            pool = behavior.sample(self._empty_latent(size),generator=self.rng(32,device))
+            pool = self._acquisition_draw(behavior,size,self.rng(32,device))
             if reuse:
                 proposals = pool[torch.randint(size,(count,),generator=self.rng(54)).to(device)]
             if dedup:
@@ -129,7 +138,7 @@ class AcquisitionOLCO(ConditionalOLCO):
                         acquisition_selected_novel_fraction=novel[picks].double().mean().item())
             anchors = source = None
         else:
-            anchors = behavior.sample(self._empty_latent(count),generator=self.rng(53,device))
+            anchors = self._acquisition_draw(behavior,count,self.rng(53,device))
             panel = SampledTeacherContext.prepare(classifier,behavior,anchors,None,
                                                    self.rng(32,device),self.rng(39))
             metrics.update(panel.metrics)
@@ -157,7 +166,7 @@ class AcquisitionOLCO(ConditionalOLCO):
                     info['acquisition_selected_score_mean'] = panel.scores[chosen].gather(1,picked[:,None]).mean().item()
             missing = (source<0).nonzero(as_tuple=True)[0]
             if len(missing):
-                fallback = behavior.sample(self._empty_latent(len(missing)),generator=self.rng(55,device))
+                fallback = self._acquisition_draw(behavior,len(missing),self.rng(55,device))
                 endpoints[missing.to(device)] = fallback
                 novel[missing] = torch.tensor([key not in classifier.known_fitness for key in solution_keys(fallback)])
             info.update(acquisition_status='classifier',acquisition_valid_anchors=len(rows),
@@ -171,7 +180,10 @@ class AcquisitionOLCO(ConditionalOLCO):
                 self._dedup_info['dedup_reused'] = 0
             # Panel picks are already novel and distinct; this replaces fallbacks and warmup padding.
             duplicates,taken = self._duplicate_rows(endpoints)
-            endpoints = self._fill_novel(behavior,endpoints,self._empty_latent(count),duplicates,taken)
+            sampler = (SimpleNamespace(sample=lambda latent,generator:
+                       self._acquisition_draw(behavior,len(latent),generator))
+                       if config.teacher_prior=='uniform' else behavior)
+            endpoints = self._fill_novel(sampler,endpoints,self._empty_latent(count),duplicates,taken)
             info['acquisition_selected_novel_fraction'] = sum(
                 key not in classifier.known_fitness for key in solution_keys(endpoints))/count
         info['acquisition_selected_unique'] = len(endpoints.unique(dim=0))

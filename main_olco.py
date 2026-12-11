@@ -286,8 +286,8 @@ class Config:
             if self.algorithm=='sequential-ct-nll' and (self.teacher_prior!='behavior' or self.teacher_proposal!='behavior'):
                 raise ValueError('Sequential teacher samples from the post-PPO policy; prior and proposal must be behavior')
             if self.algorithm in ACQUISITION_ALGORITHMS:
-                if self.teacher_prior!='behavior' or self.teacher_proposal!='behavior':
-                    raise ValueError('Acquisition teachers use the frozen behavior as prior and proposal')
+                if self.teacher_prior!=self.teacher_proposal or self.teacher_prior not in ('behavior','uniform'):
+                    raise ValueError('Acquisition prior and proposal must match: both behavior or both uniform')
                 if self.classifier_type!='pairwise':
                     raise ValueError('Acquisition scores anchor-candidate pairs; use --classifier-type pairwise')
                 if self.reward!='rank':
