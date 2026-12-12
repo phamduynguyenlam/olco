@@ -91,12 +91,12 @@ class Config:
     kernel_rank: int = 8
     kernel_candidates: int = 32
     kernel_distance: int = 0
-    kernel_radius: int = 0
     kernel_steps: int = 50
     kernel_lr: float = .001
     kernel_batch_size: int = 128
     kernel_q_rows: int = 5
     kernel_ppo_rows: str = 'behavior'
+    kernel_skip_ppo: bool = False
     teacher_prior: str | None = None
     teacher_proposal: str | None = None
     teacher_uniform_prob: float = .1
@@ -111,6 +111,8 @@ class Config:
     teacher_prior_temperature: float = 1.
     sequential_latent: str = 'anchor'
     acquisition_warmup_update: str = 'skip'
+    acquisition_nll_beta: float = 10.
+    acquisition_nll_reference_size: int = 128
     dedup_evaluations: str = 'off'
     dedup_block_size: int = 128
     dedup_max_blocks: int = 4
@@ -163,6 +165,12 @@ class Config:
         return self.latent_dim>0 or self.generation_order=='random'
 
     def validate(self):
+        if not math.isfinite(self.acquisition_nll_beta) or self.acquisition_nll_beta<0:
+            raise ValueError('acquisition-nll-beta must be finite and nonnegative')
+        if type(self.acquisition_nll_reference_size) is not int or self.acquisition_nll_reference_size<1:
+            raise ValueError('acquisition-nll-reference-size must be positive')
+        if self.algorithm!='acquisition-nll' and (self.acquisition_nll_beta!=10. or self.acquisition_nll_reference_size!=128):
+            raise ValueError('acquisition-nll weight options require acquisition-nll')
         if self.classifier_distance_mode not in ('label','train-filter'):
             raise ValueError('Invalid classifier-distance-mode')
         if self.classifier_distance_mode=='train-filter' and not (
@@ -335,12 +343,14 @@ class Config:
         for name in ('kernel_rank','kernel_candidates','kernel_steps','kernel_batch_size','kernel_q_rows'):
             if type(getattr(self,name)) is not int or getattr(self,name)<1:
                 raise ValueError(f'{name} must be a positive integer')
-        for name in ('kernel_distance','kernel_radius'):
+        for name in ('kernel_distance',):
             if type(getattr(self,name)) is not int or not 0<=getattr(self,name)<=self.n:
                 raise ValueError(f'{name} must be an integer in [0, n] (0 = automatic)')
         if not math.isfinite(self.kernel_lr) or self.kernel_lr<=0:
             raise ValueError('kernel-lr must be finite and positive')
         if self.kernel_mode=='evaluate':
+            if self.kernel_skip_ppo:
+                raise ValueError('kernel-skip-ppo requires --kernel-mode distill')
             if not self.kernel_q_rows<self.batch_size:
                 raise ValueError('kernel-q-rows must leave at least one kernel row in the batch')
             if self.dedup_evaluations=='reuse':
@@ -350,13 +360,18 @@ class Config:
 
     def to_dict(self):
         settings = asdict(self)
+        if self.algorithm!='acquisition-nll':
+            settings.pop('acquisition_nll_beta')
+            settings.pop('acquisition_nll_reference_size')
         if self.kernel_mode=='off':
             # Off: keep earlier run tags and checkpoint configs unchanged.
             for name in KERNEL_DEFAULTS:
                 settings.pop(name)
         else:
+            if not self.kernel_skip_ppo:
+                settings.pop('kernel_skip_ppo')
             if self.kernel_train=='none':
-                for name in ('kernel_rank','kernel_radius','kernel_steps','kernel_lr','kernel_batch_size'):
+                for name in ('kernel_rank','kernel_steps','kernel_lr','kernel_batch_size'):
                     settings.pop(name)
             if self.kernel_mode!='evaluate':
                 settings.pop('kernel_q_rows')
@@ -448,8 +463,8 @@ class Config:
 
 
 KERNEL_DEFAULTS = dict(kernel_mode='off',kernel_train='archive',kernel_rank=8,kernel_candidates=32,
-                       kernel_distance=0,kernel_radius=0,kernel_steps=50,kernel_lr=.001,kernel_batch_size=128,
-                       kernel_q_rows=5,kernel_ppo_rows='behavior')
+                       kernel_distance=0,kernel_steps=50,kernel_lr=.001,kernel_batch_size=128,
+                       kernel_q_rows=5,kernel_ppo_rows='behavior',kernel_skip_ppo=False)
 
 
 CHOICES = {

@@ -64,10 +64,16 @@ come from the teacher, not from `q_b`, and no inverse acquisition importance
 weights are applied, so this is a teacher-guided off-policy clipped surrogate
 rather than standard on-policy PPO.
 
-**acquisition-nll**: `u = (A + 1) / 2`, `w = u / sum(u)` and
-`L = -sum_i w_i log q_theta(x_i) / n + kl_coef * KL`. There is no PPO actor
-term. The lowest-ranked endpoint has zero weight; a single-endpoint batch falls
-back to weight 1.
+**acquisition-nll**: before adding the current batch to history, take the top
+`--acquisition-nll-reference-size` (default 128) unique evaluated archive solutions.
+For endpoint i, `r_i = count(reference fitness <= f_i) / reference_count`, then
+`w = softmax(beta * r)` with `--acquisition-nll-beta` (default 10).
+Ties have equal ranks. With no archive (first warmup train batch), use current
+batch fitness as the reference. The weights are frozen during optimizer steps.
+`L = -sum_i w_i log q_theta(x_i) / n + kl_coef * KL`.
+All endpoints have positive weight; beta=0 gives uniform weights. Endpoints that
+beat every elite receive the same rank 1, regardless of their absolute fitness gap.
+
 
 ## Diagnostics
 
@@ -84,7 +90,7 @@ round; see [cli.md](cli.md#evaluation-deduplication). With `reuse`, archived
 picks of the unrestricted teacher also enter the update with stored fitness.
 
 `objective_id` is `acquisition-ppo-v2` (an earlier, removed `acquisition-ppo-v1`
-used a different design) and `acquisition-nll-v1`.
+used a different design) and `acquisition-nll-v2`.
 
 ```
 python run.py --algorithm acquisition-ppo --seed 0

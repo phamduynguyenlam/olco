@@ -27,18 +27,23 @@ The bit probability is mixed with the uniform distribution by `--ppo-uniform-mix
   hidden 20). `B` starts at zero, so the untrained kernel is exactly `q` times the copy bias.
 - **Training.** Each population, after the policy update, every newly evaluated solution is
   compared with the archive. Each directed pair `(x, x')` with `f(x') != f(x)` and
-  `1 <= Hamming <= R` is stored from the worse to the better solution (at most 200,000 pairs,
-  uniformly subsampled). `R` is `--kernel-radius`, 0 = `2 D_K`. The adapter is then trained for
+  `Hamming >= 1` (no distance upper bound) is stored from the worse to the better solution (at most 200,000 pairs,
+  uniformly subsampled). The adapter is then trained for
   `--kernel-steps` Adam steps (reset each population, `--kernel-lr`, gradient norm cap
   `--grad-clip`). Each step minimizes the per-variable mean NLL `-log K(x' | x) / n` on
   `--kernel-batch-size` pairs, drawn uniformly from those with `f(x') - f(x) > tau` (the
-  classifier margin) and Hamming `<= R`. The base policy is frozen; only the adapter learns.
+  classifier margin) regardless of distance. The base policy is frozen; only the adapter learns.
   With `--kernel-train none` there is no adapter and no pair archive.
 
 ## Modes
 
 **distill.** The population is sampled from `q_b`, evaluated and trained by PPO, exactly as in
 sequential-ct-nll. In the NLL phase:
+
+With `--kernel-skip-ppo`, the policy skips PPO entirely, including classifier warmup. Once the
+classifier is ready, it updates only through the kernel teacher NLL and its frozen-policy KL.
+If `--kernel-train archive` is set, the LoRA adapter still receives its separate verified-pair
+NLL update after the policy update. The existing `--ppo-epochs` setting does not apply to this mode.
 
 1. For each evaluated anchor `x_a`, draw `--kernel-candidates` (default 32) candidates from
    `K(. | x_a)` built on the post-PPO policy.
@@ -70,7 +75,7 @@ are off-policy). There is no NLL phase and no teacher audit.
 
 - `kernel_gamma`, `kernel_target_distance`, `kernel_candidate_distance_mean`,
   `kernel_candidate_unique_fraction`.
-- With an adapter: `kernel_radius`, `kernel_pairs`, `kernel_pairs_eligible`,
+- With an adapter: `kernel_pairs`, `kernel_pairs_eligible`,
   `kernel_train_steps`, `kernel_nll_before`, `kernel_nll_after`, `kernel_adapter_norm`.
 - In evaluate mode: `kernel_rows`, `kernel_fallback_rows`, `kernel_ppo_rows`,
   `kernel_selected_score_mean`, `kernel_selected_distance_mean`, `kernel_improvement_rate` and

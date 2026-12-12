@@ -88,25 +88,26 @@ def test_copy_bias_keeps_draws_on_the_anchor_and_adapts_to_the_target():
 
 # --- verified pairs and adapter training ---------------------------------------------------
 
-def test_observe_stores_directed_improving_pairs_within_the_radius():
+def test_observe_stores_near_and_far_directed_improving_pairs():
     _,_,kernel = build()
     X = torch.tensor([[0]*8,[1]+[0]*7,[1,1]+[0]*6,[1]*8])
-    kernel.observe(X,torch.tensor([1.,2.,2.,9.]),radius=2,generator=torch.Generator())
+    kernel.observe(X,torch.tensor([1.,2.,2.,9.]),generator=torch.Generator())
     pairs = set(zip(kernel.pair_source.tolist(),kernel.pair_target.tolist()))
-    # 0->1 (d=1), 0->2 (d=2); 1 and 2 tie (no pair); row 3 is too far from every row.
-    assert pairs=={(0,1),(0,2)}
-    assert kernel.pair_distance.tolist()==[1,2] and kernel.pair_gap.tolist()==[1.,1.]
-    kernel.observe(X[:2],torch.tensor([1.,2.]),radius=2,generator=torch.Generator())
-    assert len(kernel.pair_gap)==2 and len(kernel.solutions)==4
+    # Ties are excluded; even the distance-8 improvement is retained.
+    assert pairs=={(0,1),(0,2),(0,3),(1,3),(2,3)}
+    assert kernel.pair_distance.tolist()==[1,2,8,7,6]
+    assert kernel.pair_gap.tolist()==[1.,1.,8.,7.,7.]
+    kernel.observe(X[:2],torch.tensor([1.,2.]),generator=torch.Generator())
+    assert len(kernel.pair_gap)==5 and len(kernel.solutions)==4
 
 
 def test_training_updates_only_the_adapter_and_fits_the_pairs():
     _,policy,kernel = build(kernel_steps=60,kernel_lr=.05)
     kernel.gamma = 1.
     base = {name:value.clone() for name,value in policy.state_dict().items()}
-    X = torch.tensor([[0]*8,[1]+[0]*7,[0]*7+[1],[1]+[0]*6+[1]])
-    kernel.observe(X,torch.tensor([0.,1.,1.,2.]),radius=2,generator=torch.Generator())
-    metrics = kernel.train(policy.eval().requires_grad_(False),margin=.5,radius=2,
+    X = torch.tensor([[0]*8,[1]*8])
+    kernel.observe(X,torch.tensor([0.,2.]),generator=torch.Generator())
+    metrics = kernel.train(policy.eval().requires_grad_(False),margin=.5,
                            generator=torch.Generator().manual_seed(0))
     assert metrics['kernel_pairs_eligible']==len(kernel.pair_gap)>0
     assert metrics['kernel_nll_after']<metrics['kernel_nll_before'] and metrics['kernel_adapter_norm']>0
@@ -122,8 +123,8 @@ def test_margin_filters_training_pairs():
     _,policy,kernel = build()
     kernel.gamma = 1.
     X = torch.tensor([[0]*8,[1]+[0]*7])
-    kernel.observe(X,torch.tensor([0.,.1]),radius=2,generator=torch.Generator())
-    metrics = kernel.train(policy.eval().requires_grad_(False),margin=.5,radius=2,generator=torch.Generator())
+    kernel.observe(X,torch.tensor([0.,.1]),generator=torch.Generator())
+    metrics = kernel.train(policy.eval().requires_grad_(False),margin=.5,generator=torch.Generator())
     assert metrics['kernel_pairs']==1 and metrics['kernel_pairs_eligible']==0 and metrics['kernel_train_steps']==0
 
 
@@ -174,6 +175,26 @@ def test_distill_run(tmp_path,train_mode):
         assert any(int(row['kernel_train_steps'] or 0)==3 for row in rows)
     saved = json.loads((tmp_path/'run'/'config.json').read_text())
     assert saved['kernel_id']=='anchor-lora-kernel-v1' and saved['teacher_panel']=='kernel-candidates-per-evaluated-anchor'
+
+
+def test_distill_can_skip_ppo_and_train_nll_and_lora(tmp_path):
+    cfg = config(kernel_skip_ppo=True,teacher_audit=False,dedup_evaluations='archive',
+                 out=str(tmp_path/'run'))
+    assert train(cfg)['fe']==40
+    rows = rows_of(tmp_path/'run')
+    assert all(int(row['sequential_ppo_updates'])==0 for row in rows)
+    assert any(int(row['sequential_nll_updates'])==2 for row in rows)
+    assert any(int(row['kernel_train_steps'] or 0)==3 for row in rows)
+    assert rows[-1]['generator_updates']==str(sum(int(row['sequential_nll_updates']) for row in rows))
+    saved = json.loads((tmp_path/'run'/'config.json').read_text())
+    assert saved['kernel_skip_ppo'] and saved['training_phases']=='kernel-nll-only'
+
+
+def test_kernel_skip_ppo_only_applies_to_distill():
+    with pytest.raises(ValueError):
+        config(kernel_mode='evaluate',kernel_skip_ppo=True)
+    with pytest.raises(ValueError):
+        config(kernel_mode='off',kernel_skip_ppo=True)
 
 
 @pytest.mark.parametrize('ppo_rows',['behavior','all'])

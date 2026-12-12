@@ -51,10 +51,10 @@ def policy_metadata(policy, config):
     if config.algorithm in ('acquisition-ppo','acquisition-nll'):
         ppo = config.algorithm=='acquisition-ppo'
         # v1 of acquisition-ppo was a different, removed design; v2 is evaluated teacher acquisition.
-        result.update(objective_id='acquisition-ppo-v2' if ppo else 'acquisition-nll-v1',
+        result.update(objective_id='acquisition-ppo-v2' if ppo else 'acquisition-nll-v2',
             ratio_scope='per-variable' if ppo else 'none',kl_reduction='mean-variables-mean-batch',
             nll_reduction=None if ppo else 'rank-weighted-sum-endpoints-mean-variables',
-            effective_reward='rank-of-evaluated-teacher-endpoints',warmup_kl_reduction=None,
+            effective_reward=('rank-of-evaluated-teacher-endpoints' if ppo else 'elite-archive-fitness-percentile'),warmup_kl_reduction=None,
             training_phases='acquire-evaluate-update',
             anchors='unevaluated-behavior-samples-not-in-any-loss',
             teacher_target='behavior-times-classifier-score-transform',
@@ -64,7 +64,7 @@ def policy_metadata(policy, config):
             acquisition_warmup=f'uniform-panel-selection-{config.acquisition_warmup_update}-generator-update',
             kl_scope='forward-prefix-kl-behavior-on-evaluated-endpoints',
             actor=('teacher-guided-off-policy-clipped-surrogate-per-variable-ratio' if ppo
-                   else 'rank-weighted-joint-nll-u=(A+1)/2-normalized'))
+                   else 'exponential-elite-archive-percentile-weighted-joint-nll'))
     if config.algorithm in ('acquisition-ppo','acquisition-nll') and config.teacher_prior=='uniform':
         result.update(anchors='unevaluated-product-uniform-samples-not-in-any-loss',
             teacher_target='uniform-times-classifier-score-transform',
@@ -139,13 +139,17 @@ def policy_metadata(policy, config):
                                         'classifier D, else max(1, round(0.02 n))'),
                 kernel_teacher="K(x'|x_a) * classifier-score-transform, kernel-candidates draws per anchor",
                 kernel_adapter_training=(
-                    "NLL of verified archive pairs f(x')>f(x)+tau with 1<=hamming<=R "
-                    f"(R={config.kernel_radius or '2*D_K'}), policy frozen, adapter only, Adam reset each population"
+                    "NLL of verified archive pairs f(x')>f(x)+tau, no distance upper bound, "
+                    "policy frozen, adapter only, Adam reset each population"
                     if lora else 'none (untrained kernel K0)'))
             if config.kernel_mode=='distill':
                 result.update(teacher_target='post-ppo-kernel-K(x\'|x_a)-times-classifier-score',
                               teacher_panel='kernel-candidates-per-evaluated-anchor',
                               teacher_weight='score transform, self-normalized within each anchor block')
+                if config.kernel_skip_ppo:
+                    result.update(training_phases='kernel-nll-only',
+                                  teacher_target='frozen-pre-nll-kernel-K(x\'|x_a)-times-classifier-score',
+                                  teacher_proposal_snapshot='pre-nll')
             else:
                 result.update(training_phases='ppo-only',teacher_target=None,teacher_panel=None,
                     teacher_proposal_snapshot=None,nll_phase_kl=None,

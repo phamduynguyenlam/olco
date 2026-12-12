@@ -16,7 +16,10 @@ def load_checkpoint(path, device='cpu'):
     if payload.get('schema_version')!=SCHEMA_VERSION or payload.get('architecture_id')!=ARCHITECTURE:
         raise ValueError('Unsupported OLCO checkpoint schema. Use the Git revision that produced it.')
     saved = dict(payload['config'])
-    if saved.get('algorithm')=='sequential-ct-nll' and 'sequential_kl_samples' not in saved:
+    # Retain historical pairs; future training uses no distance upper bound.
+    saved.pop('kernel_radius',None)
+    if (saved.get('algorithm')=='sequential-ct-nll' and saved.get('kernel_mode')!='evaluate'
+            and 'sequential_kl_samples' not in saved):
         raise ValueError('Sequential checkpoint predates NLL-phase KL; resume with its original Git revision')
     if saved.get('algorithm')=='sequential-ct-nll' and 'sequential_nll_epochs' not in saved:
         saved['sequential_nll_epochs'] = saved['ppo_epochs']

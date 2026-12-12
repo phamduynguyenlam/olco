@@ -10,8 +10,8 @@ evaluated endpoints alone, using signed ranks of their true fitness:
   endpoints' own prefixes. Endpoints are drawn from the teacher, not from q_b,
   so this is a teacher-guided off-policy clipped surrogate, not on-policy PPO;
   no inverse acquisition importance weights are applied.
-- acquisition-nll: rank-weighted joint NLL with weights u=(A+1)/2 normalized
-  over the batch.
+- acquisition-nll: joint NLL weighted by exp(beta * percentile relative to the
+  top evaluated archive fitness), normalized over the batch.
 
 Both add the forward prefix KL(q_b || q_theta) on the same endpoints.
 Anchors never enter any loss and are never evaluated.
@@ -36,15 +36,22 @@ ACQUISITION_FIELDS = (
     'acquisition_fallback_count','acquisition_selected_unique','acquisition_selected_novel_fraction',
     'acquisition_selected_score_mean','acquisition_selected_anchor_match_fraction',
     'acquisition_rank_weight_max','acquisition_rank_weight_ess',
+    'acquisition_rank_reference_size','acquisition_rank_min','acquisition_rank_mean','acquisition_rank_max',
 )
 
 
-def rank_nll_weights(advantages):
-    """Nonnegative weights u=(A+1)/2 normalized over the evaluated batch."""
-    weights = (advantages.detach().double()+1)/2
-    total = weights.sum()
-    # A singleton batch has A=-1 and thus zero mass; fall back to uniform.
-    return weights/total if total>0 else torch.full_like(weights,1/len(weights))
+def normalized_archive_ranks(rewards, reference):
+    """Fraction of reference fitness <= each endpoint; ties receive equal ranks."""
+    values = rewards.detach().double()
+    reference = reference.detach().to(device=values.device,dtype=values.dtype).sort().values
+    if not len(reference):
+        reference = values.sort().values
+    return torch.searchsorted(reference,values,right=True).double()/len(reference)
+
+
+def rank_nll_weights(rewards, reference, beta=10.):
+    """Normalized exp(beta * archive percentile), computed stably."""
+    return (beta*normalized_archive_ranks(rewards,reference)).softmax(0)
 
 
 class AcquisitionOLCO(ConditionalOLCO):
@@ -223,7 +230,13 @@ class AcquisitionOLCO(ConditionalOLCO):
         advantages = rank_advantages(rewards)
         dimension = X.shape[1]
         ppo = config.algorithm=='acquisition-ppo'
-        weights = None if ppo else rank_nll_weights(advantages)
+        weights = None
+        if not ppo:
+            # History excludes the current evaluated batch until after this update.
+            elite = sorted(self.classifier.known_fitness.values(),reverse=True)[:config.acquisition_nll_reference_size]
+            reference = rewards.new_tensor(elite)
+            ranks = normalized_archive_ranks(rewards,reference)
+            weights = rank_nll_weights(rewards,reference,config.acquisition_nll_beta)
 
         def losses():
             live = self.policy.action_logits(X,latent).log_softmax(-1)
@@ -260,6 +273,8 @@ class AcquisitionOLCO(ConditionalOLCO):
             uniform = sampled_endpoint_nll(joint_log_probs(self.policy,X,latent).detach(),dimension=dimension)
             result.update(transfer_nll_before=before,transfer_nll_after=objective.item(),
                           transfer_loss_weighted=objective.item(),teacher_nll_joint_after=uniform.item(),
-                          acquisition_rank_weight_max=weights.max().item(),
+                          acquisition_rank_reference_size=len(reference) or len(rewards),
+                          acquisition_rank_min=ranks.min().item(),acquisition_rank_mean=ranks.mean().item(),
+                          acquisition_rank_max=ranks.max().item(),acquisition_rank_weight_max=weights.max().item(),
                           acquisition_rank_weight_ess=(1/weights.square().sum()).item())
         return config.ppo_epochs,result

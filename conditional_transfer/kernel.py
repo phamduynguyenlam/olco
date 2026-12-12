@@ -11,7 +11,7 @@ kernel-train archive, a low-rank adapter conditioned on the anchor is added to t
 first per-variable layer of q (pre-activation offset B_j A (2x - 1); A is shared
 over variables, B_j is per variable and starts at zero, so the untrained kernel is
 exactly q times the copy bias). Only the adapter is trained, on verified archive
-pairs (x, x') with f(x') > f(x) + tau and 1 <= Hamming(x, x') <= R; q is frozen.
+pairs (x, x') with f(x') > f(x) + tau and Hamming(x, x') >= 1; q is frozen.
 """
 import math
 
@@ -26,7 +26,7 @@ from .improvement_teacher import SampledTeacherContext, log_teacher_score, targe
 
 KERNEL_FIELDS = ('kernel_gamma','kernel_target_distance','kernel_candidate_distance_mean',
                  'kernel_candidate_unique_fraction')
-KERNEL_TRAIN_FIELDS = ('kernel_radius','kernel_pairs','kernel_pairs_eligible','kernel_train_steps',
+KERNEL_TRAIN_FIELDS = ('kernel_pairs','kernel_pairs_eligible','kernel_train_steps',
                        'kernel_nll_before','kernel_nll_after','kernel_adapter_norm')
 KERNEL_EVALUATE_FIELDS = ('kernel_rows','kernel_fallback_rows','kernel_ppo_rows','kernel_selected_score_mean',
                           'kernel_selected_distance_mean','kernel_improvement_rate','kernel_batch_best_from_kernel')
@@ -82,9 +82,6 @@ class ImprovementKernel:
     def target_distance(self, classifier):
         """D_K: kernel-distance, else the classifier's current D, else max(1, round(0.02 n))."""
         return min(self.n-1,self.config.kernel_distance or classifier.min_distance or max(1,round(.02*self.n)))
-
-    def radius(self, target):
-        return self.config.kernel_radius or min(self.n,2*target)
 
     def _ensure_gamma(self, target):
         if self.gamma is None:
@@ -185,8 +182,8 @@ class ImprovementKernel:
         return (torch.stack(picks) if picks else pool[:0]),rows,info
 
     # --- verified pairs and adapter training --------------------------------------------------
-    def observe(self, solutions, rewards, radius, generator):
-        """Add unseen evaluated solutions and every directed improving pair within the radius."""
+    def observe(self, solutions, rewards, generator):
+        """Add unseen evaluated solutions and every directed improving pair, regardless of distance."""
         if self.adapter is None:
             return
         fresh,seen = [],set()
@@ -207,7 +204,7 @@ class ImprovementKernel:
         distance = (rows[:,None,:]!=archive[None]).sum(-1)
         new_index = base+torch.arange(len(rows))[:,None]
         earlier = torch.arange(len(archive))[None,:]<new_index
-        new_row,other = (earlier&(distance>=1)&(distance<=radius)).nonzero(as_tuple=True)
+        new_row,other = (earlier&(distance>=1)).nonzero(as_tuple=True)
         gap = values[new_row]-fitness[other]
         keep = gap!=0
         new_row,other,gap = new_row[keep],other[keep],gap[keep]
@@ -223,13 +220,13 @@ class ImprovementKernel:
             self.pair_source,self.pair_target = self.pair_source[keep],self.pair_target[keep]
             self.pair_gap,self.pair_distance = self.pair_gap[keep],self.pair_distance[keep]
 
-    def train(self, policy, margin, radius, generator):
+    def train(self, policy, margin, generator):
         """NLL of verified improvements x' given x under K; only the adapter is updated (Adam reset)."""
         if self.adapter is None:
             return {}
         config = self.config
-        eligible = ((self.pair_gap>margin)&(self.pair_distance<=radius)).nonzero(as_tuple=True)[0]
-        metrics = dict(kernel_radius=radius,kernel_pairs=len(self.pair_gap),kernel_pairs_eligible=len(eligible),
+        eligible = (self.pair_gap>margin).nonzero(as_tuple=True)[0]
+        metrics = dict(kernel_pairs=len(self.pair_gap),kernel_pairs_eligible=len(eligible),
                        kernel_train_steps=0,kernel_nll_before=None,kernel_nll_after=None)
         if len(eligible):
             self.optimizer = torch.optim.Adam(self.adapter.parameters(),lr=config.kernel_lr)

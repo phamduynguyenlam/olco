@@ -291,8 +291,11 @@ class ConditionalOLCO:
         # epochs (ratios and KL keep the generation-latent probabilities), as in replay-ct-nll.
         cross = config.cross_training=='prior'
         training_latents = [] if cross else None
-        first,ppo = train_replay(self.policy,self.optimizer,X,rewards,latent,old,config,warmup=True,
-                                 latent_rng=self.rng(48) if cross else None,latent_out=training_latents)
+        if config.kernel_skip_ppo:
+            first,ppo = 0,dict(policy_loss=0.,grad_norm=0.)
+        else:
+            first,ppo = train_replay(self.policy,self.optimizer,X,rewards,latent,old,config,warmup=True,
+                                     latent_rng=self.rng(48) if cross else None,latent_out=training_latents)
         # The proposal is the policy after PPO, frozen throughout the NLL phase.
         post_ppo = deepcopy(self.policy).eval().requires_grad_(False)
         ready = config.sequential_teacher=='empirical' or metrics['transfer_classifier_ready']
@@ -364,11 +367,10 @@ class ConditionalOLCO:
         if self.kernel.adapter is None:
             return {}
         target = self.kernel.target_distance(self.classifier)
-        radius = self.kernel.radius(target)
         self.kernel._ensure_gamma(target)
-        self.kernel.observe(X,rewards,radius,self.rng(62))
+        self.kernel.observe(X,rewards,self.rng(62))
         base = deepcopy(self.policy).eval().requires_grad_(False)
-        return self.kernel.train(base,self.classifier.margin,radius,self.rng(63))
+        return self.kernel.train(base,self.classifier.margin,self.rng(63))
 
     def _sequential_endpoint_latents(self, panel, latent, training=None):
         """Latent under which each sampled NLL endpoint is scored.

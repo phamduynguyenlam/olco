@@ -63,10 +63,13 @@ def test_invalid_settings_are_rejected(overrides):
 
 
 def test_rank_nll_weights():
-    advantages = torch.tensor([1.,-1.,0.,.5])
-    expected = torch.tensor([1.,0.,.5,.75],dtype=torch.double)
-    torch.testing.assert_close(rank_nll_weights(advantages),expected/expected.sum())
-    torch.testing.assert_close(rank_nll_weights(torch.tensor([-1.])),torch.ones(1,dtype=torch.double))
+    reference = torch.tensor([2.,4.,6.,8.])
+    rewards = torch.tensor([1.,4.,9.,4.])
+    expected = torch.tensor([0.,.5,1.,.5],dtype=torch.double)
+    torch.testing.assert_close(rank_nll_weights(rewards,reference),(10*expected).softmax(0))
+    torch.testing.assert_close(rank_nll_weights(rewards,reference,beta=0),torch.full((4,),.25,dtype=torch.double))
+    torch.testing.assert_close(rank_nll_weights(torch.tensor([1.]),reference),torch.ones(1,dtype=torch.double))
+    assert torch.isfinite(rank_nll_weights(rewards,reference,beta=1e6)).all()
 
 
 def test_warmup_selects_uniformly_and_skips_updates():
@@ -164,7 +167,8 @@ def test_nll_is_rank_weighted_on_endpoints():
     rewards = fitness(X)
     with torch.no_grad():
         log_probs = joint_log_probs(strategy.policy,X).double()
-    weights = rank_nll_weights(rank_advantages(rewards))
+    reference = rewards.new_tensor(sorted(strategy.classifier.known_fitness.values(),reverse=True)[:128])
+    weights = rank_nll_weights(rewards,reference)
     expected = -(weights*log_probs).sum().item()/X.shape[1]
     update = strategy.updateDistribution(X,rewards)
     assert update['transfer_nll_before']==pytest.approx(expected,rel=1e-5)
@@ -202,7 +206,7 @@ def test_runs_spend_exactly_the_budget_and_resume(tmp_path,algorithm):
     assert all(math.isfinite(float(row['transfer_classifier_train_bce'])) for row in rows[1:])
     assert 'teacher_audit_pairs' not in rows[0]
     saved = json.loads((tmp_path/algorithm/'config.json').read_text())
-    assert saved['objective_id']==('acquisition-ppo-v2' if algorithm=='acquisition-ppo' else 'acquisition-nll-v1')
+    assert saved['objective_id']==('acquisition-ppo-v2' if algorithm=='acquisition-ppo' else 'acquisition-nll-v2')
     _,payload = load_checkpoint(tmp_path/algorithm/'checkpoint.pt')
     assert payload['restored_classifier'].past_fe==27
 
@@ -210,6 +214,6 @@ def test_runs_spend_exactly_the_budget_and_resume(tmp_path,algorithm):
 def test_metadata_describes_the_acquisition_objective():
     config = acquisition('acquisition-nll')
     meta = policy_metadata(make_policy(config,2,'cpu'),config)
-    assert meta['ratio_scope']=='none' and meta['actor'].startswith('rank-weighted-joint-nll')
+    assert meta['ratio_scope']=='none' and meta['actor'].startswith('exponential-elite-archive-percentile')
     config = acquisition()
     assert policy_metadata(make_policy(config,2,'cpu'),config)['actor'].startswith('teacher-guided-off-policy')
