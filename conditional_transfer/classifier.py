@@ -450,32 +450,52 @@ class PairwiseClassifierTeacher(ClassifierTeacher):
 
     @torch.no_grad()
     def panel_extras(self, rng):
-        """Extra teacher candidates: unevaluated 1-flip neighbours of the best solution
+        """Extra teacher candidates: unevaluated Hamming-1 neighbours of the best solution
         (teacher-best-neighbors) and teacher-perturb-candidates copies of top-10 elites with
-        k = max(1, D) random bits flipped. With adaptive D, perturbations start once the search stalls.
+        k = max(1, D) distinct variables changed to other valid categories. With adaptive D,
+        perturbations start once the search stalls. Binary proposals retain their RNG sequence.
         """
         config,n = self.config,len(self.action_sizes)
-        if n and any(size!=2 for size in self.action_sizes):
-            raise ValueError('Panel perturbations flip binary variables')
+        binary = all(size==2 for size in self.action_sizes)
+        mutable = torch.tensor([i for i,size in enumerate(self.action_sizes) if size>1],dtype=torch.long)
         parts,info = [],dict(teacher_best_neighbor_candidates=0,teacher_perturb_candidates=0,teacher_perturb_bits=None)
-        if not self.known_fitness:
+        if not self.known_fitness or not len(mutable):
             return None,info
         if config.teacher_best_neighbors:
             best = self.elite_solutions(1)[0]
-            neighbours = best.repeat(n,1)
-            neighbours[torch.arange(n),torch.arange(n)] ^= 1
+            if binary:
+                neighbours = best.repeat(n,1)
+                neighbours[torch.arange(n),torch.arange(n)] ^= 1
+            else:
+                neighbours = []
+                for i,size in enumerate(self.action_sizes):
+                    for value in range(size):
+                        if value!=int(best[i]):
+                            neighbour = best.clone()
+                            neighbour[i] = value
+                            neighbours.append(neighbour)
+                neighbours = torch.stack(neighbours)
             fresh = [row for row,key in zip(neighbours,solution_keys(neighbours)) if key not in self.known_fitness]
             if fresh:
                 parts.append(torch.stack(fresh))
                 info['teacher_best_neighbor_candidates'] = len(fresh)
         count = config.teacher_perturb_candidates
         if count and (not self.adaptive_distance or self.stall_level>0):
-            bits = min(n,max(1,self.min_distance))
+            bits = min(len(mutable),max(1,self.min_distance))
             bases = self.elite_solutions(self.ELITE_BASES)
             rows = torch.randint(len(bases),(count,),generator=rng)
-            flips = torch.rand(count,n,generator=rng).argsort(-1)[:,:bits]
+            flips = mutable[torch.rand(count,len(mutable),generator=rng).argsort(-1)[:,:bits]]
             perturbed = bases[rows].clone()
-            perturbed.scatter_(1,flips,1-perturbed.gather(1,flips))
+            current = perturbed.gather(1,flips)
+            if binary:
+                replacement = 1-current
+            else:
+                sizes = torch.tensor(self.action_sizes)[flips]
+                alternatives = torch.arange(max(self.action_sizes))[None,None,:]
+                allowed = (alternatives<sizes[...,None]) & (alternatives!=current[...,None])
+                replacement = torch.multinomial(allowed.reshape(-1,allowed.shape[-1]).float(),1,
+                                                generator=rng).reshape_as(current)
+            perturbed.scatter_(1,flips,replacement)
             parts.append(perturbed)
             info.update(teacher_perturb_candidates=count,teacher_perturb_bits=bits)
         return (torch.cat(parts) if parts else None),info

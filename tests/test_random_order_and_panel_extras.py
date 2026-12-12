@@ -132,6 +132,38 @@ def test_adaptive_perturbations_wait_for_a_stall():
     assert len(extras)==5 and info['teacher_perturb_bits']==max(1,classifier.min_distance)
 
 
+def test_categorical_best_neighbours_enumerate_all_alternatives_and_exclude_archive():
+    classifier = PairwiseClassifierTeacher(config(n=3,teacher_best_neighbors=True),(2,3,3),'cpu')
+    classifier.observe(torch.tensor([[0,2,1],[1,2,1]]),torch.tensor([2.,1.]))
+    extras,info = classifier.panel_extras(torch.Generator().manual_seed(0))
+    assert {tuple(row.tolist()) for row in extras}=={(0,0,1),(0,1,1),(0,2,0),(0,2,2)}
+    assert info['teacher_best_neighbor_candidates']==4
+
+
+@pytest.mark.parametrize('distance',[1,6,26])
+def test_nas_perturbations_change_exact_distance_and_respect_support(distance):
+    sizes = (2,)*21+(3,)*5
+    classifier = PairwiseClassifierTeacher(config(n=26,classifier_min_distance=distance,
+        teacher_perturb_candidates=128),sizes,'cpu')
+    base = torch.tensor([[0]*21+[2]*5])
+    classifier.observe(base,torch.tensor([1.]))
+    extras,info = classifier.panel_extras(torch.Generator().manual_seed(9))
+    assert ((extras!=base).sum(1)==min(distance,26)).all()
+    assert (extras>=0).all() and (extras<torch.tensor(sizes)).all()
+    assert info['teacher_perturb_bits']==min(distance,26)
+
+
+def test_binary_perturbations_preserve_legacy_draws():
+    classifier = teacher(teacher_perturb_candidates=20,classifier_min_distance=3)
+    rng = torch.Generator().manual_seed(11)
+    elites = classifier.elite_solutions(classifier.ELITE_BASES)
+    expected = elites[torch.randint(len(elites),(20,),generator=rng)].clone()
+    flips = torch.rand(20,8,generator=rng).argsort(-1)[:,:3]
+    expected.scatter_(1,flips,1-expected.gather(1,flips))
+    actual,_ = classifier.panel_extras(torch.Generator().manual_seed(11))
+    assert torch.equal(actual,expected)
+
+
 def test_panel_quantile_caps_the_distance():
     classifier = teacher(classifier_min_distance=6,classifier_distance_panel_quantile=.5)
     assert classifier.min_distance==6 and classifier.model.min_distance_feature

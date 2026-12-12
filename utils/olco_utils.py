@@ -101,6 +101,12 @@ def policy_metadata(policy, config):
                                               else '')))
     if config.teacher_best_neighbors or config.teacher_perturb_candidates:
         result.update(teacher_extra_candidate_weight='classifier-score-only, self-normalized with the behavior draws')
+        if config.problem=='nasbench101':
+            if config.teacher_best_neighbors:
+                result['teacher_best_neighbors'] = 'unevaluated-hamming-1-categorical-neighbours-of-best-appended-to-panel'
+            if config.teacher_perturb_candidates:
+                result['teacher_perturbation'] = result['teacher_perturbation'].replace(
+                    'random bit flips','distinct random variable changes to uniformly chosen alternative categories')
     if config.dedup_evaluations!='off':
         result.update(evaluation_dedup=('acquisition-panel-masked-then-behavior-rejection'
                                         if config.algorithm in ('acquisition-ppo','acquisition-nll')
